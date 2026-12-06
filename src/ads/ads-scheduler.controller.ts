@@ -21,6 +21,8 @@ import {
   MetaAdsSyncService,
   type ScheduledMetaAdsSyncResponse,
 } from './meta/meta-ads-sync.service';
+import { MetaConversionTrackingService } from './meta/meta-conversion-tracking.service';
+import type { ScheduledMetaConversionsResponse } from './dto/meta-conversion-tracking.dto';
 
 @ApiExcludeController()
 @UseGuards(AdsSchedulerGuard)
@@ -31,7 +33,15 @@ export class AdsSchedulerController {
     private readonly googleSync: GoogleAdsSyncService,
     private readonly metaSync: MetaAdsSyncService,
     private readonly snapchatSync: SnapchatAdsService,
+    private readonly metaConversions: MetaConversionTrackingService,
   ) {}
+
+  @Post('meta/conversions/run')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  runMetaConversions(): Promise<ScheduledMetaConversionsResponse> {
+    return this.metaConversions.runScheduled();
+  }
 
   @Post('tiktok/sync')
   @HttpCode(HttpStatus.OK)

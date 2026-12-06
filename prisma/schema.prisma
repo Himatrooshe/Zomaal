@@ -912,6 +912,8 @@ model Store {
   mediaAssets             MediaAsset[]
   packagingMaterials      PackagingMaterial[]
   adsConnections          AdsConnection[]
+  metaConversionSettings  MetaConversionSettings?
+  metaConversionEvents    MetaConversionEvent[]
   roles                   Role[]
   staffMembers            StaffMember[]
   expenseCategories       ExpenseCategory[]
@@ -1048,6 +1050,7 @@ model EcommerceOrder {
   returnRequests   ReturnRequest[]
   whatsAppMessages WhatsAppMessage[]
   duplicateReview  DuplicateOrderReview?
+  metaConversionEvents MetaConversionEvent[]
 
   // Nullable: set at sync/creation time once the customer is resolved by
   // phone. Null for orders synced before this field existed, until a
@@ -2032,6 +2035,78 @@ model AdsMetricSnapshot {
 
   @@unique([campaignId, date])
   @@index([campaignId, date])
+}
+
+// ============================================================================
+// Meta Conversion Tracking (Conversions API). The merchant enters a pixel
+// (dataset) id and a Conversions API access token generated in Meta Events
+// Manager; Zomaal then reports real order outcomes so Meta optimizes on
+// confirmed/delivered orders instead of raw checkouts. Independent of the
+// Meta Ads OAuth connection — the pixel token is not a user token.
+// ============================================================================
+
+enum MetaConversionEventName {
+  ORDER_PLACED
+  ORDER_CONFIRMED
+  ORDER_DELIVERED
+  ORDER_CANCELLED
+}
+
+enum MetaConversionEventStatus {
+  PENDING
+  SENT
+  FAILED // gave up after the retry budget
+  SKIPPED // nothing to send (no customer identifier) or too old for Meta
+}
+
+model MetaConversionSettings {
+  id      String @id @default(uuid())
+  storeId String @unique
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  pixelId              String
+  pixelName            String?
+  // AES-256-GCM via AdsTokenEncryptionService, context bound to the store.
+  encryptedAccessToken String
+
+  sendOrderPlaced    Boolean @default(true)
+  sendOrderConfirmed Boolean @default(true)
+  sendOrderDelivered Boolean @default(true)
+  sendOrderCancelled Boolean @default(true)
+
+  // Only orders processed at or after this instant are reported, so turning
+  // tracking on never replays an old order history to Meta.
+  trackingStartedAt DateTime  @default(now())
+  lastVerifiedAt    DateTime?
+  lastSentAt        DateTime?
+  lastError         String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Outbox: one row per (order, outcome). The row id is sent to Meta as
+// event_id, so a retried batch is deduplicated on Meta's side as well.
+model MetaConversionEvent {
+  id            String                    @id @default(uuid())
+  eventName     MetaConversionEventName
+  status        MetaConversionEventStatus @default(PENDING)
+  eventTime     DateTime
+  attempts      Int                       @default(0)
+  nextAttemptAt DateTime                  @default(now())
+  sentAt        DateTime?
+  lastError     String?
+  rawPayload    Json? // Meta's response for the batch that carried this event
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+
+  storeId String
+  store   Store          @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  orderId String
+  order   EcommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, eventName])
+  @@index([storeId, status, nextAttemptAt])
 }
 
 // ============================================================================

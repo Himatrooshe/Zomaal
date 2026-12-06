@@ -13078,6 +13078,97 @@ paths:
       summary: Complete Google Ads OAuth authorization
       tags:
         - Ads — Google OAuth
+  /ads/meta/conversion-tracking:
+    get:
+      description: Backs the Conversion Tracking screen and the "Conversion Tracking Active" banner. Returns configured=false (200) when no pixel is set up. The access token is never returned.
+      operationId: MetaAds_getConversionTracking
+      parameters: []
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetaConversionTrackingDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: The current user has no Zomaal store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Get Meta Conversion Tracking settings
+      tags:
+        - Ads — Meta
+    put:
+      description: 'Verifies the pixel id and Conversions API access token with Meta before saving. accessToken is required on first setup and when pixelId changes. Only orders processed after tracking is first enabled are reported. Events: OrderPlaced, OrderConfirmed (handed to a courier), Purchase (delivered, with order value) and OrderCancelled (cancelled or refused).'
+      operationId: MetaAds_updateConversionTracking
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMetaConversionTrackingDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetaConversionTrackingDto'
+        '400':
+          description: Invalid payload, missing accessToken, or Meta rejected the pixel id / access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '503':
+          description: Meta is unreachable, or token encryption is not configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Save Meta Conversion Tracking settings ("Update Settings")
+      tags:
+        - Ads — Meta
+    delete:
+      description: Deletes the stored pixel and token and drops unsent events. Already-sent history is kept.
+      operationId: MetaAds_removeConversionTracking
+      parameters: []
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetaConversionTrackingDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Turn off Meta Conversion Tracking
+      tags:
+        - Ads — Meta
   /ads/meta/auth/start:
     post:
       description: Returns a short-lived Facebook sign-in URL. Open it in the merchant's browser. After consent Facebook calls GET /auth/meta-ads/callback, which stores one connection per active ad account the user can access.
@@ -30306,6 +30397,95 @@ components:
             $ref: '#/components/schemas/AdsConnectionDto'
       required:
         - connections
+    MetaConversionEventTogglesDto:
+      type: object
+      properties:
+        orderPlaced:
+          type: boolean
+          description: Send an event when a customer places an order.
+        orderConfirmed:
+          type: boolean
+          description: Send an event when the order is confirmed (handed to a courier).
+        orderDelivered:
+          type: boolean
+          description: Send a Purchase event when the courier reports the order delivered.
+        orderCancelled:
+          type: boolean
+          description: Send an event when the order is cancelled or refused at delivery.
+      required:
+        - orderPlaced
+        - orderConfirmed
+        - orderDelivered
+        - orderCancelled
+    MetaConversionTrackingDto:
+      type: object
+      properties:
+        configured:
+          type: boolean
+          description: false when no pixel is configured. Every other field is then null or defaults.
+        active:
+          type: boolean
+          description: true when configured, at least one event is enabled and the saved credentials have not been rejected by Meta.
+        pixelId:
+          type: object
+          nullable: true
+          description: Meta pixel (dataset) id.
+        pixelName:
+          type: object
+          nullable: true
+          description: Pixel name as reported by Meta when the settings were saved.
+        hasAccessToken:
+          type: boolean
+          description: Whether an access token is stored. The token itself is never returned.
+        events:
+          $ref: '#/components/schemas/MetaConversionEventTogglesDto'
+        trackingStartedAt:
+          type: object
+          nullable: true
+          format: date-time
+          description: Orders processed before this instant are never reported.
+        lastSentAt:
+          type: object
+          nullable: true
+          format: date-time
+        lastError:
+          type: object
+          nullable: true
+          description: Last delivery error from Meta. Non-null with active=false means the merchant must re-enter the access token.
+        pendingEvents:
+          type: number
+          description: Events waiting to be sent to Meta.
+      required:
+        - configured
+        - active
+        - hasAccessToken
+        - events
+        - pendingEvents
+    UpdateMetaConversionTrackingDto:
+      type: object
+      properties:
+        pixelId:
+          type: string
+          description: Meta pixel (dataset) id from Events Manager.
+          example: <pixel-id>
+        accessToken:
+          type: string
+          description: Conversions API access token from Events Manager. Required the first time and whenever pixelId changes; omit to keep the stored token.
+          example: <conversions-api-access-token>
+        orderPlaced:
+          type: boolean
+          default: true
+        orderConfirmed:
+          type: boolean
+          default: true
+        orderDelivered:
+          type: boolean
+          default: true
+        orderCancelled:
+          type: boolean
+          default: true
+      required:
+        - pixelId
     MetaAdsAuthStartResponseDto:
       type: object
       properties:

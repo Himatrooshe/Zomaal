@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
@@ -8,6 +9,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -41,8 +43,13 @@ import {
   SaveMetaCampaignSelectionDto,
   SetMetaCampaignStatusDto,
 } from '../dto/meta-ads.dto';
+import {
+  MetaConversionTrackingDto,
+  UpdateMetaConversionTrackingDto,
+} from '../dto/meta-conversion-tracking.dto';
 import { MetaAdsAuthService } from './meta-ads-auth.service';
 import { MetaAdsCampaignService } from './meta-ads-campaign.service';
+import { MetaConversionTrackingService } from './meta-conversion-tracking.service';
 
 @ApiTags('Ads — Meta')
 @ApiBearerAuth()
@@ -57,7 +64,72 @@ export class MetaAdsController {
   constructor(
     private readonly authService: MetaAdsAuthService,
     private readonly campaignService: MetaAdsCampaignService,
+    private readonly conversionTracking: MetaConversionTrackingService,
   ) {}
+
+  @Get('conversion-tracking')
+  @RequirePermission(PERMISSIONS.ADS_VIEW)
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary: 'Get Meta Conversion Tracking settings',
+    description:
+      'Backs the Conversion Tracking screen and the "Conversion Tracking Active" banner. ' +
+      'Returns configured=false (200) when no pixel is set up. The access token is never returned.',
+  })
+  @ApiOkResponse({ type: MetaConversionTrackingDto })
+  @ApiNotFoundResponse({
+    description: 'The current user has no Zomaal store.',
+    type: ApiErrorDto,
+  })
+  getConversionTracking(
+    @CurrentUser() user: JwtPayload,
+  ): Promise<MetaConversionTrackingDto> {
+    return this.conversionTracking.get(user.userId);
+  }
+
+  @Put('conversion-tracking')
+  @RequirePermission(PERMISSIONS.ADS_MANAGE)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Save Meta Conversion Tracking settings ("Update Settings")',
+    description:
+      'Verifies the pixel id and Conversions API access token with Meta before saving. ' +
+      'accessToken is required on first setup and when pixelId changes. Only orders processed ' +
+      'after tracking is first enabled are reported. Events: OrderPlaced, OrderConfirmed ' +
+      '(handed to a courier), Purchase (delivered, with order value) and OrderCancelled ' +
+      '(cancelled or refused).',
+  })
+  @ApiOkResponse({ type: MetaConversionTrackingDto })
+  @ApiBadRequestResponse({
+    description:
+      'Invalid payload, missing accessToken, or Meta rejected the pixel id / access token.',
+    type: ApiErrorDto,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Meta is unreachable, or token encryption is not configured.',
+    type: ApiErrorDto,
+  })
+  updateConversionTracking(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: UpdateMetaConversionTrackingDto,
+  ): Promise<MetaConversionTrackingDto> {
+    return this.conversionTracking.update(user.userId, dto);
+  }
+
+  @Delete('conversion-tracking')
+  @RequirePermission(PERMISSIONS.ADS_MANAGE)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Turn off Meta Conversion Tracking',
+    description:
+      'Deletes the stored pixel and token and drops unsent events. Already-sent history is kept.',
+  })
+  @ApiOkResponse({ type: MetaConversionTrackingDto })
+  removeConversionTracking(
+    @CurrentUser() user: JwtPayload,
+  ): Promise<MetaConversionTrackingDto> {
+    return this.conversionTracking.remove(user.userId);
+  }
 
   @Post('auth/start')
   @RequirePermission(PERMISSIONS.ADS_VIEW)

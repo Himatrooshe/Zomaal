@@ -25,6 +25,8 @@ import { MetaAdsApiService } from './meta/meta-ads-api.service';
 import { MetaAdsAuthService } from './meta/meta-ads-auth.service';
 import { MetaAdsCampaignService } from './meta/meta-ads-campaign.service';
 import { MetaAdsSyncService } from './meta/meta-ads-sync.service';
+import { MetaConversionsApiService } from './meta/meta-conversions-api.service';
+import { MetaConversionTrackingService } from './meta/meta-conversion-tracking.service';
 import {
   SnapchatAdsController,
   SnapchatAdsOAuthController,
@@ -71,6 +73,8 @@ import { SnapchatAdsService } from './snapchat/snapchat-ads.service';
     MetaAdsAuthService,
     MetaAdsCampaignService,
     MetaAdsSyncService,
+    MetaConversionsApiService,
+    MetaConversionTrackingService,
     AdsSpendService,
     SnapchatAdsApiService,
     SnapchatAdsAuthService,

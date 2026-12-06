@@ -31,6 +31,7 @@ import { LightfunnelsFulfillmentAdapter } from './lightfunnels-fulfillment.adapt
 import { CurrencyService } from '../currency/currency.service';
 import { AdsSpendService } from '../ads/ads-spend.service';
 import { toUnconvertedDto } from '../ads/dto/ad-spend.dto';
+import { SHIPMENT_STATUS_CTE } from './shipment-status.sql';
 import { CustomerRiskService } from '../customers/customer-risk.service';
 import { EcommerceOrderQueryDto } from './dto/ecommerce-order-query.dto';
 import { orderWhere } from './order-filter.util';
@@ -122,34 +123,6 @@ const LOST_SHIPMENT_STATUSES = Prisma.sql`(
 
 // One dispatch has at most one linked shipment across these four courier
 // integrations. Ameex is linked through verified, store-owned timeline events.
-const SHIPMENT_STATUS_CTE = Prisma.sql`
-  WITH ameex_status AS (
-    SELECT DISTINCT ON (events."orderId") events."orderId", am."normalizedStatus"
-    FROM "EcommerceOrderEvent" events
-    INNER JOIN "AmeexShipment" am ON am."id"=events."metadata"->>'shipmentId'
-    INNER JOIN "EcommerceOrder" o ON o."id"=events."orderId"
-    INNER JOIN "EcommerceConnection" c ON c."id"=o."connectionId"
-    INNER JOIN "Store" st ON st."id"=c."storeId" AND st."userId"=am."userId"
-    WHERE events."metadata"->>'carrier'='AMEEX'
-      AND NOT EXISTS (SELECT 1 FROM "EcommerceOrderDispatch" d WHERE d."orderId"=o."id")
-    ORDER BY events."orderId",am."providerUpdatedAt" DESC NULLS LAST,am."updatedAt" DESC
-  ), shipment_status AS (
-    SELECT
-      dispatch."orderId" AS "orderId",
-      COALESCE(
-        sendit."normalizedStatus",
-        quick."normalizedStatus",
-        forcelog."normalizedStatus",
-        ozone."normalizedStatus"
-      ) AS "normalizedStatus"
-    FROM "EcommerceOrderDispatch" dispatch
-    LEFT JOIN "SenditShipment" sendit ON sendit."dispatchId" = dispatch."id"
-    LEFT JOIN "QuickLivraisonShipment" quick ON quick."dispatchId" = dispatch."id"
-    LEFT JOIN "ForceLogShipment" forcelog ON forcelog."dispatchId" = dispatch."id"
-    LEFT JOIN "OzoneExpressShipment" ozone ON ozone."dispatchId" = dispatch."id"
-    UNION ALL SELECT "orderId","normalizedStatus" FROM ameex_status
-  )
-`;
 
 interface OrderStatusBucketRow {
   currency: string;
