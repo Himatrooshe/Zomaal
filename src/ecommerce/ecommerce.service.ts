@@ -1,4 +1,11 @@
 import { requiredCurrencyConverter } from '../currency/required-currency-converter';
+import type {
+  OrderConfirmationMethod,
+  OrderConfirmationStatus,
+} from '@prisma/client';
+import { OrderConfirmationDto } from './dto/order-confirmation.dto';
+import { effectiveConfirmation } from './order-confirmation.util';
+import { toReason } from './order-confirmation.service';
 import { lockDuplicateReviewStore } from '../customers/duplicate-review-lock.util';
 import { assertPersistedMoney } from '../common/persisted-money';
 import { dateInZone } from '../common/calendar-date.util';
@@ -31,6 +38,14 @@ import { LightfunnelsFulfillmentAdapter } from './lightfunnels-fulfillment.adapt
 import { CurrencyService } from '../currency/currency.service';
 import { AdsSpendService } from '../ads/ads-spend.service';
 import { toUnconvertedDto } from '../ads/dto/ad-spend.dto';
+import {
+  type CourierBillingRow,
+  type CourierBillingSummary,
+  type CourierBillingTotals,
+  courierBillingSql,
+  summarizeCourierBilling,
+} from './courier-billing.util';
+
 import { CustomerRiskService } from '../customers/customer-risk.service';
 import { EcommerceOrderQueryDto } from './dto/ecommerce-order-query.dto';
 import { orderWhere } from './order-filter.util';
@@ -62,7 +77,11 @@ import type {
   RevenueTimeseriesDto,
 } from './dto/ecommerce-response.dto';
 import type { RevenueRangeQueryDto } from './dto/revenue-query.dto';
-import type { EcommerceHomeResponseDto } from './dto/ecommerce-home-response.dto';
+import type {
+  CourierBillingDto,
+  CourierBillingTotalsDto,
+  EcommerceHomeResponseDto,
+} from './dto/ecommerce-home-response.dto';
 import type { OrderStatusSummaryResponseDto } from './dto/order-status-summary.dto';
 import type { ReturnsSummaryResponseDto } from './dto/returns-summary.dto';
 import { ShippingService } from '../shipping/shipping.service';
@@ -331,10 +350,8 @@ export class EcommerceService {
       warehouse,
       shippingConnections,
       orderStatusBuckets,
-      profitRows,
-      adSpend,
-      recordedExpenseRows,
-      courierCosts,
+      financials,
+      billing,
     ] = await Promise.all([
       this.getRevenueSummary(userId, homeQuery),
       this.prisma.$queryRaw<HomeOrderMetricsRow[]>(Prisma.sql`
@@ -388,65 +405,19 @@ export class EcommerceService {
         this.prisma.ameexConnection.findUnique({ where: { userId } }),
       ]),
       this.getOrderStatusBuckets(store, range),
-      this.prisma.$queryRaw<ProfitRow[]>(Prisma.sql`
-          SELECT
-            events."currency",
-            COALESCE(SUM(events."netProfitImpact"), 0) AS "netProfit"
-          FROM "EcommerceOrderFinancialEvent" events
-          INNER JOIN "EcommerceOrder" orders ON orders."id" = events."orderId"
-          INNER JOIN "EcommerceConnection" connection
-            ON connection."id" = orders."connectionId"
-          WHERE connection."storeId" = ${store.id}
-            ${dateFilter}
-          GROUP BY events."currency"
-        `),
-      this.adsSpend.getTotals(store, range),
-      // Purchases and shipping stay out of profit: the order ledger already
-      // carries product cost and shipping, so subtracting them again would
-      // count them twice.
-      this.prisma.$queryRaw<
-        { total: Prisma.Decimal; operating: Prisma.Decimal }[]
-      >(Prisma.sql`
-          SELECT
-            COALESCE(SUM(expense."amount"), 0) AS "total",
-            COALESCE(SUM(expense."amount") FILTER (
-              WHERE category."group" IN ('SALARY'::"ExpenseGroup", 'OTHER'::"ExpenseGroup")
-            ), 0) AS "operating"
-          FROM "Expense" expense
-          INNER JOIN "ExpenseCategory" category
-            ON category."id" = expense."categoryId"
-          WHERE expense."storeId" = ${store.id}
-            ${buildSpentAtFilter(range)}
-        `),
-      this.courierCosts.getTotals(store, {
-        dateFrom: range.from ?? undefined,
-        dateTo: range.to ?? undefined,
-        timezone: range.timezone,
-      }),
+      this.getHomeFinancials(store, range),
+      this.getCourierBilling(store, range),
     ]);
 
-    let orderProfit = new Prisma.Decimal(0);
-    const unconvertedProfitCurrencies: string[] = [];
-    for (const row of profitRows) {
-      const converted = await this.toBaseOrSkip(
-        row.netProfit,
-        row.currency,
-        store.baseCurrency,
-        'Home profit',
-      );
-      if (converted) orderProfit = orderProfit.plus(converted);
-      else unconvertedProfitCurrencies.push(row.currency);
-    }
-    const recordedExpenses = new Prisma.Decimal(
-      recordedExpenseRows[0]?.total ?? 0,
-    );
-    const operatingExpenses = new Prisma.Decimal(
-      recordedExpenseRows[0]?.operating ?? 0,
-    );
-    const expensesTotal = recordedExpenses
-      .plus(adSpend.spend)
-      .plus(courierCosts.total);
-    const netProfit = orderProfit.minus(adSpend.spend).minus(operatingExpenses);
+    const {
+      orderProfit,
+      unconvertedProfitCurrencies,
+      operatingExpenses,
+      adSpend,
+      courierCosts,
+      expensesTotal,
+      netProfit,
+    } = financials;
     const lostOrders = {
       orders: orderStatusBuckets.lost.count,
       value: orderStatusBuckets.lost.value.toFixed(4),
@@ -512,6 +483,7 @@ export class EcommerceService {
         unconvertedCurrencies: unconvertedProfitCurrencies.sort(),
       },
       lostOrders,
+      billing: toCourierBillingDto(billing),
       ads: {
         spend: adSpend.spend.toFixed(2),
         results: adSpend.results,
@@ -578,6 +550,7 @@ export class EcommerceService {
         processedAt: order.processedAt.toISOString(),
         cancelledAt: order.cancelledAt?.toISOString() ?? null,
         dispatch: mapDispatch(order.dispatch),
+        confirmation: mapConfirmation(order),
       })),
       pagination: {
         total,
@@ -623,6 +596,7 @@ export class EcommerceService {
       processedAt: order.processedAt.toISOString(),
       cancelledAt: order.cancelledAt?.toISOString() ?? null,
       dispatch: mapDispatch(order.dispatch),
+      confirmation: mapConfirmation(order),
     };
   }
 
@@ -1730,6 +1704,122 @@ export class EcommerceService {
     };
   }
 
+  /**
+   * Profit and expense totals shared by GET /ecommerce/home and the Home
+   * insights tabs, so both always agree. Purchases and shipping stay out of
+   * profit: the order ledger already carries product cost and shipping, so
+   * subtracting them again would count them twice.
+   */
+  async getHomeFinancials(
+    store: { id: string; baseCurrency: string },
+    range: { from: string | null; to: string | null; timezone: string },
+  ) {
+    const dateFilter = buildDateFilter(range);
+    const [profitRows, adSpend, recordedExpenseRows, courierCosts] =
+      await Promise.all([
+        this.prisma.$queryRaw<ProfitRow[]>(Prisma.sql`
+          SELECT
+            events."currency",
+            COALESCE(SUM(events."netProfitImpact"), 0) AS "netProfit"
+          FROM "EcommerceOrderFinancialEvent" events
+          INNER JOIN "EcommerceOrder" orders ON orders."id" = events."orderId"
+          INNER JOIN "EcommerceConnection" connection
+            ON connection."id" = orders."connectionId"
+          WHERE connection."storeId" = ${store.id}
+            ${dateFilter}
+          GROUP BY events."currency"
+        `),
+        this.adsSpend.getTotals(store, range),
+        this.prisma.$queryRaw<
+          {
+            total: Prisma.Decimal;
+            operating: Prisma.Decimal;
+            purchases: Prisma.Decimal;
+            ads: Prisma.Decimal;
+            shipping: Prisma.Decimal;
+          }[]
+        >(Prisma.sql`
+          SELECT
+            COALESCE(SUM(expense."amount"), 0) AS "total",
+            COALESCE(SUM(expense."amount") FILTER (
+              WHERE category."group" IN ('SALARY'::"ExpenseGroup", 'OTHER'::"ExpenseGroup")
+            ), 0) AS "operating",
+            COALESCE(SUM(expense."amount") FILTER (
+              WHERE category."group" = 'PURCHASES'::"ExpenseGroup"
+            ), 0) AS "purchases",
+            COALESCE(SUM(expense."amount") FILTER (
+              WHERE category."group" = 'ADS'::"ExpenseGroup"
+            ), 0) AS "ads",
+            COALESCE(SUM(expense."amount") FILTER (
+              WHERE category."group" = 'SHIPPING'::"ExpenseGroup"
+            ), 0) AS "shipping"
+          FROM "Expense" expense
+          INNER JOIN "ExpenseCategory" category
+            ON category."id" = expense."categoryId"
+          WHERE expense."storeId" = ${store.id}
+            ${buildSpentAtFilter(range)}
+        `),
+        this.courierCosts.getTotals(store, {
+          dateFrom: range.from ?? undefined,
+          dateTo: range.to ?? undefined,
+          timezone: range.timezone,
+        }),
+      ]);
+
+    let orderProfit = new Prisma.Decimal(0);
+    const unconvertedProfitCurrencies: string[] = [];
+    for (const row of profitRows) {
+      const converted = await this.toBaseOrSkip(
+        row.netProfit,
+        row.currency,
+        store.baseCurrency,
+        'Home profit',
+      );
+      if (converted) orderProfit = orderProfit.plus(converted);
+      else unconvertedProfitCurrencies.push(row.currency);
+    }
+    const expenseRow = recordedExpenseRows[0];
+    const recordedExpenses = new Prisma.Decimal(expenseRow?.total ?? 0);
+    const operatingExpenses = new Prisma.Decimal(expenseRow?.operating ?? 0);
+    const expensesTotal = recordedExpenses
+      .plus(adSpend.spend)
+      .plus(courierCosts.total);
+    return {
+      orderProfit,
+      unconvertedProfitCurrencies,
+      recordedExpenses,
+      operatingExpenses,
+      recordedPurchases: new Prisma.Decimal(expenseRow?.purchases ?? 0),
+      recordedAds: new Prisma.Decimal(expenseRow?.ads ?? 0),
+      recordedShipping: new Prisma.Decimal(expenseRow?.shipping ?? 0),
+      adSpend,
+      courierCosts,
+      expensesTotal,
+      netProfit: orderProfit.minus(adSpend.spend).minus(operatingExpenses),
+    };
+  }
+
+  /**
+   * Courier COD statement for orders placed in the range (store currency).
+   * Shared by GET /ecommerce/home and the Home insights Overview tab.
+   */
+  async getCourierBilling(
+    store: { id: string; baseCurrency: string },
+    range: { from: string | null; to: string | null; timezone: string },
+  ): Promise<CourierBillingSummary> {
+    const rows = await this.prisma.$queryRaw<CourierBillingRow[]>(
+      courierBillingSql(store.id, buildDateFilter(range)),
+    );
+    return summarizeCourierBilling(rows, (amount, currency) =>
+      this.toBaseOrSkip(
+        amount,
+        currency,
+        store.baseCurrency,
+        'Courier billing',
+      ),
+    );
+  }
+
   async getOrderStatusSummary(
     userId: string,
     query: RevenueRangeQueryDto,
@@ -2035,7 +2125,7 @@ export class EcommerceService {
   }
 }
 
-function validateRange(
+export function validateRange(
   query: RevenueRangeQueryDto,
   defaultToLast30Days = false,
 ): { from: string | null; to: string | null; timezone: string } {
@@ -2091,7 +2181,7 @@ function emptyHomeOrderMetrics(): HomeOrderMetricsRow {
   };
 }
 
-function buildDateFilter(range: {
+export function buildDateFilter(range: {
   from: string | null;
   to: string | null;
   timezone: string;
@@ -2212,7 +2302,7 @@ function assertCalendarDate(value: string, field: string): void {
   }
 }
 
-function dateInTimezone(date: Date, timezone: string): string {
+export function dateInTimezone(date: Date, timezone: string): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone,
     year: 'numeric',
@@ -2221,7 +2311,7 @@ function dateInTimezone(date: Date, timezone: string): string {
   }).format(date);
 }
 
-function addUtcDays(value: string, days: number): string {
+export function addUtcDays(value: string, days: number): string {
   const date = new Date(`${value}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().split('T')[0];
@@ -2298,6 +2388,25 @@ function mapScannedLines(
         }),
       ),
     }));
+}
+
+function mapConfirmation(order: {
+  status: string;
+  fulfillmentStatus: string | null;
+  confirmationStatus: OrderConfirmationStatus;
+  confirmationMethod: OrderConfirmationMethod | null;
+  confirmationReason: string | null;
+  confirmationUpdatedAt: Date | null;
+  dispatch: { status: string } | null;
+}): OrderConfirmationDto {
+  const effective = effectiveConfirmation(order);
+  return {
+    status: effective.status,
+    method: effective.method,
+    reason: toReason(order.confirmationReason),
+    inferred: effective.inferred,
+    updatedAt: order.confirmationUpdatedAt?.toISOString() ?? null,
+  };
 }
 
 function mapDispatch(
@@ -2430,4 +2539,36 @@ function extractProviderTracking(value: unknown, depth = 0): string | null {
 function safeDispatchError(error: unknown): string {
   const message = error instanceof Error ? error.message : 'Dispatch failed';
   return message.replace(/\s+/g, ' ').trim().slice(0, 500);
+}
+
+function toCourierBillingTotalsDto(
+  totals: CourierBillingTotals,
+): CourierBillingTotalsDto {
+  return {
+    collected: totals.collected.toFixed(2),
+    deliveryFees: totals.deliveryFees.toFixed(2),
+    returnFees: totals.returnFees.toFixed(2),
+    netPayable: totals.netPayable.toFixed(2),
+    paidOut: totals.paidOut.toFixed(2),
+    outstanding: totals.outstanding.toFixed(2),
+    deliveredParcels: totals.deliveredParcels,
+    returnedParcels: totals.returnedParcels,
+    paidOutParcels: totals.paidOutParcels,
+  };
+}
+
+export function toCourierBillingDto(
+  billing: CourierBillingSummary,
+): CourierBillingDto {
+  return {
+    ...toCourierBillingTotalsDto(billing),
+    byCourier: billing.byCourier.map((row) => ({
+      courier: row.courier,
+      ...toCourierBillingTotalsDto(row),
+    })),
+    unconverted: billing.unconverted.map((row) => ({
+      currency: row.currency,
+      amount: row.amount.toFixed(2),
+    })),
+  };
 }

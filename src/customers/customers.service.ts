@@ -56,6 +56,10 @@ const STATUS_LABEL: Record<string, string> = {
   [OrderEventType.RETURN_IN_TRANSIT]: 'Return in transit',
   [OrderEventType.RETURNED]: 'Returned',
   [OrderEventType.CUSTOMER_BLACKLISTED_WARNING]: 'Order placed',
+  [OrderEventType.CONFIRMATION_CONFIRMED]: 'Confirmed',
+  [OrderEventType.CONFIRMATION_CANCELLED]: 'Cancelled at confirmation',
+  [OrderEventType.CONFIRMATION_FAILED]: 'Confirmation failed',
+  [OrderEventType.CONFIRMATION_RESET]: 'Awaiting confirmation',
   [OrderEventType.OTHER]: 'Updated',
   // EcommerceOrderStatus fallback values.
   CANCELLED: 'Cancelled',

@@ -163,6 +163,84 @@ export class EcommerceHomeExpensesDto {
   avgPerOrder!: string | null;
 }
 
+export class CourierBillingTotalsDto {
+  @ApiProperty({
+    example: '0.00',
+    description:
+      'Cash on delivery the couriers collected on delivered parcels, in the store currency.',
+  })
+  collected!: string;
+
+  @ApiProperty({
+    example: '0.00',
+    description: 'Courier delivery fees on those delivered parcels.',
+  })
+  deliveryFees!: string;
+
+  @ApiProperty({
+    example: '0.00',
+    description:
+      'Courier fees on parcels refused, returned or cancelled after pickup. Couriers deduct them from what they pay out.',
+  })
+  returnFees!: string;
+
+  @ApiProperty({
+    example: '0.00',
+    description:
+      'collected − deliveryFees − returnFees: what the couriers owe the store. Negative when fees exceed the cash collected (the store owes the courier).',
+  })
+  netPayable!: string;
+
+  @ApiProperty({
+    example: '0.00',
+    description:
+      'Net of delivered parcels the courier has already paid out (order COD status COLLECTED: the courier reported the parcel paid, or the platform marked the delivered order paid).',
+  })
+  paidOut!: string;
+
+  @ApiProperty({
+    example: '0.00',
+    description: 'netPayable − paidOut: still to be paid by the couriers.',
+  })
+  outstanding!: string;
+
+  @ApiProperty({ example: 0 })
+  deliveredParcels!: number;
+
+  @ApiProperty({ example: 0 })
+  returnedParcels!: number;
+
+  @ApiProperty({
+    example: 0,
+    description: 'Delivered parcels already paid out.',
+  })
+  paidOutParcels!: number;
+}
+
+export class CourierBillingByCourierDto extends CourierBillingTotalsDto {
+  @ApiProperty({
+    example: 'SENDIT',
+    description: 'SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS or AMEEX.',
+  })
+  courier!: string;
+}
+
+export class CourierBillingDto extends CourierBillingTotalsDto {
+  @ApiProperty({
+    type: [CourierBillingByCourierDto],
+    description:
+      'The same statement for each courier with parcels in the period.',
+  })
+  byCourier!: CourierBillingByCourierDto[];
+
+  @ApiProperty({
+    type: [UnconvertedAmountDto],
+    description:
+      'Net courier amounts left out of the totals because no exchange rate to the store currency was available.',
+  })
+  unconverted!: UnconvertedAmountDto[];
+}
+
 export class EcommerceHomeLostOrdersDto {
   @ApiProperty({
     example: 78,
@@ -199,8 +277,20 @@ export class EcommerceHomeResponseDto {
   @ApiProperty({ type: EcommerceHomeProfitDto })
   profit!: EcommerceHomeProfitDto;
 
-  @ApiProperty({ type: EcommerceHomeLostOrdersDto })
+  @ApiProperty({
+    type: EcommerceHomeLostOrdersDto,
+    deprecated: true,
+    description:
+      'Kept for older app versions. The Overview card is now `billing`.',
+  })
   lostOrders!: EcommerceHomeLostOrdersDto;
+
+  @ApiProperty({
+    type: CourierBillingDto,
+    description:
+      'Courier COD statement for orders placed in the period: cash collected on delivered parcels, minus delivery and return fees, gives what the couriers owe; split into paid out and outstanding. Covers Sendit, QuickLivraison, ForceLog, OzoneExpress and Ameex parcels. Replaces lost orders on the Overview card.',
+  })
+  billing!: CourierBillingDto;
 
   @ApiProperty({ type: EcommerceHomeAdsDto })
   ads!: EcommerceHomeAdsDto;

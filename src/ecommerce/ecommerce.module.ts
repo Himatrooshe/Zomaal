@@ -6,6 +6,9 @@ import { LightfunnelsModule } from '../lightfunnels/lightfunnels.module';
 import { CurrencyModule } from '../currency/currency.module';
 import { AdsModule } from '../ads/ads.module';
 import { EcommerceController } from './ecommerce.controller';
+import { HomeInsightsController } from './home-insights.controller';
+import { HomeInsightsService } from './home-insights.service';
+import { OrderConfirmationService } from './order-confirmation.service';
 import { EcommerceSyncService } from './ecommerce-sync.service';
 import { EcommerceService } from './ecommerce.service';
 import { EcommerceOrderExportService } from './ecommerce-order-export.service';
@@ -46,6 +49,7 @@ import { CustomersModule } from '../customers/customers.module';
     EcommerceController,
     EcommerceSchedulerController,
     ReturnRequestController,
+    HomeInsightsController,
   ],
   providers: [
     EcommerceService,
@@ -64,6 +68,8 @@ import { CustomersModule } from '../customers/customers.module';
     ShopifyOrderTimelineAdapter,
     YouCanOrderTimelineAdapter,
     LightfunnelsOrderTimelineAdapter,
+    HomeInsightsService,
+    OrderConfirmationService,
   ],
 })
 export class EcommerceModule {}

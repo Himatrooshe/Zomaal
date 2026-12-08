@@ -163,3 +163,69 @@ describe('AdsSpendService.getMonthly', () => {
     expect((call[0] as Prisma.Sql).values).toContain('2026-09-01');
   });
 });
+
+describe('AdsSpendService with exchange rate history', () => {
+  it('converts each day of spend at that day’s rate and sums one account row', async () => {
+    const prisma = {
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
+          connectionId: 'conn-meta',
+          platform: 'META',
+          accountName: 'Account A',
+          currency: 'USD',
+          day: '2026-10-01',
+          spend: new Prisma.Decimal('10'),
+          results: 2,
+          lastSyncedAt: null,
+        },
+        {
+          connectionId: 'conn-meta',
+          platform: 'META',
+          accountName: 'Account A',
+          currency: 'USD',
+          day: '2026-10-02',
+          spend: new Prisma.Decimal('10'),
+          results: 3,
+          lastSyncedAt: null,
+        },
+      ]),
+    };
+    // Synthetic daily rates: 9 MAD per USD on Oct 1, 11 on Oct 2.
+    const dailyRate: Record<string, number> = {
+      '2026-10-01': 9,
+      '2026-10-02': 11,
+    };
+    const history = {
+      converter: () => ({
+        convert: (
+          amount: Prisma.Decimal,
+          _from: string,
+          _to: string,
+          day: string,
+        ) => Promise.resolve(new Prisma.Decimal(amount).times(dailyRate[day])),
+      }),
+    };
+    const service = new AdsSpendService(
+      prisma as never,
+      { convertOrNull: jest.fn() } as never,
+      history as never,
+    );
+
+    const totals = await service.getTotals(STORE, {
+      from: '2026-10-01',
+      to: '2026-10-02',
+    });
+
+    expect(totals.spend.toFixed(2)).toBe('200.00');
+    expect(totals.accounts).toHaveLength(1);
+    expect(totals.accounts[0]).toMatchObject({
+      results: 5,
+      accountCurrency: 'USD',
+    });
+    expect(totals.accounts[0].spendInAccountCurrency.toFixed(2)).toBe('20.00');
+    expect(totals.accounts[0].spend?.toFixed(2)).toBe('200.00');
+    expect(sqlText(prisma.$queryRaw.mock.calls[0] as unknown[])).toContain(
+      '"day"',
+    );
+  });
+});

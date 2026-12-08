@@ -3,6 +3,7 @@ import {
   ConditionAllocationResponseDto,
 } from './order-condition-response.dto';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { OrderConfirmationDto } from './order-confirmation.dto';
 import {
   EcommerceOrderStatus,
   EcommercePaymentStatus,
@@ -258,6 +259,12 @@ export class EcommerceOrderDto {
     nullable: true,
   })
   dispatch: EcommerceOrderDispatchDto | null;
+
+  @ApiProperty({
+    type: () => OrderConfirmationDto,
+    description: 'Confirmation call outcome (Home "Confirmation" tab).',
+  })
+  confirmation: OrderConfirmationDto;
 }
 
 export class EcommerceOrderDispatchDto {

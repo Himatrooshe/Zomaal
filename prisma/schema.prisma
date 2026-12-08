@@ -947,6 +947,18 @@ enum EcommerceConnectionStatus {
   REAUTHORIZATION_REQUIRED
 }
 
+enum OrderConfirmationStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  FAILED
+}
+
+enum OrderConfirmationMethod {
+  AI
+  MANUAL
+}
+
 enum EcommerceOrderStatus {
   OPEN
   CLOSED
@@ -1055,6 +1067,15 @@ model EcommerceOrder {
   // Customer (e.g. via a GDPR redact) must never take the order with it.
   customerId String?
   customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  // Call-centre confirmation outcome (Home "Confirmation" tab). PENDING
+  // orders that already went to a courier or were fulfilled count as
+  // manually confirmed at read time, so no backfill is needed.
+  confirmationStatus    OrderConfirmationStatus  @default(PENDING)
+  confirmationMethod    OrderConfirmationMethod?
+  confirmationReason    String?
+  confirmationUpdatedAt DateTime?
+  confirmedByUserId     String?
 
   @@unique([connectionId, externalOrderId])
   @@index([connectionId, processedAt])
@@ -2708,4 +2729,14 @@ model ExpenseCreateRequest {
   createdAt      DateTime @default(now())
 
   @@unique([storeId, idempotencyKey])
+}
+
+// Daily USD-based exchange rates, recorded the first time rates are used on a
+// given UTC day. Ad spend is converted at the rate of the day it was spent
+// rather than today's rate, so past totals stop moving.
+model ExchangeRateSnapshot {
+  date      DateTime @id @db.Date
+  base      String   @default("USD")
+  rates     Json
+  fetchedAt DateTime @default(now())
 }

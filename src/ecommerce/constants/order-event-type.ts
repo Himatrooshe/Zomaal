@@ -29,6 +29,13 @@ export const OrderEventType = {
   CUSTOMER_BLACKLISTED_WARNING: 'CUSTOMER_BLACKLISTED_WARNING',
   // Cancelled from the Duplicate Orders screen (platform orders: Zomaal-side only)
   DUPLICATE_ORDER_CANCELLED: 'DUPLICATE_ORDER_CANCELLED',
+  // Confirmation call outcome — SYSTEM-sourced, recorded by
+  // OrderConfirmationService. Deliberately not ORDER_CONFIRMED/ORDER_CANCELLED:
+  // these never change the order's shipping status or revenue.
+  CONFIRMATION_CONFIRMED: 'CONFIRMATION_CONFIRMED',
+  CONFIRMATION_CANCELLED: 'CONFIRMATION_CANCELLED',
+  CONFIRMATION_FAILED:    'CONFIRMATION_FAILED',
+  CONFIRMATION_RESET:     'CONFIRMATION_RESET',
   // Catch-all
   OTHER:                  'OTHER',
 } as const;

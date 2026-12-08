@@ -9232,6 +9232,131 @@ paths:
       summary: Read a saved return with its component/quantity conditions
       tags:
         - E-commerce Returns
+  /ecommerce/home/insights:
+    get:
+      description: 'Backs the Home dial tabs: Overview (income, revenue, profit, courier billing), Confirmation (AI confirmed, manually confirmed, pending, cancelled, failed), Shipping (status counts and the cost cards), Advertising (spend and the four platforms), Expenses and Returns. Every card has `change` against the period of the same length right before `from`, with `positive` telling the app whether to show it green or red. Omit `from` and `to` for all time (MAX): `comparisonPeriod` and every `change` are then null. Cards with `available: false` have no data source yet (pickup cost, other fees).'
+      operationId: HomeInsights_getInsights
+      parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first reporting date in the requested timezone. Omit for an all-time summary.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-07-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last reporting date in the requested timezone. Omit for an all-time summary.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-07-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for date boundaries and daily grouping. Times are stored in UTC.
+          schema:
+            maxLength: 64
+            default: UTC
+            example: Africa/Casablanca
+            type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomeInsightsResponseDto'
+        '400':
+          description: Invalid date range or timezone.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: The staff member lacks the required permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: The current user has not created a Zomaal store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Figures for every Home tab with the change from the previous period
+      tags:
+        - E-commerce Revenue
+  /ecommerce/orders/{orderId}/confirmation:
+    patch:
+      description: 'Marks the order confirmed, cancelled by the customer, failed (with a reason such as NO_ANSWER or WRONG_NUMBER) or back to pending, and adds an entry to the order timeline. This is a Zomaal record only: it does not cancel the order on the store platform and does not change stock or financials. Once an order is sent to a courier only CONFIRMED is accepted.'
+      operationId: HomeInsights_updateConfirmation
+      parameters:
+        - name: orderId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrderConfirmationDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderConfirmationResponseDto'
+        '400':
+          description: Invalid order ID or payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: The staff member lacks the required permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Order not found in the current store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: The order is cancelled (cannot be confirmed) or already sent to a courier (only CONFIRMED is accepted).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Record the confirmation call outcome for an order
+      tags:
+        - E-commerce Revenue
   /youcan/auth/start:
     post:
       description: Returns a short-lived authorization URL. Open it in the seller’s browser; do not request it server-to-server.
@@ -25452,6 +25577,58 @@ components:
       required:
         - orders
         - value
+    CourierBillingByCourierDto:
+      type: object
+      properties:
+        collected:
+          type: string
+          example: '0.00'
+          description: Cash on delivery the couriers collected on delivered parcels, in the store currency.
+        deliveryFees:
+          type: string
+          example: '0.00'
+          description: Courier delivery fees on those delivered parcels.
+        returnFees:
+          type: string
+          example: '0.00'
+          description: Courier fees on parcels refused, returned or cancelled after pickup. Couriers deduct them from what they pay out.
+        netPayable:
+          type: string
+          example: '0.00'
+          description: 'collected − deliveryFees − returnFees: what the couriers owe the store. Negative when fees exceed the cash collected (the store owes the courier).'
+        paidOut:
+          type: string
+          example: '0.00'
+          description: 'Net of delivered parcels the courier has already paid out (order COD status COLLECTED: the courier reported the parcel paid, or the platform marked the delivered order paid).'
+        outstanding:
+          type: string
+          example: '0.00'
+          description: 'netPayable − paidOut: still to be paid by the couriers.'
+        deliveredParcels:
+          type: number
+          example: 0
+        returnedParcels:
+          type: number
+          example: 0
+        paidOutParcels:
+          type: number
+          example: 0
+          description: Delivered parcels already paid out.
+        courier:
+          type: string
+          example: SENDIT
+          description: SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS or AMEEX.
+      required:
+        - collected
+        - deliveryFees
+        - returnFees
+        - netPayable
+        - paidOut
+        - outstanding
+        - deliveredParcels
+        - returnedParcels
+        - paidOutParcels
+        - courier
     UnconvertedAmountDto:
       type: object
       properties:
@@ -25465,6 +25642,65 @@ components:
       required:
         - currency
         - amount
+    CourierBillingDto:
+      type: object
+      properties:
+        collected:
+          type: string
+          example: '0.00'
+          description: Cash on delivery the couriers collected on delivered parcels, in the store currency.
+        deliveryFees:
+          type: string
+          example: '0.00'
+          description: Courier delivery fees on those delivered parcels.
+        returnFees:
+          type: string
+          example: '0.00'
+          description: Courier fees on parcels refused, returned or cancelled after pickup. Couriers deduct them from what they pay out.
+        netPayable:
+          type: string
+          example: '0.00'
+          description: 'collected − deliveryFees − returnFees: what the couriers owe the store. Negative when fees exceed the cash collected (the store owes the courier).'
+        paidOut:
+          type: string
+          example: '0.00'
+          description: 'Net of delivered parcels the courier has already paid out (order COD status COLLECTED: the courier reported the parcel paid, or the platform marked the delivered order paid).'
+        outstanding:
+          type: string
+          example: '0.00'
+          description: 'netPayable − paidOut: still to be paid by the couriers.'
+        deliveredParcels:
+          type: number
+          example: 0
+        returnedParcels:
+          type: number
+          example: 0
+        paidOutParcels:
+          type: number
+          example: 0
+          description: Delivered parcels already paid out.
+        byCourier:
+          description: The same statement for each courier with parcels in the period.
+          type: array
+          items:
+            $ref: '#/components/schemas/CourierBillingByCourierDto'
+        unconverted:
+          description: Net courier amounts left out of the totals because no exchange rate to the store currency was available.
+          type: array
+          items:
+            $ref: '#/components/schemas/UnconvertedAmountDto'
+      required:
+        - collected
+        - deliveryFees
+        - returnFees
+        - netPayable
+        - paidOut
+        - outstanding
+        - deliveredParcels
+        - returnedParcels
+        - paidOutParcels
+        - byCourier
+        - unconverted
     EcommerceHomeAdsDto:
       type: object
       properties:
@@ -25628,6 +25864,45 @@ components:
         - merchantTracking
         - status
         - updatedAt
+    OrderConfirmationDto:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - PENDING
+            - CONFIRMED
+            - CANCELLED
+            - FAILED
+        method:
+          type: string
+          enum:
+            - AI
+            - MANUAL
+          nullable: true
+          description: Who confirmed the order. Null unless CONFIRMED.
+        reason:
+          type: string
+          enum:
+            - NO_ANSWER
+            - WRONG_NUMBER
+            - FAKE_ORDER
+            - CUSTOMER_REFUSED
+            - CUSTOMER_CANCELLED
+            - DUPLICATE_ORDER
+            - OUT_OF_STOCK
+            - OTHER
+          nullable: true
+        inferred:
+          type: boolean
+          description: 'true when nothing was recorded and the status comes from the order itself: cancelled orders count as CANCELLED, and orders already sent to a courier or fulfilled count as manually CONFIRMED.'
+        updatedAt:
+          type: object
+          nullable: true
+          format: date-time
+      required:
+        - status
+        - inferred
     EcommerceOrderDto:
       type: object
       properties:
@@ -25726,6 +26001,10 @@ components:
           type: object
           allOf:
             - $ref: '#/components/schemas/EcommerceOrderDispatchDto'
+        confirmation:
+          description: Confirmation call outcome (Home "Confirmation" tab).
+          allOf:
+            - $ref: '#/components/schemas/OrderConfirmationDto'
       required:
         - id
         - externalOrderId
@@ -25743,6 +26022,7 @@ components:
         - totalCollected
         - itemCount
         - processedAt
+        - confirmation
     EcommerceHomeResponseDto:
       type: object
       properties:
@@ -25760,7 +26040,14 @@ components:
         profit:
           $ref: '#/components/schemas/EcommerceHomeProfitDto'
         lostOrders:
-          $ref: '#/components/schemas/EcommerceHomeLostOrdersDto'
+          deprecated: true
+          description: Kept for older app versions. The Overview card is now `billing`.
+          allOf:
+            - $ref: '#/components/schemas/EcommerceHomeLostOrdersDto'
+        billing:
+          description: 'Courier COD statement for orders placed in the period: cash collected on delivered parcels, minus delivery and return fees, gives what the couriers owe; split into paid out and outstanding. Covers Sendit, QuickLivraison, ForceLog, OzoneExpress and Ameex parcels. Replaces lost orders on the Overview card.'
+          allOf:
+            - $ref: '#/components/schemas/CourierBillingDto'
         ads:
           $ref: '#/components/schemas/EcommerceHomeAdsDto'
         expenses:
@@ -25781,6 +26068,7 @@ components:
         - shipping
         - profit
         - lostOrders
+        - billing
         - ads
         - expenses
         - connections
@@ -27176,6 +27464,478 @@ components:
         - returnRequestId
         - status
         - lossSummary
+    InsightPeriodDto:
+      type: object
+      properties:
+        from:
+          type: object
+          nullable: true
+          example: '2026-12-01'
+        to:
+          type: object
+          nullable: true
+          example: '2026-12-09'
+        timezone:
+          type: string
+          example: Africa/Casablanca
+      required:
+        - timezone
+    InsightComparisonPeriodDto:
+      type: object
+      properties:
+        from:
+          type: string
+          example: '2026-11-22'
+        to:
+          type: string
+          example: '2026-11-30'
+      required:
+        - from
+        - to
+    InsightChangeDto:
+      type: object
+      properties:
+        percent:
+          type: object
+          nullable: true
+          example: 1.76
+          description: Percent change from the previous period, 2 decimals. Null when the previous value was 0.
+        trend:
+          type: string
+          enum:
+            - UP
+            - DOWN
+            - FLAT
+        positive:
+          type: object
+          nullable: true
+          description: true when the change is good for the business (show green), false when bad (red), null when flat. Revenue going up is good; a cost going up is bad.
+      required:
+        - trend
+    InsightMetricDto:
+      type: object
+      properties:
+        amount:
+          type: object
+          nullable: true
+          example: '0.00'
+          description: Amount in the store currency. Null when not available.
+        count:
+          type: object
+          nullable: true
+          example: 0
+          description: Orders, items, results or pieces behind the amount (see each field). Null when not available.
+        available:
+          type: boolean
+          description: false when Zomaal has no data source for this card yet; amount and count are then null.
+        change:
+          nullable: true
+          description: Change from the previous period. Null for all time (MAX) or when not available.
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/InsightChangeDto'
+      required:
+        - available
+    OverviewInsightsDto:
+      type: object
+      properties:
+        totalIncome:
+          description: Cash collected on delivered orders (total collected incl. shipping charged). count = delivered orders.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        revenue:
+          description: Net sales of delivered orders. count = delivered orders.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        profit:
+          description: Net profit, same formula as GET /ecommerce/home profit.value. count is null.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        billing:
+          description: 'Courier billing (net payable): cash on delivery collected on delivered parcels, minus delivery fees, minus return fees on refused/returned parcels, i.e. what the couriers owe the store. Same as billingStatement.netPayable. count = delivered parcels. Replaces "lost orders" on the Overview tab.'
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        billingCollected:
+          description: COD collected on delivered parcels before courier fees.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        billingFees:
+          description: 'Courier fees: delivery fees plus return fees. count = delivered + returned parcels.'
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        billingPaidOut:
+          description: Net the couriers have already paid out. count = paid-out parcels.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        billingOutstanding:
+          description: 'billing − billingPaidOut: still to be paid by the couriers. Going up is shown as bad. count is null.'
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        billingStatement:
+          description: Full courier COD statement for the current period, with a per-courier breakdown (same object as GET /ecommerce/home billing).
+          allOf:
+            - $ref: '#/components/schemas/CourierBillingDto'
+      required:
+        - totalIncome
+        - revenue
+        - profit
+        - billing
+        - billingCollected
+        - billingFees
+        - billingPaidOut
+        - billingOutstanding
+        - billingStatement
+    ConfirmationInsightsDto:
+      type: object
+      properties:
+        total:
+          description: Orders placed in the period. amount = their net sales. Headline of the Confirmation tab.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        aiConfirmed:
+          description: Confirmed by the AI agent. count = orders.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        manualConfirmed:
+          description: Confirmed by the team, including orders already sent to a courier or fulfilled without a recorded call.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        pending:
+          description: Not confirmed yet.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        cancelled:
+          description: Customer cancelled at confirmation, or the order is cancelled on the store.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        failed:
+          description: Confirmation failed (no answer, wrong number, fake order, …).
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+      required:
+        - total
+        - aiConfirmed
+        - manualConfirmed
+        - pending
+        - cancelled
+        - failed
+    InsightUnconvertedDto:
+      type: object
+      properties:
+        currency:
+          type: string
+          example: EUR
+        amount:
+          type: string
+          example: '0.00'
+      required:
+        - currency
+        - amount
+    ShippingInsightsDto:
+      type: object
+      properties:
+        totalCost:
+          description: Delivery + refused + cancelled courier costs recorded in the period. count = parcels with a cost.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        avgCostPerOrder:
+          description: totalCost ÷ parcels with a cost. count is null.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        delivered:
+          description: Orders whose courier status is delivered. amount = net sales.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        inDelivery:
+          $ref: '#/components/schemas/InsightMetricDto'
+        refused:
+          $ref: '#/components/schemas/InsightMetricDto'
+        cancelled:
+          $ref: '#/components/schemas/InsightMetricDto'
+        deliveryCost:
+          description: Courier fees on delivered parcels. count = parcels.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        refusedCost:
+          description: Courier fees still paid on parcels the customer refused. count = parcels.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        cancelledCost:
+          description: Courier fees still paid on parcels cancelled or returned after pickup. count = parcels.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        packagingCost:
+          description: Packaging used by delivered orders. count = pieces of packaging used.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        pickupCost:
+          description: 'Not available yet: couriers do not report pickup fees to Zomaal. Filled once courier billing is connected.'
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        otherFees:
+          description: 'Not available yet: couriers do not report other fees to Zomaal. Filled once courier billing is connected.'
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        unconverted:
+          description: Courier costs left out of the totals because no exchange rate was available.
+          type: array
+          items:
+            $ref: '#/components/schemas/InsightUnconvertedDto'
+      required:
+        - totalCost
+        - avgCostPerOrder
+        - delivered
+        - inDelivery
+        - refused
+        - cancelled
+        - deliveryCost
+        - refusedCost
+        - cancelledCost
+        - packagingCost
+        - pickupCost
+        - otherFees
+        - unconverted
+    AdPlatformInsightDto:
+      type: object
+      properties:
+        amount:
+          type: object
+          nullable: true
+          example: '0.00'
+          description: Amount in the store currency. Null when not available.
+        count:
+          type: object
+          nullable: true
+          example: 0
+          description: Orders, items, results or pieces behind the amount (see each field). Null when not available.
+        available:
+          type: boolean
+          description: false when Zomaal has no data source for this card yet; amount and count are then null.
+        change:
+          nullable: true
+          description: Change from the previous period. Null for all time (MAX) or when not available.
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/InsightChangeDto'
+        platform:
+          type: string
+          enum:
+            - META
+            - TIKTOK
+            - GOOGLE
+            - SNAPCHAT
+        costPerResult:
+          type: object
+          nullable: true
+          example: '0.00'
+          description: Spend ÷ results; null with no results.
+      required:
+        - available
+        - platform
+    AdvertisingInsightsDto:
+      type: object
+      properties:
+        spend:
+          description: Spend on tracked campaigns in the store currency, each day converted at that day’s exchange rate. count = results.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        costPerResult:
+          description: Spend ÷ results. count is null.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        platforms:
+          description: 'Always the four platforms in this order: Meta, TikTok, Google, Snapchat. count = results.'
+          type: array
+          items:
+            $ref: '#/components/schemas/AdPlatformInsightDto'
+        unconverted:
+          type: array
+          items:
+            $ref: '#/components/schemas/InsightUnconvertedDto'
+        dataUpdatedAt:
+          type: object
+          nullable: true
+          format: date-time
+      required:
+        - spend
+        - costPerResult
+        - platforms
+        - unconverted
+    ExpensesInsightsDto:
+      type: object
+      properties:
+        total:
+          description: Recorded expenses + tracked ad spend + courier costs, same as GET /ecommerce/home expenses.total.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        avgCostPerOrder:
+          description: total ÷ orders placed in the period. count is null.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        operational:
+          description: Recorded salary and other operating expenses.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        purchases:
+          description: Recorded purchase expenses.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        advertising:
+          description: Tracked ad spend plus recorded advertising expenses.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        shipping:
+          description: Courier costs plus recorded shipping expenses.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        packaging:
+          description: 'Packaging used by delivered orders. Shown for information: it is already inside order profit and not added to total.'
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        refunds:
+          description: Refunds given to customers on orders placed in the period (from the store platforms). Shown for information; not added to total. count = refunded orders.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+      required:
+        - total
+        - avgCostPerOrder
+        - operational
+        - purchases
+        - advertising
+        - shipping
+        - packaging
+        - refunds
+    ReturnsInsightsDto:
+      type: object
+      properties:
+        received:
+          description: Returned items received in good condition. count = items.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        pending:
+          description: count = items.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        damaged:
+          description: count = items.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+        missing:
+          description: count = items.
+          allOf:
+            - $ref: '#/components/schemas/InsightMetricDto'
+      required:
+        - received
+        - pending
+        - damaged
+        - missing
+    HomeInsightsResponseDto:
+      type: object
+      properties:
+        currency:
+          type: string
+          example: MAD
+        period:
+          $ref: '#/components/schemas/InsightPeriodDto'
+        comparisonPeriod:
+          nullable: true
+          description: 'The period every change is measured against: the same number of days right before `from`. Null for all time (MAX).'
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/InsightComparisonPeriodDto'
+        overview:
+          $ref: '#/components/schemas/OverviewInsightsDto'
+        confirmation:
+          $ref: '#/components/schemas/ConfirmationInsightsDto'
+        shipping:
+          $ref: '#/components/schemas/ShippingInsightsDto'
+        advertising:
+          $ref: '#/components/schemas/AdvertisingInsightsDto'
+        expenses:
+          $ref: '#/components/schemas/ExpensesInsightsDto'
+        returns:
+          $ref: '#/components/schemas/ReturnsInsightsDto'
+      required:
+        - currency
+        - period
+        - overview
+        - confirmation
+        - shipping
+        - advertising
+        - expenses
+        - returns
+    UpdateOrderConfirmationDto:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - CONFIRMED
+            - CANCELLED
+            - FAILED
+            - PENDING
+          description: Outcome of the confirmation call. CANCELLED records that the customer cancelled; it does not cancel the order on the store platform. PENDING clears an earlier outcome.
+        reason:
+          type: string
+          enum:
+            - NO_ANSWER
+            - WRONG_NUMBER
+            - FAKE_ORDER
+            - CUSTOMER_REFUSED
+            - CUSTOMER_CANCELLED
+            - DUPLICATE_ORDER
+            - OUT_OF_STOCK
+            - OTHER
+          description: Why the call failed or the customer cancelled. Only kept for FAILED and CANCELLED.
+        note:
+          type: string
+          maxLength: 500
+          description: Optional note shown on the order timeline.
+      required:
+        - status
+    OrderConfirmationResponseDto:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - PENDING
+            - CONFIRMED
+            - CANCELLED
+            - FAILED
+        method:
+          type: string
+          enum:
+            - AI
+            - MANUAL
+          nullable: true
+          description: Who confirmed the order. Null unless CONFIRMED.
+        reason:
+          type: string
+          enum:
+            - NO_ANSWER
+            - WRONG_NUMBER
+            - FAKE_ORDER
+            - CUSTOMER_REFUSED
+            - CUSTOMER_CANCELLED
+            - DUPLICATE_ORDER
+            - OUT_OF_STOCK
+            - OTHER
+          nullable: true
+        inferred:
+          type: boolean
+          description: 'true when nothing was recorded and the status comes from the order itself: cancelled orders count as CANCELLED, and orders already sent to a courier or fulfilled count as manually CONFIRMED.'
+        updatedAt:
+          type: object
+          nullable: true
+          format: date-time
+        orderId:
+          type: string
+          format: uuid
+      required:
+        - status
+        - inferred
+        - orderId
     YouCanAuthorizationResponseDto:
       type: object
       properties:

@@ -1,7 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CurrencyService } from '../currency/currency.service';
+import {
+  DatedConverter,
+  ExchangeRateHistoryService,
+} from '../currency/exchange-rate-history.service';
 
 /** Inclusive calendar dates (YYYY-MM-DD). null = unbounded. */
 export interface AdSpendRange {
@@ -47,6 +51,8 @@ interface AccountRow {
   platform: string;
   accountName: string | null;
   currency: string;
+  /** YYYY-MM-DD of the spend, used to pick that day's exchange rate. */
+  day: string;
   spend: Prisma.Decimal;
   results: bigint | number;
   lastSyncedAt: Date | null;
@@ -54,6 +60,7 @@ interface AccountRow {
 
 interface MonthRow {
   month: string;
+  day: string;
   currency: string;
   spend: Prisma.Decimal;
 }
@@ -61,13 +68,24 @@ interface MonthRow {
 // Ad spend is read live from synced snapshots, never copied into Expense
 // rows: platforms revise recent days, and a copy would drift. Only tracked
 // (selected) campaigns count toward a store's spend. Disconnected accounts
-// keep their history, because that money was really spent.
+// keep their history, because that money was really spent. Spend in another
+// currency is converted at the rate of the day it was spent, so past totals
+// do not move with today's exchange rate.
 @Injectable()
 export class AdsSpendService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly currency: CurrencyService,
+    @Optional() private readonly rateHistory?: ExchangeRateHistoryService,
   ) {}
+
+  private converter(): DatedConverter {
+    if (this.rateHistory) return this.rateHistory.converter();
+    return {
+      convert: (amount, from, to) =>
+        this.currency.convertOrNull(amount, from, to),
+    };
+  }
 
   async getTotals(
     store: AdSpendStore,
@@ -79,6 +97,7 @@ export class AdsSpendService {
         c."platform"::text AS "platform",
         c."displayName" AS "accountName",
         s."currency",
+        to_char(s."date", 'YYYY-MM-DD') AS "day",
         COALESCE(SUM(s."spend"), 0) AS "spend",
         COALESCE(SUM(s."results"), 0) AS "results",
         MAX(c."lastSyncedAt") AS "lastSyncedAt"
@@ -88,9 +107,10 @@ export class AdsSpendService {
       WHERE c."storeId" = ${store.id}
         AND cp."tracked" = true
         ${dateFilter(range)}
-      GROUP BY c."id", c."platform", c."displayName", s."currency"
-      ORDER BY c."platform", c."displayName", s."currency"
+      GROUP BY c."id", c."platform", c."displayName", s."currency", "day"
+      ORDER BY c."platform", c."displayName", s."currency", "day"
     `);
+    const convert = this.converter();
 
     let spend = new Prisma.Decimal(0);
     let results = 0;
@@ -101,15 +121,19 @@ export class AdsSpendService {
       { spend: Prisma.Decimal; results: number }
     >();
     const unconverted = new Map<string, Prisma.Decimal>();
-    const accounts: AdSpendAccount[] = [];
+    const accounts = new Map<
+      string,
+      AdSpendAccount & { unconvertedDays: number }
+    >();
 
     for (const row of rows) {
       const rowSpend = new Prisma.Decimal(row.spend);
       const rowResults = Number(row.results);
-      const converted = await this.currency.convertOrNull(
+      const converted = await convert.convert(
         rowSpend,
         row.currency,
         store.baseCurrency,
+        row.day,
       );
       results += rowResults;
       const platform = byPlatform.get(row.platform) ?? {
@@ -130,15 +154,27 @@ export class AdsSpendService {
         );
       }
       byPlatform.set(row.platform, platform);
-      accounts.push({
+
+      const key = `${row.connectionId}:${row.currency}`;
+      const account = accounts.get(key) ?? {
         connectionId: row.connectionId,
         platform: row.platform,
         accountName: row.accountName,
         accountCurrency: row.currency,
-        spendInAccountCurrency: rowSpend,
-        spend: converted,
-        results: rowResults,
-      });
+        spendInAccountCurrency: new Prisma.Decimal(0),
+        spend: new Prisma.Decimal(0),
+        results: 0,
+        unconvertedDays: 0,
+      };
+      account.spendInAccountCurrency =
+        account.spendInAccountCurrency.plus(rowSpend);
+      account.results += rowResults;
+      if (converted && account.spend) {
+        account.spend = account.spend.plus(converted);
+      } else if (!converted && !rowSpend.isZero()) {
+        account.unconvertedDays += 1;
+      }
+      accounts.set(key, account);
       if (
         row.lastSyncedAt &&
         (!dataUpdatedAt || row.lastSyncedAt > dataUpdatedAt)
@@ -157,7 +193,12 @@ export class AdsSpendService {
         platform,
         ...value,
       })),
-      accounts,
+      accounts: [...accounts.values()].map(
+        ({ unconvertedDays, ...account }) => ({
+          ...account,
+          spend: unconvertedDays > 0 ? null : account.spend,
+        }),
+      ),
       unconverted: toUnconverted(unconverted),
       dataUpdatedAt,
     };
@@ -175,6 +216,7 @@ export class AdsSpendService {
     const rows = await this.prisma.$queryRaw<MonthRow[]>(Prisma.sql`
       SELECT
         to_char(s."date", 'YYYY-MM') AS "month",
+        to_char(s."date", 'YYYY-MM-DD') AS "day",
         s."currency",
         COALESCE(SUM(s."spend"), 0) AS "spend"
       FROM "AdsMetricSnapshot" s
@@ -183,16 +225,18 @@ export class AdsSpendService {
       WHERE c."storeId" = ${store.id}
         AND cp."tracked" = true
         AND s."date" >= ${calendarFrom ?? since.toISOString().slice(0, 10)}::date
-      GROUP BY "month", s."currency"
+      GROUP BY "month", "day", s."currency"
     `);
+    const convert = this.converter();
 
     const byMonth = new Map<string, Prisma.Decimal>();
     const unconverted = new Map<string, Prisma.Decimal>();
     for (const row of rows) {
-      const converted = await this.currency.convertOrNull(
+      const converted = await convert.convert(
         row.spend,
         row.currency,
         store.baseCurrency,
+        row.day,
       );
       if (converted) {
         byMonth.set(
