@@ -7,6 +7,7 @@ import {
   SalaryPaymentStatus,
   StaffStatus,
 } from '@prisma/client';
+import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { StaffSalaryService } from '../src/staff/staff-salary.service';
@@ -57,7 +58,11 @@ postgres('Staff salary PostgreSQL transactions', () => {
     });
     const access = new StoreAccessService(db as PrismaService);
     salary = new StaffSalaryService(db as PrismaService, access);
-    staffService = new StaffService(db as PrismaService, access);
+    staffService = new StaffService(
+      db as PrismaService,
+      access,
+      new ConfigService(),
+    );
   });
 
   afterAll(async () => {
@@ -258,7 +263,7 @@ postgres('Staff salary PostgreSQL transactions', () => {
   it('staff creation saves account status and salary atomically, with no password in responses', async () => {
     const result = await staffService.create(ownerId, {
       name: 'Test inactive employee',
-      phone: `test-create-${randomUUID()}`,
+      phone: `+2126${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`,
       password: 'test-only-password',
       status: StaffStatus.INACTIVE,
       salary: {

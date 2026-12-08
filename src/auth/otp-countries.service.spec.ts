@@ -7,24 +7,53 @@ function build(env: Record<string, string> = {}) {
 }
 
 describe('OtpCountriesService', () => {
-  it('lists countries with dial code, flag and channels, sorted by name', () => {
-    const { defaultCountry, countries } = build().list();
-
-    expect(defaultCountry).toBe('MA');
-    expect(countries.find((c) => c.code === 'MA')).toEqual({
-      code: 'MA',
-      name: 'Morocco',
-      dialCode: '+212',
-      flag: '🇲🇦',
-      sms: true,
-      whatsapp: true,
+  it('lists only Morocco by default', () => {
+    expect(build().list()).toEqual({
+      defaultCountry: 'MA',
+      countries: [
+        {
+          code: 'MA',
+          name: 'Morocco',
+          dialCode: '+212',
+          flag: '🇲🇦',
+          sms: true,
+          whatsapp: true,
+        },
+      ],
     });
-    const names = countries.map((c) => c.name);
-    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, 'en')));
+  });
+
+  it('lists the configured allowed countries sorted by name, ignoring unknown codes', () => {
+    const { countries } = build({
+      OTP_ALLOWED_COUNTRIES: 'ma, fr, xx, be',
+    }).list();
+
+    expect(countries.map((c) => c.name)).toEqual([
+      'Belgium',
+      'France',
+      'Morocco',
+    ]);
+  });
+
+  it('only allows new numbers from the allowed countries', () => {
+    const service = build();
+
+    expect(service.isAllowed('+212612345678')).toBe(true);
+    expect(service.isAllowed('+33612345678')).toBe(false);
+    expect(() => service.assertAllowed('+33612345678')).toThrow(
+      new BadRequestException('Only phone numbers from Morocco are supported'),
+    );
+  });
+
+  it('ignores a default country that is not allowed', () => {
+    expect(build({ OTP_DEFAULT_COUNTRY: 'FR' }).list().defaultCountry).toBe(
+      'MA',
+    );
   });
 
   it('marks channels disabled per configured country', () => {
     const service = build({
+      OTP_ALLOWED_COUNTRIES: 'MA,FR',
       OTP_SMS_DISABLED_COUNTRIES: 'ma, xx',
       OTP_WHATSAPP_DISABLED_COUNTRIES: 'FR',
       OTP_DEFAULT_COUNTRY: 'fr',

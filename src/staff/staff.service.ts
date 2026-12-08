@@ -3,8 +3,14 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma, StaffStatus } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import type { CountryCode } from 'libphonenumber-js';
+import {
+  allowedPhoneCountries,
+  assertPhoneCountryAllowed,
+} from '../auth/phone-country-policy';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   StoreAccessService,
@@ -55,10 +61,15 @@ const BCRYPT_ROUNDS = 10;
 
 @Injectable()
 export class StaffService {
+  private readonly allowedPhoneCountries: ReadonlySet<CountryCode>;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly storeAccess: StoreAccessService,
-  ) {}
+    configService: ConfigService,
+  ) {
+    this.allowedPhoneCountries = allowedPhoneCountries(configService);
+  }
 
   async list(
     userId: string,
@@ -123,6 +134,7 @@ export class StaffService {
     dto: CreateStaffDto,
   ): Promise<StaffDetailResponseDto> {
     const { storeId } = await this.storeAccess.requireOwner(userId);
+    assertPhoneCountryAllowed(dto.phone, this.allowedPhoneCountries);
 
     const existingPhone = await this.prisma.user.findUnique({
       where: { phone: dto.phone },
@@ -178,6 +190,7 @@ export class StaffService {
     const staff = await this.requireStaff(storeId, staffId, STAFF_INCLUDE);
 
     if (dto.phone && dto.phone !== staff.user.phone) {
+      assertPhoneCountryAllowed(dto.phone, this.allowedPhoneCountries);
       const clash = await this.prisma.user.findUnique({
         where: { phone: dto.phone },
       });

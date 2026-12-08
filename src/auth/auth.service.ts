@@ -40,6 +40,7 @@ export class AuthService {
 
   async sendOtp(sendOtpDto: SendOtpDto) {
     const { phone, channel = 'sms' } = sendOtpDto;
+    await this.assertPhoneCanSignIn(phone);
     this.otpCountries.assertChannelAvailable(phone, channel);
 
     await this.assertRateLimit(
@@ -74,6 +75,7 @@ export class AuthService {
     // Find or create user
     let user = await this.prisma.user.findUnique({ where: { phone } });
     if (!user) {
+      this.otpCountries.assertAllowed(phone);
       user = await this.prisma.user.create({
         data: {
           phone,
@@ -151,6 +153,8 @@ export class AuthService {
   // verifies it before the swap actually happens, exactly like sign-up.
   async requestPhoneChange(userId: string, dto: SendOtpDto) {
     const { phone, channel = 'sms' } = dto;
+    this.otpCountries.assertAllowed(phone);
+    this.otpCountries.assertChannelAvailable(phone, channel);
 
     await this.assertRateLimit(
       `auth:phone-change:request:${userId}`,
@@ -182,6 +186,7 @@ export class AuthService {
 
   async confirmPhoneChange(userId: string, dto: VerifyOtpDto) {
     const { phone, otp } = dto;
+    this.otpCountries.assertAllowed(phone);
 
     await this.assertRateLimit(
       `auth:phone-change:confirm:${userId}`,
@@ -404,5 +409,19 @@ export class AuthService {
 
   private clearRateLimit(key: string) {
     return this.rateLimit.clear(key);
+  }
+
+  /**
+   * New accounts are limited to the allowed countries. A number from another
+   * country can still request an OTP when it already belongs to an account,
+   * so merchants who registered before the restriction are not locked out.
+   */
+  private async assertPhoneCanSignIn(phone: string): Promise<void> {
+    if (this.otpCountries.isAllowed(phone)) return;
+    const existing = await this.prisma.user.findUnique({
+      where: { phone },
+      select: { id: true },
+    });
+    if (!existing) this.otpCountries.assertAllowed(phone);
   }
 }

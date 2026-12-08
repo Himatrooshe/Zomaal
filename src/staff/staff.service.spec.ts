@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
@@ -29,7 +30,13 @@ function build() {
   const storeAccess = {
     requireOwner: jest.fn().mockResolvedValue(STORE_ACCESS),
   };
-  const service = new StaffService(prisma as never, storeAccess as never);
+  const service = new StaffService(
+    prisma as never,
+    storeAccess as never,
+    {
+      get: () => undefined,
+    } as never,
+  );
   return { service, prisma, storeAccess };
 }
 
@@ -73,6 +80,23 @@ describe('StaffService', () => {
         password: 'password123',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects creating staff with a non-Moroccan phone', async () => {
+    const { service, prisma } = build();
+    const moroccoOnly = new BadRequestException(
+      'Only phone numbers from Morocco are supported',
+    );
+
+    await expect(
+      service.create('owner-user', {
+        name: 'X',
+        phone: '+33612345678',
+        password: 'password123',
+      }),
+    ).rejects.toThrow(moroccoOnly);
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
     expect(prisma.user.create).not.toHaveBeenCalled();
   });
 

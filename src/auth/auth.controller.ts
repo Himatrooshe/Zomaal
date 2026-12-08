@@ -121,7 +121,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Countries for the phone number picker',
     description:
-      'Public. Every country with its flag and dial code, plus whether an OTP can be sent there by SMS and by WhatsApp. Join `dialCode` and the local number into E.164 (e.g. +212612345678) for `phone` in send-otp, verify-otp and login. Hide or disable a channel when its flag is false.',
+      'Public. The countries the app accepts (Morocco only by default, set by OTP_ALLOWED_COUNTRIES) with flag and dial code, plus whether an OTP can be sent there by SMS and by WhatsApp. New accounts must use one of these countries; existing accounts from other countries can still sign in. Join `dialCode` and the local number into E.164 (e.g. +212612345678) for `phone` in send-otp, verify-otp and login. Hide or disable a channel when its flag is false.',
   })
   @ApiOkResponse({ type: OtpCountriesResponseDto })
   countries() {
@@ -133,7 +133,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Send OTP to phone number',
     description:
-      'Requires `Content-Type: application/json`. Requests a six-digit OTP by SMS (default) or WhatsApp. This endpoint does not require an access token and is limited to three requests per phone/channel in ten minutes.',
+      'Requires `Content-Type: application/json`. Requests a six-digit OTP by SMS (default) or WhatsApp. This endpoint does not require an access token and is limited to three requests per phone/channel in ten minutes. A number from a country not listed by GET /auth/countries gets 400 unless it already belongs to an account.',
   })
   @ApiBody({
     type: SendOtpDto,

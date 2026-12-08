@@ -49,7 +49,7 @@ export class CreateStaffDto {
 
   @ApiProperty({
     description:
-      'Login phone number, E.164 format. Must not already belong to another account.',
+      'Login phone number, E.164 format, from a country listed by GET /auth/countries (Morocco by default). Must not already belong to another account.',
     example: '+212600000002',
   })
   @IsString()
@@ -116,7 +116,10 @@ export class UpdateStaffDto {
   @MaxLength(120)
   name?: string;
 
-  @ApiPropertyOptional({ description: 'Login phone number, E.164 format.' })
+  @ApiPropertyOptional({
+    description:
+      'Login phone number, E.164 format, from a country listed by GET /auth/countries.',
+  })
   @ValidateIf((_object, value: unknown) => value !== undefined)
   @IsString()
   @IsPhoneNumber()

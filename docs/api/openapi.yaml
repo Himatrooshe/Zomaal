@@ -111,7 +111,7 @@ paths:
         - Auth
   /auth/countries:
     get:
-      description: Public. Every country with its flag and dial code, plus whether an OTP can be sent there by SMS and by WhatsApp. Join `dialCode` and the local number into E.164 (e.g. +212612345678) for `phone` in send-otp, verify-otp and login. Hide or disable a channel when its flag is false.
+      description: Public. The countries the app accepts (Morocco only by default, set by OTP_ALLOWED_COUNTRIES) with flag and dial code, plus whether an OTP can be sent there by SMS and by WhatsApp. New accounts must use one of these countries; existing accounts from other countries can still sign in. Join `dialCode` and the local number into E.164 (e.g. +212612345678) for `phone` in send-otp, verify-otp and login. Hide or disable a channel when its flag is false.
       operationId: Auth_countries
       parameters: []
       responses:
@@ -126,7 +126,7 @@ paths:
         - Auth
   /auth/send-otp:
     post:
-      description: 'Requires `Content-Type: application/json`. Requests a six-digit OTP by SMS (default) or WhatsApp. This endpoint does not require an access token and is limited to three requests per phone/channel in ten minutes.'
+      description: 'Requires `Content-Type: application/json`. Requests a six-digit OTP by SMS (default) or WhatsApp. This endpoint does not require an access token and is limited to three requests per phone/channel in ten minutes. A number from a country not listed by GET /auth/countries gets 400 unless it already belongs to an account.'
       operationId: Auth_sendOtp
       parameters: []
       requestBody:
@@ -30868,7 +30868,7 @@ components:
           maxLength: 120
         phone:
           type: string
-          description: Login phone number, E.164 format. Must not already belong to another account.
+          description: Login phone number, E.164 format, from a country listed by GET /auth/countries (Morocco by default). Must not already belong to another account.
           example: '+212600000002'
         password:
           type: string
@@ -30935,7 +30935,7 @@ components:
           maxLength: 120
         phone:
           type: string
-          description: Login phone number, E.164 format.
+          description: Login phone number, E.164 format, from a country listed by GET /auth/countries.
         password:
           type: string
           minLength: 8

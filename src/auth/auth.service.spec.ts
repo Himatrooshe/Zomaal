@@ -96,6 +96,66 @@ describe('AuthService.sendOtp', () => {
   });
 });
 
+describe('AuthService phone country restriction', () => {
+  const FOREIGN_PHONE = '+33612345678';
+  const MOROCCO_ONLY = new BadRequestException(
+    'Only phone numbers from Morocco are supported',
+  );
+
+  it('rejects an OTP for a new non-Moroccan number before calling the provider', async () => {
+    const { service, prisma, otpProvider } = build();
+    prisma.user.findUnique.mockResolvedValue(null);
+
+    await expect(service.sendOtp({ phone: FOREIGN_PHONE })).rejects.toThrow(
+      MOROCCO_ONLY,
+    );
+    expect(otpProvider.sendOtp).not.toHaveBeenCalled();
+  });
+
+  it('still sends an OTP to an existing account with a non-Moroccan number', async () => {
+    const { service, prisma, otpProvider } = build();
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1' });
+
+    await service.sendOtp({ phone: FOREIGN_PHONE });
+
+    expect(otpProvider.sendOtp).toHaveBeenCalledWith(FOREIGN_PHONE, 'sms');
+  });
+
+  it('does not look up the account for a Moroccan number', async () => {
+    const { service, prisma } = build();
+
+    await service.sendOtp({ phone: SYNTHETIC_PHONE });
+
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('refuses to create an account for a non-Moroccan number on verify', async () => {
+    const { service, prisma, otpProvider } = build();
+    otpProvider.verifyOtp.mockResolvedValue(true);
+    prisma.user.findUnique.mockResolvedValue(null);
+
+    await expect(
+      service.verifyOtp({ phone: FOREIGN_PHONE, otp: '000000' }),
+    ).rejects.toThrow(MOROCCO_ONLY);
+  });
+
+  it('rejects changing the account phone to a non-Moroccan number', async () => {
+    const { service, otpProvider } = build();
+
+    await expect(
+      service.requestPhoneChange('user-1', { phone: FOREIGN_PHONE }),
+    ).rejects.toThrow(MOROCCO_ONLY);
+    await expect(
+      service.confirmPhoneChange('user-1', {
+        phone: FOREIGN_PHONE,
+        otp: '000000',
+      }),
+    ).rejects.toThrow(MOROCCO_ONLY);
+    expect(otpProvider.sendOtp).not.toHaveBeenCalled();
+    expect(otpProvider.verifyOtp).not.toHaveBeenCalled();
+  });
+});
+
 describe('AuthService.login rememberMe', () => {
   async function loginWith(rememberMe?: boolean) {
     const { service, prisma, jwtService } = buildWithRealJwt();

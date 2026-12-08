@@ -1,12 +1,18 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  getCountries,
   getCountryCallingCode,
   parsePhoneNumberFromString,
   type CountryCode,
 } from 'libphonenumber-js';
 import type { OtpChannel } from './dto/send-otp.dto';
+import {
+  allowedPhoneCountries,
+  assertPhoneCountryAllowed,
+  isKnownCountry,
+  isPhoneCountryAllowed,
+  parseCountryList,
+} from './phone-country-policy';
 
 export interface OtpCountry {
   code: string;
@@ -17,22 +23,23 @@ export interface OtpCountry {
   whatsapp: boolean;
 }
 
-const FALLBACK_DEFAULT_COUNTRY = 'MA';
-
 /**
  * Countries the phone picker can offer, with the OTP channels that work for
- * each. Channel blocks mirror the OTP provider's own geo permissions and are
- * configured per environment (OTP_SMS_DISABLED_COUNTRIES /
- * OTP_WHATSAPP_DISABLED_COUNTRIES, comma-separated ISO codes).
+ * each. The picker lists only OTP_ALLOWED_COUNTRIES (default MA). Channel
+ * blocks mirror the OTP provider's own geo permissions and are configured per
+ * environment (OTP_SMS_DISABLED_COUNTRIES / OTP_WHATSAPP_DISABLED_COUNTRIES,
+ * comma-separated ISO codes).
  */
 @Injectable()
 export class OtpCountriesService {
+  private readonly allowed: Set<CountryCode>;
   private readonly smsDisabled: Set<string>;
   private readonly whatsappDisabled: Set<string>;
   private readonly defaultCountry: string;
   private cached: OtpCountry[] | null = null;
 
   constructor(configService: ConfigService) {
+    this.allowed = allowedPhoneCountries(configService);
     this.smsDisabled = parseCountryList(
       configService.get<string>('OTP_SMS_DISABLED_COUNTRIES'),
     );
@@ -43,16 +50,19 @@ export class OtpCountriesService {
       .get<string>('OTP_DEFAULT_COUNTRY')
       ?.trim()
       .toUpperCase();
+    const sortedAllowed = [...this.allowed].sort();
     this.defaultCountry =
-      configured && isKnownCountry(configured)
+      configured && isKnownCountry(configured) && this.allowed.has(configured)
         ? configured
-        : FALLBACK_DEFAULT_COUNTRY;
+        : this.allowed.has('MA')
+          ? 'MA'
+          : sortedAllowed[0];
   }
 
   list(): { defaultCountry: string; countries: OtpCountry[] } {
     if (!this.cached) {
       const names = new Intl.DisplayNames(['en'], { type: 'region' });
-      this.cached = getCountries()
+      this.cached = [...this.allowed]
         .map((code) => ({
           code,
           name: names.of(code) ?? code,
@@ -64,6 +74,16 @@ export class OtpCountriesService {
         .sort((a, b) => a.name.localeCompare(b.name, 'en'));
     }
     return { defaultCountry: this.defaultCountry, countries: this.cached };
+  }
+
+  /** Whether a number from this country can be newly attached to an account. */
+  isAllowed(phone: string): boolean {
+    return isPhoneCountryAllowed(phone, this.allowed);
+  }
+
+  /** Rejects numbers that cannot be newly attached to an account. */
+  assertAllowed(phone: string): void {
+    assertPhoneCountryAllowed(phone, this.allowed);
   }
 
   /** Rejects before calling the provider when the channel is off for the number's country. */
@@ -79,19 +99,6 @@ export class OtpCountriesService {
       );
     }
   }
-}
-
-function parseCountryList(value: string | undefined): Set<string> {
-  return new Set(
-    (value ?? '')
-      .split(',')
-      .map((code) => code.trim().toUpperCase())
-      .filter(isKnownCountry),
-  );
-}
-
-function isKnownCountry(code: string): code is CountryCode {
-  return (getCountries() as string[]).includes(code);
 }
 
 function flagEmoji(code: string): string {

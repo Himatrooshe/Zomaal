@@ -71,7 +71,11 @@ postgres('Staff live findings with PostgreSQL and HTTP validation', () => {
       providers: [
         {
           provide: StaffService,
-          useValue: new StaffService(db as PrismaService, access),
+          useValue: new StaffService(
+            db as PrismaService,
+            access,
+            new ConfigService(),
+          ),
         },
         {
           provide: StaffSalaryService,
