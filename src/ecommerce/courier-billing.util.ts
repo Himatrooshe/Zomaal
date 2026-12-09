@@ -2,6 +2,8 @@ import { Prisma } from '@prisma/client';
 
 /**
  * Courier parcel per order with what the courier collected and charged.
+ * `statusAt` is when the courier last changed the parcel status.
+ * `trackingNumber` is the courier's own parcel code (also its return reference).
  * Mirrors the order-status CTE: dispatch shipments (Sendit, QuickLivraison,
  * ForceLog, OzoneExpress), plus Ameex parcels linked through timeline events
  * for orders with no dispatch.
@@ -9,7 +11,9 @@ import { Prisma } from '@prisma/client';
 export const COURIER_PARCEL_CTE = Prisma.sql`
   WITH ameex_parcel AS (
     SELECT DISTINCT ON (events."orderId")
-      events."orderId", am."normalizedStatus", am."codAmount", am."fee", am."currency"
+      events."orderId", am."normalizedStatus", am."codAmount", am."fee", am."currency",
+      COALESCE(am."lastActionAt", am."providerUpdatedAt", am."updatedAt") AS "statusAt",
+      am."providerCode" AS "trackingNumber"
     FROM "EcommerceOrderEvent" events
     INNER JOIN "AmeexShipment" am ON am."id"=events."metadata"->>'shipmentId'
     INNER JOIN "EcommerceOrder" o ON o."id"=events."orderId"
@@ -25,14 +29,24 @@ export const COURIER_PARCEL_CTE = Prisma.sql`
       COALESCE(sendit."normalizedStatus", quick."normalizedStatus", forcelog."normalizedStatus", ozone."normalizedStatus") AS "normalizedStatus",
       COALESCE(sendit."codAmount", quick."codAmount", forcelog."codAmount", ozone."codAmount") AS "codAmount",
       COALESCE(sendit."fee", quick."fee", forcelog."fee", ozone."fee") AS "fee",
-      COALESCE(sendit."currency", quick."currency", forcelog."currency", ozone."currency") AS "currency"
+      COALESCE(sendit."currency", quick."currency", forcelog."currency", ozone."currency") AS "currency",
+      COALESCE(
+        sendit."lastActionAt", sendit."providerUpdatedAt", sendit."updatedAt",
+        quick."lastActionAt", quick."providerUpdatedAt", quick."updatedAt",
+        forcelog."lastActionAt", forcelog."providerUpdatedAt", forcelog."updatedAt",
+        ozone."lastActionAt", ozone."providerUpdatedAt", ozone."updatedAt"
+      ) AS "statusAt",
+      COALESCE(
+        sendit."providerCode", quick."providerCode", forcelog."providerCode", ozone."providerCode",
+        dispatch."providerTracking", dispatch."merchantTracking"
+      ) AS "trackingNumber"
     FROM "EcommerceOrderDispatch" dispatch
     LEFT JOIN "SenditShipment" sendit ON sendit."dispatchId" = dispatch."id"
     LEFT JOIN "QuickLivraisonShipment" quick ON quick."dispatchId" = dispatch."id"
     LEFT JOIN "ForceLogShipment" forcelog ON forcelog."dispatchId" = dispatch."id"
     LEFT JOIN "OzoneExpressShipment" ozone ON ozone."dispatchId" = dispatch."id"
     UNION ALL
-    SELECT "orderId",'AMEEX',"normalizedStatus","codAmount","fee","currency" FROM ameex_parcel
+    SELECT "orderId",'AMEEX',"normalizedStatus","codAmount","fee","currency","statusAt","trackingNumber" FROM ameex_parcel
   )
 `;
 
@@ -68,7 +82,13 @@ export function courierBillingSql(
       (orders."codStatus" = 'COLLECTED') AS "paidOut",
       COALESCE(SUM(
         CASE WHEN cp."normalizedStatus" = 'DELIVERED'
-          THEN COALESCE(cp."codAmount", orders."codAmount", 0) ELSE 0 END
+          THEN COALESCE(cp."codAmount", orders."codAmount", 0)
+          -- Partial delivery: the courier collected cash for what the
+          -- customer kept (Returns "Mark as Sold") on a returned parcel.
+          ELSE COALESCE((
+            SELECT SUM(kept."revenue") FROM "EcommerceOrderFinancialEvent" kept
+            WHERE kept."orderId" = orders."id" AND kept."type" = 'PARTIAL_SALE'
+          ), 0) END
       ), 0) AS "collected",
       COALESCE(SUM(COALESCE(cp."fee", 0)), 0) AS "fees",
       COUNT(*)::int AS "parcels"
@@ -97,7 +117,7 @@ export interface CourierBillingRow {
 }
 
 export interface CourierBillingTotals {
-  /** COD cash the courier collected on delivered parcels. */
+  /** COD cash the courier collected: delivered parcels, plus the kept part of partially delivered ones. */
   collected: Prisma.Decimal;
   /** Courier fees on delivered parcels. */
   deliveryFees: Prisma.Decimal;
@@ -179,8 +199,12 @@ export async function summarizeCourierBilling(
           target.paidOutParcels += parcels;
         }
       } else {
+        // Returned parcels carry cash only for a partial delivery.
+        target.collected = target.collected.plus(collected);
         target.returnFees = target.returnFees.plus(fees);
         target.returnedParcels += parcels;
+        if (row.paidOut && collected.gt(0))
+          target.paidOut = target.paidOut.plus(collected.minus(fees));
       }
     }
   }

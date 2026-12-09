@@ -262,6 +262,10 @@ export function conditionEffects(
       return delivered
         ? [{ ...good, type: InventoryMovementType.RETURN_DAMAGED }, damaged]
         : [damaged];
+    case ProductCondition.SOLD:
+      // Kept by the customer: its stock leaves as a sale through
+      // OrderStockService.consumeSoldUnits, not as a return movement.
+      return [];
     case ProductCondition.LOST:
     case ProductCondition.MISSING:
       return delivered

@@ -245,6 +245,31 @@ export class OrderStockService {
     return updated;
   }
 
+  /**
+   * Partial delivery ("Mark as Sold"): units the customer kept leave stock
+   * as delivered. Runs after the condition flow released the line's
+   * reservation, so the units are taken from ON_HAND. Each inventory item
+   * moves once per line (idempotency key), so retries never move it twice.
+   */
+  async consumeSoldUnits(input: {
+    storeId: string;
+    orderLabel: string;
+    lineId: string;
+    units: StockUnit[];
+  }): Promise<void> {
+    for (const unit of input.units) {
+      if (unit.quantity <= 0) continue;
+      await this.move(input.storeId, unit, {
+        type: InventoryMovementType.ORDER_DELIVERED,
+        bucket: InventoryBucket.ON_HAND,
+        delta: -unit.quantity,
+        reason: `Kept by the customer: order ${input.orderLabel} partially delivered`,
+        lineId: input.lineId,
+        idempotencyKey: `return-sold:${input.lineId}`,
+      });
+    }
+  }
+
   async reconcileReturnTargets(input: {
     storeId: string;
     orderId: string;

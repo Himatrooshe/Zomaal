@@ -100,6 +100,27 @@ const DELIVERED_ORDER_FILTER = Prisma.sql`
   COALESCE((SELECT SUM(CASE WHEN outcome."type" IN ('REVENUE_RECOGNIZED','REVENUE_REINSTATED') THEN 1 WHEN outcome."type"='REVENUE_REVERSED' THEN -1 ELSE 0 END)
     FROM "EcommerceOrderFinancialEvent" outcome WHERE outcome."orderId"=orders."id"),0)>0
 `;
+// What counts as a sale for revenue: delivered orders in full, plus the part
+// of a partially delivered order the customer kept (PARTIAL_SALE ledger
+// events from Returns "Mark as Sold") — only its revenue, no shipping or tax.
+const SOLD_ORDERS = Prisma.sql`(
+  SELECT orders."id", orders."connectionId", orders."currency", orders."processedAt",
+    orders."grossSales", orders."discounts", orders."refunds", orders."netSales",
+    orders."shipping", orders."tax", orders."totalCollected"
+  FROM "EcommerceOrder" orders
+  WHERE ${DELIVERED_ORDER_FILTER}
+  UNION ALL
+  SELECT orders."id", orders."connectionId", orders."currency", orders."processedAt",
+    kept."revenue", 0, 0, kept."revenue", 0, 0, kept."revenue"
+  FROM "EcommerceOrder" orders
+  INNER JOIN (
+    SELECT "orderId", SUM("revenue") AS "revenue"
+    FROM "EcommerceOrderFinancialEvent"
+    WHERE "type" = 'PARTIAL_SALE'
+    GROUP BY "orderId"
+  ) kept ON kept."orderId" = orders."id"
+  WHERE NOT (${DELIVERED_ORDER_FILTER})
+) orders`;
 const MAX_TIMESERIES_DAYS = 366;
 
 // Courier statuses grouped as "still moving toward delivery" for the order
@@ -1637,12 +1658,11 @@ export class EcommerceService {
         COALESCE(SUM(orders."shipping"), 0) AS "shipping",
         COALESCE(SUM(orders."tax"), 0) AS "tax",
         COALESCE(SUM(orders."totalCollected"), 0) AS "totalCollected"
-      FROM "EcommerceOrder" orders
+      FROM ${SOLD_ORDERS}
       INNER JOIN "EcommerceConnection" connection
         ON connection."id" = orders."connectionId"
       WHERE connection."storeId" = ${store.id}
         AND connection."includeInRevenue" = true
-        AND ${DELIVERED_ORDER_FILTER}
         ${dateFilter}
       GROUP BY connection."platform", orders."currency"
       ORDER BY connection."platform", orders."currency"
@@ -1680,12 +1700,11 @@ export class EcommerceService {
         COALESCE(SUM(orders."shipping"), 0) AS "shipping",
         COALESCE(SUM(orders."tax"), 0) AS "tax",
         COALESCE(SUM(orders."totalCollected"), 0) AS "totalCollected"
-      FROM "EcommerceOrder" orders
+      FROM ${SOLD_ORDERS}
       INNER JOIN "EcommerceConnection" connection
         ON connection."id" = orders."connectionId"
       WHERE connection."storeId" = ${store.id}
         AND connection."includeInRevenue" = true
-        AND ${DELIVERED_ORDER_FILTER}
         ${dateFilter}
       GROUP BY "date", orders."currency"
       ORDER BY "date", orders."currency"

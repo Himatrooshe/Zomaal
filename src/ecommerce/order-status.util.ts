@@ -9,6 +9,10 @@ import { OrderEventType } from './constants/order-event-type';
 // "delivered" means for a given order.
 export const STATUS_PRIORITY: string[] = [
   OrderEventType.DELIVERED,
+  // The customer kept part of a refused/returned parcel: the final outcome,
+  // ahead of the courier's return events (a Delivered entry is added when
+  // they kept everything).
+  OrderEventType.PARTIALLY_DELIVERED,
   OrderEventType.RETURN_IN_TRANSIT,
   OrderEventType.RETURNED,
   OrderEventType.RETURN_REQUESTED,

@@ -35,6 +35,7 @@ import { ApiErrorDto } from '../common/dto/api-error.dto';
 import { ReturnRequestService } from './return-request.service';
 import {
   DetectReturnDto,
+  MarkSoldDto,
   DetectedReturnResponseDto,
   ReturnListQueryDto,
   ReturnListResponseDto,
@@ -72,9 +73,10 @@ export class ReturnRequestController {
   @ApiOperation({
     summary: 'List return requests (Returns screen)',
     description:
-      'Backs the summary cards (Total Returns / Pending Verification / Total Order Confirm) ' +
-      'and the tabbed, searchable list. DELAYED is a NEED_VERIFICATION request older than 2 ' +
-      'days — computed on read, not a stored status.',
+      'Backs the Returns screen: the four cards (Total Returns, Incoming Returns, Verified Orders, Pending Verification), ' +
+      'a count for each filter chip, and the filtered, searchable list. `from`/`to`/`timezone` select calendar days (omit both for all time, MAX). ' +
+      'INCOMING rows are parcels the courier reports as refused or coming back that were never scanned (returnRequestId null; open them with POST /ecommerce/returns/detect and orderId). ' +
+      'DELAYED is a NEED_VERIFICATION request older than 2 days, computed on read.',
   })
   @ApiOkResponse({
     type: ReturnListResponseDto,
@@ -174,6 +176,51 @@ export class ReturnRequestController {
   ): Promise<VerifiedReturnResponseDto> {
     return this.returns.verify(user.userId, returnRequestId, dto, access);
   }
+
+  @Post(':returnRequestId/lines/:orderLineId/mark-sold')
+  @RequirePermission(PERMISSIONS.RETURNS_PROCESS)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Mark a returned product as sold (the customer kept it)',
+    description:
+      'Return Detected screen "Mark as Sold", for a partial delivery: the customer kept `quantity` units of this product (default: all of them) and paid for them cash on delivery; the rest of the parcel comes back. ' +
+      'Books a partial sale for the kept units only (their price after their share of any order discount, no delivery charge, minus their product cost), so they count in revenue, income, profit and courier billing. ' +
+      'The kept units leave stock as delivered and are recorded with condition SOLD; the other units keep their Good/Damaged/Missing check. The order timeline shows Partially delivered. ' +
+      'Final: there is no undo. Safe to retry with the same quantity. The return becomes PROCESSED once every unit is sold or checked. ' +
+      'If the customer kept every product, the order is treated as delivered: its status becomes Delivered, it leaves the Returns list and cards, and the return no longer counts against the customer.',
+  })
+  @ApiParam({ name: 'returnRequestId', format: 'uuid' })
+  @ApiParam({ name: 'orderLineId', format: 'uuid' })
+  @ApiOkResponse({ type: DetectedReturnResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Invalid IDs, or quantity outside 1..ordered quantity.',
+    type: ApiErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Return request not found, or the product is not part of it.',
+    type: ApiErrorDto,
+  })
+  @ApiConflictResponse({
+    description:
+      'Already marked as sold with a different quantity; the order is already counted as delivered in full; not enough units left (damaged/missing units recorded); or a pack checked per component.',
+    type: ApiErrorDto,
+  })
+  markSold(
+    @CurrentUser() user: JwtPayload,
+    @Param('returnRequestId', new ParseUUIDPipe()) returnRequestId: string,
+    @Param('orderLineId', new ParseUUIDPipe()) orderLineId: string,
+    @Body() dto: MarkSoldDto,
+    @CurrentStoreAccess() access: StoreAccess,
+  ): Promise<DetectedReturnResponseDto> {
+    return this.returns.markSold(
+      user.userId,
+      returnRequestId,
+      orderLineId,
+      dto.quantity,
+      access,
+    );
+  }
+
   @Get(':returnRequestId')
   @RequirePermission(PERMISSIONS.RETURNS_VIEW)
   @Header('Cache-Control', 'private, no-store')

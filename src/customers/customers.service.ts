@@ -60,6 +60,7 @@ const STATUS_LABEL: Record<string, string> = {
   [OrderEventType.CONFIRMATION_CANCELLED]: 'Cancelled at confirmation',
   [OrderEventType.CONFIRMATION_FAILED]: 'Confirmation failed',
   [OrderEventType.CONFIRMATION_RESET]: 'Awaiting confirmation',
+  [OrderEventType.PARTIALLY_DELIVERED]: 'Partially delivered',
   [OrderEventType.OTHER]: 'Updated',
   // EcommerceOrderStatus fallback values.
   CANCELLED: 'Cancelled',

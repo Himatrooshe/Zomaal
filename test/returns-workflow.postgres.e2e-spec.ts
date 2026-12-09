@@ -205,7 +205,12 @@ postgres('Returns workflow with PostgreSQL', () => {
     if (pool) await pool.end();
   });
 
-  async function fixture(lineCount = 1, linked = true, orderCurrency = 'MAD') {
+  async function fixture(
+    lineCount = 1,
+    linked = true,
+    orderCurrency = 'MAD',
+    delivered = true,
+  ) {
     const customer = await db.customer.create({
       data: {
         storeId: stores[0],
@@ -290,18 +295,20 @@ postgres('Returns workflow with PostgreSQL', () => {
     });
     await stock.reserveOrder(order.id);
     const tracking = `TEST-TRACK-${randomUUID()}`;
-    await db.ecommerceOrderEvent.create({
-      data: {
-        orderId: order.id,
-        providerEventId: 'fixture-delivered',
-        source: 'SYSTEM',
-        type: OrderEventType.DELIVERED,
-        title: 'Test delivery',
-        occurredAt: new Date(now.getTime() + 1000),
-        metadata: { number: tracking },
-      },
-    });
-    await financial.syncUndispatchedOrder(order.id);
+    if (delivered) {
+      await db.ecommerceOrderEvent.create({
+        data: {
+          orderId: order.id,
+          providerEventId: 'fixture-delivered',
+          source: 'SYSTEM',
+          type: OrderEventType.DELIVERED,
+          title: 'Test delivery',
+          occurredAt: new Date(now.getTime() + 1000),
+          metadata: { number: tracking },
+        },
+      });
+      await financial.syncUndispatchedOrder(order.id);
+    }
     await db.ecommerceOrderEvent.create({
       data: {
         orderId: order.id,
@@ -440,6 +447,214 @@ postgres('Returns workflow with PostgreSQL', () => {
     expect(complete.body.status).toBe('PROCESSED');
     expect(complete.body.lossSummary.netLoss).toBe('75.00');
     expect(await balance(f.item.id)).toMatchObject({ onHand: 18, reserved: 0 });
+  });
+
+  async function markSold(
+    returnId: string,
+    lineId: string,
+    quantity?: number,
+    expected = 200,
+  ) {
+    const response = await request(server)
+      .post(`/ecommerce/returns/${returnId}/lines/${lineId}/mark-sold`)
+      .set('x-test-user', owner)
+      .send(quantity === undefined ? {} : { quantity })
+      .expect(expected);
+    return response.body as DetectedReturnResponseDto;
+  }
+
+  it('marks one of two refused units as sold: partial sale, kept unit leaves stock, the other is checked', async () => {
+    const f = await fixture(1, true, 'MAD', false);
+    // Refused, never delivered: the courier's return released the reservation.
+    expect(await balance(f.item.id)).toMatchObject({ onHand: 20, reserved: 0 });
+    const detected = await detect(f);
+    const lineId = f.order.lines[0].id;
+
+    const first = await markSold(detected.returnRequestId, lineId, 1);
+    expect(first.status).toBe('NEED_VERIFICATION');
+    expect(first.products[0].soldQuantity).toBe(1);
+    expect(first.products[0].markedSoldAt).toEqual(expect.any(String));
+    expect(await balance(f.item.id)).toMatchObject({ onHand: 19, reserved: 0 });
+    const sale = await db.ecommerceOrderFinancialEvent.findFirstOrThrow({
+      where: { orderId: f.order.id, type: 'PARTIAL_SALE' },
+    });
+    expect(sale.revenue.toFixed(2)).toBe('100.00');
+    expect(sale.productCost.toFixed(2)).toBe('30.00');
+    expect(sale.shippingCost.toFixed(2)).toBe('0.00');
+
+    // The returned unit is checked afterwards; the sold unit is kept.
+    const checked = await verify(detected.returnRequestId, [
+      { orderLineId: lineId, condition: 'GOOD' },
+    ]);
+    expect(checked.body.status).toBe('PROCESSED');
+    expect(await balance(f.item.id)).toMatchObject({ onHand: 19, damaged: 0 });
+    const line = await db.ecommerceOrderLine.findUniqueOrThrow({
+      where: { id: lineId },
+    });
+    expect(line.condition).toBe('MIXED');
+    const after = await request(server)
+      .get(`/ecommerce/returns/${detected.returnRequestId}`)
+      .set('x-test-user', owner)
+      .expect(200);
+    const body = after.body as DetectedReturnResponseDto;
+    expect(body.products[0].soldQuantity).toBe(1);
+    expect(body.lossSummary.originalOrderValue).toBe('100.00');
+
+    const timeline = await db.ecommerceOrderEvent.findMany({
+      where: { orderId: f.order.id, type: 'PARTIALLY_DELIVERED' },
+    });
+    expect(timeline).toHaveLength(1);
+    const totals = await financial.getSummary(owner, f.order.id);
+    expect(totals.revenue).toBe('100.00');
+  });
+
+  it('keeps Mark as Sold final: a retry changes nothing and another quantity is refused', async () => {
+    const f = await fixture();
+    const detected = await detect(f);
+    const lineId = f.order.lines[0].id;
+    // Delivered earlier, then returned: the kept unit already left stock.
+    expect(await balance(f.item.id)).toMatchObject({ onHand: 18, reserved: 0 });
+
+    await markSold(detected.returnRequestId, lineId, 1);
+    expect(await balance(f.item.id)).toMatchObject({ onHand: 18 });
+    const counts = async () => ({
+      movements: await db.inventoryMovement.count({
+        where: { inventoryItemId: f.item.id },
+      }),
+      ledger: await db.ecommerceOrderFinancialEvent.count({
+        where: { orderId: f.order.id },
+      }),
+      timeline: await db.ecommerceOrderEvent.count({
+        where: { orderId: f.order.id, type: 'PARTIALLY_DELIVERED' },
+      }),
+    });
+    const before = await counts();
+    await markSold(detected.returnRequestId, lineId, 1);
+    await markSold(detected.returnRequestId, lineId, 2, 409);
+    expect(await counts()).toEqual(before);
+    expect(before.timeline).toBe(1);
+
+    // SOLD can only be recorded through Mark as Sold.
+    await verify(
+      detected.returnRequestId,
+      [{ orderLineId: lineId, condition: 'SOLD', quantity: 1 }],
+      400,
+    );
+    const done = await verify(detected.returnRequestId, [
+      { orderLineId: lineId, condition: 'GOOD' },
+    ]);
+    expect(done.body.status).toBe('PROCESSED');
+    expect(await balance(f.item.id)).toMatchObject({ onHand: 19 });
+    expect(
+      await db.ecommerceOrderFinancialEvent.count({
+        where: { orderId: f.order.id, type: 'PARTIAL_SALE' },
+      }),
+    ).toBe(1);
+  });
+
+  it('treats a parcel the customer kept entirely as delivered, not a return', async () => {
+    const f = await fixture(1, true, 'MAD', false);
+    const detected = await detect(f);
+    const returnsCount = async () =>
+      (await db.customer.findUniqueOrThrow({ where: { id: f.customer.id } }))
+        .returnsCount;
+    expect(await returnsCount()).toBe(1);
+    const listed = async () =>
+      (
+        (
+          await request(server)
+            .get(`/ecommerce/returns?search=${f.order.orderName}`)
+            .set('x-test-user', owner)
+            .expect(200)
+        ).body as ReturnListResponseDto
+      ).counts.all;
+    expect(await listed()).toBe(1);
+
+    const body = await markSold(detected.returnRequestId, f.order.lines[0].id);
+    expect(body.status).toBe('PROCESSED');
+    expect(body.products[0].soldQuantity).toBe(2);
+    expect(await returnsCount()).toBe(0);
+    expect(await listed()).toBe(0);
+    expect(
+      await db.ecommerceOrderEvent.count({
+        where: { orderId: f.order.id, type: 'DELIVERED' },
+      }),
+    ).toBe(1);
+    expect(await balance(f.item.id)).toMatchObject({ onHand: 18, reserved: 0 });
+    const totals = await financial.getSummary(owner, f.order.id);
+    expect(totals.revenue).toBe('200.00');
+
+    // Retrying changes nothing.
+    await markSold(detected.returnRequestId, f.order.lines[0].id);
+    expect(await returnsCount()).toBe(0);
+    expect(await balance(f.item.id)).toMatchObject({ onHand: 18 });
+  });
+
+  it('refuses a quantity above the ordered quantity', async () => {
+    const f = await fixture();
+    const detected = await detect(f);
+    await markSold(detected.returnRequestId, f.order.lines[0].id, 3, 400);
+    expect(
+      await db.ecommerceOrderFinancialEvent.count({
+        where: { orderId: f.order.id, type: 'PARTIAL_SALE' },
+      }),
+    ).toBe(0);
+  });
+
+  it('refuses to mark a damaged product as sold and leaves stock alone', async () => {
+    const f = await fixture();
+    const detected = await detect(f);
+    const lineId = f.order.lines[0].id;
+    await verify(detected.returnRequestId, [
+      { orderLineId: lineId, condition: 'DAMAGED' },
+    ]);
+    const before = await balance(f.item.id);
+
+    await markSold(detected.returnRequestId, lineId, 1, 409);
+
+    expect(await balance(f.item.id)).toMatchObject({
+      onHand: before.onHand,
+      damaged: before.damaged,
+    });
+  });
+
+  it('shows the returns cards and filter counts for the selected dates', async () => {
+    const f = await fixture();
+    const detected = await detect(f);
+    const today = new Date().toISOString().slice(0, 10);
+    const list = async (query: string) =>
+      (
+        await request(server)
+          .get(`/ecommerce/returns?${query}`)
+          .set('x-test-user', owner)
+          .expect(200)
+      ).body as ReturnListResponseDto;
+
+    const current = await list(`from=${today}&to=${today}`);
+    expect(current.summary.pendingVerification.orders).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(current.counts.all).toBe(
+      current.counts.incoming +
+        current.counts.needVerification +
+        current.counts.delayed +
+        current.counts.processed,
+    );
+    expect(current.summary.totalReturns.orders).toBe(current.counts.all);
+    expect(
+      current.data.some(
+        (row) => row.returnRequestId === detected.returnRequestId,
+      ),
+    ).toBe(true);
+
+    const past = await list('from=2000-01-01&to=2000-01-02');
+    expect(past.counts.all).toBe(0);
+    expect(past.data).toEqual([]);
+
+    await request(server)
+      .get('/ecommerce/returns?from=2026-12-07&to=2026-12-01')
+      .set('x-test-user', owner)
+      .expect(400);
   });
 
   it('does not invent product costs or stock for an unmatched line', async () => {

@@ -249,6 +249,23 @@ export class CustomerRiskService {
   }
 
   /**
+   * Takes back one counted incident (e.g. a return that turned out to be a
+   * delivery: the customer kept everything). Never below zero. Does not lift
+   * a blacklist: that stays a merchant decision.
+   */
+  async decrementRiskCounter(
+    storeId: string,
+    customerId: string,
+    category: RiskCategory,
+  ): Promise<void> {
+    const field = COUNTER_FIELD[category];
+    await this.prisma.customer.updateMany({
+      where: { id: customerId, storeId, [field]: { gt: 0 } },
+      data: { [field]: { decrement: 1 } },
+    });
+  }
+
+  /**
    * An order moved to CANCELLED on its platform. A duplicate the merchant
    * cancelled from the Duplicate Orders screen is the merchant's cleanup,
    * not the customer's behaviour, so it doesn't count against them.

@@ -12,7 +12,7 @@ import {
   MinLength,
 } from 'class-validator';
 import {
-  PRODUCT_CONDITIONS,
+  VERIFIABLE_CONDITIONS,
   ProductCondition,
 } from '../constants/product-condition';
 
@@ -26,8 +26,11 @@ export class RecordProductConditionDto {
   @MaxLength(64)
   productCode: string;
 
-  @ApiProperty({ enum: PRODUCT_CONDITIONS, example: ProductCondition.DAMAGED })
-  @IsIn(PRODUCT_CONDITIONS)
+  @ApiProperty({
+    enum: VERIFIABLE_CONDITIONS,
+    example: ProductCondition.DAMAGED,
+  })
+  @IsIn(VERIFIABLE_CONDITIONS)
   condition: ProductCondition;
 
   @ApiPropertyOptional({

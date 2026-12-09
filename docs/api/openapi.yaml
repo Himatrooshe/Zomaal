@@ -8981,17 +8981,44 @@ paths:
         - E-commerce Revenue
   /ecommerce/returns:
     get:
-      description: Backs the summary cards (Total Returns / Pending Verification / Total Order Confirm) and the tabbed, searchable list. DELAYED is a NEED_VERIFICATION request older than 2 days — computed on read, not a stored status.
+      description: 'Backs the Returns screen: the four cards (Total Returns, Incoming Returns, Verified Orders, Pending Verification), a count for each filter chip, and the filtered, searchable list. `from`/`to`/`timezone` select calendar days (omit both for all time, MAX). INCOMING rows are parcels the courier reports as refused or coming back that were never scanned (returnRequestId null; open them with POST /ecommerce/returns/detect and orderId). DELAYED is a NEED_VERIFICATION request older than 2 days, computed on read.'
       operationId: ReturnRequest_list
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first reporting date in the requested timezone. Omit for an all-time summary.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-07-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last reporting date in the requested timezone. Omit for an all-time summary.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-07-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for date boundaries and daily grouping. Times are stored in UTC.
+          schema:
+            maxLength: 64
+            default: UTC
+            example: Africa/Casablanca
+            type: string
         - name: status
           required: false
           in: query
+          description: INCOMING = parcels the courier reports as refused or on their way back that have not been scanned yet. NEED_VERIFICATION excludes DELAYED (open for more than 2 days).
           schema:
             default: ALL
             type: string
             enum:
               - ALL
+              - INCOMING
               - NEED_VERIFICATION
               - DELAYED
               - PROCESSED
@@ -9189,6 +9216,71 @@ paths:
       security:
         - bearer: []
       summary: Record conditions and confirm a return (Return Detected screen "Confirm")
+      tags:
+        - E-commerce Returns
+  /ecommerce/returns/{returnRequestId}/lines/{orderLineId}/mark-sold:
+    post:
+      description: 'Return Detected screen "Mark as Sold", for a partial delivery: the customer kept `quantity` units of this product (default: all of them) and paid for them cash on delivery; the rest of the parcel comes back. Books a partial sale for the kept units only (their price after their share of any order discount, no delivery charge, minus their product cost), so they count in revenue, income, profit and courier billing. The kept units leave stock as delivered and are recorded with condition SOLD; the other units keep their Good/Damaged/Missing check. The order timeline shows Partially delivered. Final: there is no undo. Safe to retry with the same quantity. The return becomes PROCESSED once every unit is sold or checked. If the customer kept every product, the order is treated as delivered: its status becomes Delivered, it leaves the Returns list and cards, and the return no longer counts against the customer.'
+      operationId: ReturnRequest_markSold
+      parameters:
+        - name: returnRequestId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: orderLineId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkSoldDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetectedReturnResponseDto'
+        '400':
+          description: Invalid IDs, or quantity outside 1..ordered quantity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: You don't have permission to access Returns.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Return request not found, or the product is not part of it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: Already marked as sold with a different quantity; the order is already counted as delivered in full; not enough units left (damaged/missing units recorded); or a pack checked per component.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Mark a returned product as sold (the customer kept it)
       tags:
         - E-commerce Returns
   /ecommerce/returns/{returnRequestId}:
@@ -27172,23 +27264,88 @@ components:
       type: object
       properties:
         totalReturns:
-          $ref: '#/components/schemas/ReturnSummaryCardDto'
+          description: incomingReturns + pendingVerification + verifiedOrders for the selected dates.
+          allOf:
+            - $ref: '#/components/schemas/ReturnSummaryCardDto'
+        incomingReturns:
+          description: Parcels the courier reports as refused or on their way back (refused, return pending, in transit, returned to warehouse/seller/stock) that have not been scanned yet.
+          allOf:
+            - $ref: '#/components/schemas/ReturnSummaryCardDto'
+        verifiedOrders:
+          description: Scanned returns where every product has a condition.
+          allOf:
+            - $ref: '#/components/schemas/ReturnSummaryCardDto'
         pendingVerification:
-          $ref: '#/components/schemas/ReturnSummaryCardDto'
+          description: Scanned returns where not every product has a condition yet (delayed ones included).
+          allOf:
+            - $ref: '#/components/schemas/ReturnSummaryCardDto'
         totalOrderConfirm:
-          description: Interpreted as orders awaiting COD confirmation (financialStatus PENDING with a codAmount set) — a different concept from returns, grouped onto the same screen per the mockup. Flag if this interpretation is wrong.
+          deprecated: true
+          description: Kept for older app versions; not a returns figure and not date-filtered. Orders awaiting COD confirmation (financialStatus PENDING with a codAmount set).
           allOf:
             - $ref: '#/components/schemas/ReturnSummaryCardDto'
       required:
         - totalReturns
+        - incomingReturns
+        - verifiedOrders
         - pendingVerification
         - totalOrderConfirm
+    ReturnListCountsDto:
+      type: object
+      properties:
+        all:
+          type: number
+          example: 0
+        incoming:
+          type: number
+          example: 0
+        needVerification:
+          type: number
+          example: 0
+        delayed:
+          type: number
+          example: 0
+        processed:
+          type: number
+          example: 0
+      required:
+        - all
+        - incoming
+        - needVerification
+        - delayed
+        - processed
+    ReturnCourierStatusDto:
+      type: object
+      properties:
+        courier:
+          type: string
+          example: SENDIT
+          description: SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS or AMEEX.
+        status:
+          type: string
+          example: REFUSED
+          description: Normalized courier parcel status (ShippingShipmentStatus), e.g. REFUSED or RETURN_IN_TRANSIT.
+        statusAt:
+          type: object
+          nullable: true
+          format: date-time
+          description: When the courier last changed the parcel status.
+        trackingNumber:
+          type: object
+          nullable: true
+          example: TRACKING-CODE
+          description: The courier's tracking number for the parcel; shown as the return number (the courier's return reference). Null when the courier gave none.
+      required:
+        - courier
+        - status
     ReturnListItemDto:
       type: object
       properties:
         returnRequestId:
           type: string
           format: uuid
+          nullable: true
+          description: Null for INCOMING rows (not scanned yet). Open those with POST /ecommerce/returns/detect using orderId.
         orderId:
           type: string
           format: uuid
@@ -27203,22 +27360,29 @@ components:
           nullable: true
         productSummary:
           type: string
-          description: First returned line's product name, plus a count of any others.
-          example: Product name
+          description: First returned product as "Product – Variant" (variant omitted when there is none), plus a count of any others.
+          example: Product name – Variant
         status:
           type: string
           enum:
+            - INCOMING
             - NEED_VERIFICATION
             - DELAYED
             - PROCESSED
         value:
           type: string
           example: '100.00'
+          description: Value of the returned products in the store currency.
+        courierStatus:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/ReturnCourierStatusDto'
         createdAt:
           type: string
           format: date-time
+          description: 'Date used by the date filter: when the return was detected, or for INCOMING rows when the courier last changed the parcel status.'
       required:
-        - returnRequestId
         - orderId
         - productSummary
         - status
@@ -27233,6 +27397,10 @@ components:
           description: Store base currency — same unit as summary card and row values. Not invented from UI mocks.
         summary:
           $ref: '#/components/schemas/ReturnListSummaryDto'
+        counts:
+          description: Number of returns behind each filter chip, for the selected dates and search (the cards ignore the search).
+          allOf:
+            - $ref: '#/components/schemas/ReturnListCountsDto'
         data:
           type: array
           items:
@@ -27249,6 +27417,7 @@ components:
       required:
         - currency
         - summary
+        - counts
         - data
         - total
         - page
@@ -27297,11 +27466,33 @@ components:
           description: Zomaal Product Code of the matched variant (pack code for bundles); null when the order line isn't linked to a Zomaal product.
         name:
           type: string
+          description: Product name as it appears on the order line.
+        productName:
+          type: string
+          description: 'Product name for the card: the linked Zomaal product name, else the order line name.'
+        variantName:
+          type: string
+          nullable: true
+          example: Black / M
+          description: Variant of the linked Zomaal product (its option values). Null for single-variant products, packs and unlinked lines.
         quantity:
           type: number
+        unitPrice:
+          type: string
+          example: '100.00'
+          description: Price of one unit.
         totalPrice:
           type: string
           example: '100.00'
+        soldQuantity:
+          type: number
+          example: 0
+          description: Units the customer kept and paid for (Mark as Sold, partial delivery). 0 when none.
+        markedSoldAt:
+          type: object
+          nullable: true
+          format: date-time
+          description: When the product was marked as sold. Null when it was not.
         imageUrl:
           type: object
           nullable: true
@@ -27315,7 +27506,9 @@ components:
             - LOST
             - RETURNED
             - MISSING
-          description: Already-recorded condition from a previous verification, if any.
+            - SOLD
+            - MIXED
+          description: Already-recorded condition, if any. SOLD = the customer kept every unit; MIXED = units have different outcomes (see allocations).
       required:
         - kind
         - components
@@ -27324,15 +27517,18 @@ components:
         - conditionRevision
         - orderLineId
         - name
+        - productName
         - quantity
+        - unitPrice
         - totalPrice
+        - soldQuantity
     ReturnLossPreviewDto:
       type: object
       properties:
         originalOrderValue:
           type: string
           example: '100.00'
-          description: Sum of the returned lines' totalPrice — what the customer paid for these items.
+          description: Sum of the returned lines' totalPrice — what the customer paid for these items — minus the value of units the customer kept (Mark as Sold).
         deliveryCost:
           type: string
           example: '25.00'
@@ -27367,6 +27563,16 @@ components:
             - NEED_VERIFICATION
             - DELAYED
             - PROCESSED
+        courierStatus:
+          nullable: true
+          description: Courier parcel status shown on the order card (e.g. Refused, with its date). Null when the order was not shipped through a connected courier.
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/ReturnCourierStatusDto'
+        detectedAt:
+          type: string
+          format: date-time
+          description: When the return was detected.
         customerName:
           type: object
           description: Customer name — from platform data (Shopify/YouCan/Lightfunnels) or the manual order.
@@ -27391,6 +27597,7 @@ components:
         - returnRequestId
         - orderId
         - status
+        - detectedAt
         - customerName
         - customerPhone
         - address
@@ -27464,6 +27671,14 @@ components:
         - returnRequestId
         - status
         - lossSummary
+    MarkSoldDto:
+      type: object
+      properties:
+        quantity:
+          type: number
+          minimum: 1
+          description: How many units (packs for a pack product) the customer kept and paid for. Defaults to the whole ordered quantity of this product.
+          example: 1
     InsightPeriodDto:
       type: object
       properties:

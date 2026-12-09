@@ -1215,6 +1215,12 @@ model ReturnRequestLine {
   orderLineId String
   orderLine   EcommerceOrderLine @relation(fields: [orderLineId], references: [id], onDelete: Cascade)
 
+  // "Mark as Sold" on the Return Detected screen: the product came back in
+  // good condition and was put back into sellable stock. No revenue is
+  // recorded; a later real order sells it.
+  markedSoldAt       DateTime?
+  markedSoldByUserId String?
+
   @@unique([returnRequestId, orderLineId])
 }
 

@@ -6,7 +6,12 @@ import {
   withOrderTransaction,
   isOrderTransaction,
 } from '../prisma/order-transaction';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma, ShippingShipmentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { OrderStockService } from './order-stock.service';
@@ -18,6 +23,8 @@ import {
 } from './order-stock.util';
 import { resolvePackagingUnitCosts } from '../warehouse/packaging-cost.util';
 import { OrderEventType } from './constants/order-event-type';
+import { ProductCondition } from './constants/product-condition';
+import { conditionSnapshot } from './order-condition.service';
 import { refreshCodStatus } from './cod-status.util';
 import { WhatsAppTriggerService } from '../whatsapp/whatsapp-trigger.service';
 import {
@@ -61,6 +68,8 @@ const SHIPMENT_SYNC_SELECT = {
 const REVENUE_RECOGNIZED_KEY = 'revenue-recognized';
 const REVENUE_REVERSED_KEY = 'revenue-reversed';
 const SHIPPING_LOSS_KEY = 'shipping-loss';
+export const PARTIAL_SALE_TYPE = 'PARTIAL_SALE';
+const partialSaleKey = (orderLineId: string) => `partial-sale:${orderLineId}`;
 
 type SyncReason =
   | 'NOT_DISPATCHED'
@@ -208,6 +217,9 @@ export class EcommerceOrderFinancialService {
   ) {
     try {
       if (outcome === 'DELIVERED') {
+        // After a partial delivery the kept units already left stock and the
+        // rest came back; a late courier "delivered" must not deduct them.
+        if (await this.hasPartialSale(orderId)) return;
         await this.orderStock.deliverOrder(orderId, deliveredAt);
       } else {
         await this.orderStock.releaseOrder(orderId);
@@ -272,6 +284,10 @@ export class EcommerceOrderFinancialService {
         damageCost = damageCost.plus(event.damageCost);
       } else if (event.type === 'SHIPPING_LOSS') {
         shippingCost = shippingCost.plus(event.shippingCost);
+      } else if (event.type === PARTIAL_SALE_TYPE) {
+        revenue = revenue.plus(event.revenue);
+        productCost = productCost.plus(event.productCost);
+        giftCost = giftCost.plus(event.giftCost);
       }
     }
 
@@ -683,6 +699,164 @@ export class EcommerceOrderFinancialService {
     });
   }
 
+  /**
+   * Partial delivery ("Mark as Sold" on a return): the customer kept
+   * `quantity` units of one order line and paid for them cash on delivery.
+   * Books one PARTIAL_SALE ledger event per line: the kept units' price
+   * (after their share of any order-level discount; no delivery charge) as
+   * revenue, minus their product and gift cost. The delivery cost stays
+   * booked once by the courier outcome. Immutable and idempotent per line.
+   */
+  async recognizePartialSale(
+    orderId: string,
+    orderLineId: string,
+    quantity: number,
+  ) {
+    return withOrderTransaction(this.prisma, orderId, (tx) =>
+      this.forTransaction(tx).recognizePartialSaleLocked(
+        orderId,
+        orderLineId,
+        quantity,
+      ),
+    );
+  }
+
+  private async recognizePartialSaleLocked(
+    orderId: string,
+    orderLineId: string,
+    quantity: number,
+  ) {
+    const idempotencyKey = partialSaleKey(orderLineId);
+    const existing = await this.prisma.ecommerceOrderFinancialEvent.findUnique({
+      where: { orderId_idempotencyKey: { orderId, idempotencyKey } },
+    });
+    if (existing) return existing;
+
+    const outcomes = await this.prisma.ecommerceOrderFinancialEvent.findMany({
+      where: {
+        orderId,
+        type: {
+          in: ['REVENUE_RECOGNIZED', 'REVENUE_REINSTATED', 'REVENUE_REVERSED'],
+        },
+      },
+      select: { type: true },
+    });
+    const delivered = outcomes.reduce(
+      (net, event) => net + (event.type === 'REVENUE_REVERSED' ? -1 : 1),
+      0,
+    );
+    if (delivered > 0)
+      throw new ConflictException(
+        'This order is already counted as delivered in full',
+      );
+
+    const order = await this.prisma.ecommerceOrder.findUniqueOrThrow({
+      where: { id: orderId },
+      select: {
+        id: true,
+        currency: true,
+        netSales: true,
+        connection: { select: { store: { select: { baseCurrency: true } } } },
+        lines: { include: ORDER_LINE_STOCK_INCLUDE },
+      },
+    });
+    const line = order.lines.find((candidate) => candidate.id === orderLineId);
+    if (!line) throw new NotFoundException('Order line not found');
+    if (
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      quantity > line.quantity
+    )
+      throw new ConflictException('Kept quantity exceeds the ordered quantity');
+
+    const zero = new Prisma.Decimal(0);
+    const linesTotal = order.lines.reduce(
+      (sum, candidate) => sum.plus(candidate.totalPrice),
+      zero,
+    );
+    // Share of an order-level discount, never a markup.
+    const discountFactor =
+      linesTotal.gt(0) && order.netSales.gte(0) && order.netSales.lt(linesTotal)
+        ? order.netSales.dividedBy(linesTotal)
+        : new Prisma.Decimal(1);
+    const revenue = line.totalPrice
+      .times(quantity)
+      .dividedBy(line.quantity)
+      .times(discountFactor)
+      .toDecimalPlaces(4);
+
+    const convert = requiredCurrencyConverter(this.currency);
+    const costs = orderLineCosts({ ...line, quantity }, new Map());
+    const productCost = await convert(
+      costs.productCost,
+      order.connection.store.baseCurrency,
+      order.currency,
+    );
+    const giftCost = await convert(
+      costs.giftCost,
+      order.connection.store.baseCurrency,
+      order.currency,
+    );
+
+    return this.prisma.ecommerceOrderFinancialEvent.upsert({
+      where: { orderId_idempotencyKey: { orderId, idempotencyKey } },
+      create: {
+        orderId,
+        type: PARTIAL_SALE_TYPE,
+        revenue,
+        productCost,
+        shippingCost: zero,
+        damageCost: zero,
+        giftCost,
+        packagingCost: zero,
+        netProfitImpact: revenue.minus(productCost).minus(giftCost),
+        currency: order.currency,
+        reason: `Customer kept ${quantity} × ${line.name} (partial delivery)`,
+        idempotencyKey,
+      },
+      update: {},
+    });
+  }
+
+  private async hasPartialSale(orderId: string): Promise<boolean> {
+    const partial = await this.prisma.ecommerceOrderFinancialEvent.findFirst({
+      where: { orderId, type: PARTIAL_SALE_TYPE },
+      select: { id: true },
+    });
+    return partial !== null;
+  }
+
+  /**
+   * Stock side of a partial delivery: the units recorded SOLD on the line
+   * leave stock as delivered. A line already delivered earlier left stock
+   * then, so nothing moves. Idempotent.
+   */
+  async consumeSoldStock(storeId: string, orderLineId: string) {
+    const line = await this.prisma.ecommerceOrderLine.findUniqueOrThrow({
+      where: { id: orderLineId },
+      select: {
+        id: true,
+        stockStatus: true,
+        conditionAllocations: true,
+        order: { select: { id: true, orderName: true } },
+      },
+    });
+    const sold = conditionSnapshot(line.conditionAllocations)?.entries.find(
+      (entry) => entry.condition === ProductCondition.SOLD,
+    );
+    if (!sold || line.stockStatus === 'DELIVERED') return;
+    await this.orderStock.consumeSoldUnits({
+      storeId,
+      orderLabel: line.order.orderName ?? line.order.id,
+      lineId: line.id,
+      units: sold.units.map((unit) => ({
+        inventoryItemId: unit.inventoryItemId,
+        quantity: unit.quantity,
+        role: 'PRODUCT' as const,
+      })),
+    });
+  }
+
   private async applyRevenueRecognition(
     order: {
       id: string;
@@ -697,6 +871,14 @@ export class EcommerceOrderFinancialService {
       | null
       | undefined,
   ) {
+    // A partial delivery already booked what the customer kept; a later
+    // courier "delivered" must not book the whole order on top of it.
+    if (await this.hasPartialSale(order.id)) {
+      this.logger.warn(
+        `Order ${order.id} has a partial sale; full revenue recognition skipped`,
+      );
+      return null;
+    }
     const existing = await this.prisma.ecommerceOrderFinancialEvent.findUnique({
       where: {
         orderId_idempotencyKey: {

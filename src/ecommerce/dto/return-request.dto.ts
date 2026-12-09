@@ -27,8 +27,60 @@ import {
 } from 'class-validator';
 import {
   PRODUCT_CONDITIONS,
+  VERIFIABLE_CONDITIONS,
   ProductCondition,
 } from '../constants/product-condition';
+import { RevenueRangeQueryDto } from './revenue-query.dto';
+
+/** Courier parcel statuses that mean the parcel is coming back to the store. */
+export const INCOMING_RETURN_STATUSES = [
+  'REFUSED',
+  'RETURN_PENDING',
+  'RETURN_IN_TRANSIT',
+  'RETURNED_TO_WAREHOUSE',
+  'RETURN_INSPECTION',
+  'RETURNED_TO_STOCK',
+  'RETURNED_TO_SELLER',
+] as const;
+
+export const RETURN_LIST_FILTERS = [
+  'ALL',
+  'INCOMING',
+  'NEED_VERIFICATION',
+  'DELAYED',
+  'PROCESSED',
+] as const;
+export type ReturnListFilter = (typeof RETURN_LIST_FILTERS)[number];
+
+export class ReturnCourierStatusDto {
+  @ApiProperty({
+    example: 'SENDIT',
+    description: 'SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS or AMEEX.',
+  })
+  courier: string;
+
+  @ApiProperty({
+    example: 'REFUSED',
+    description:
+      'Normalized courier parcel status (ShippingShipmentStatus), e.g. REFUSED or RETURN_IN_TRANSIT.',
+  })
+  status: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    format: 'date-time',
+    description: 'When the courier last changed the parcel status.',
+  })
+  statusAt: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: 'TRACKING-CODE',
+    description:
+      "The courier's tracking number for the parcel; shown as the return number (the courier's return reference). Null when the courier gave none.",
+  })
+  trackingNumber: string | null;
+}
 
 // -----------------------------------------------------------------------------
 // Detect (Scan / Manual Verification screens)
@@ -80,7 +132,7 @@ export class ReturnLossPreviewDto {
   @ApiProperty({
     example: '100.00',
     description:
-      "Sum of the returned lines' totalPrice — what the customer paid for these items.",
+      "Sum of the returned lines' totalPrice — what the customer paid for these items — minus the value of units the customer kept (Mark as Sold).",
   })
   originalOrderValue: string;
 
@@ -129,23 +181,55 @@ export class DetectedReturnLineDto {
   })
   productCode: string | null;
 
-  @ApiProperty()
+  @ApiProperty({ description: 'Product name as it appears on the order line.' })
   name: string;
+
+  @ApiProperty({
+    description:
+      'Product name for the card: the linked Zomaal product name, else the order line name.',
+  })
+  productName: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    example: 'Black / M',
+    description:
+      'Variant of the linked Zomaal product (its option values). Null for single-variant products, packs and unlinked lines.',
+  })
+  variantName: string | null;
 
   @ApiProperty()
   quantity: number;
 
+  @ApiProperty({ example: '100.00', description: 'Price of one unit.' })
+  unitPrice: string;
+
   @ApiProperty({ example: '100.00' })
   totalPrice: string;
+
+  @ApiProperty({
+    example: 0,
+    description:
+      'Units the customer kept and paid for (Mark as Sold, partial delivery). 0 when none.',
+  })
+  soldQuantity: number;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    format: 'date-time',
+    description: 'When the product was marked as sold. Null when it was not.',
+  })
+  markedSoldAt: string | null;
 
   @ApiPropertyOptional({ nullable: true, format: 'uri' })
   imageUrl: string | null;
 
   @ApiPropertyOptional({
     nullable: true,
-    enum: PRODUCT_CONDITIONS,
+    enum: [...PRODUCT_CONDITIONS, 'MIXED'],
     description:
-      'Already-recorded condition from a previous verification, if any.',
+      'Already-recorded condition, if any. SOLD = the customer kept every unit; MIXED = units have different outcomes (see allocations).',
   })
   condition: string | null;
 }
@@ -169,6 +253,20 @@ export class DetectedReturnResponseDto {
 
   @ApiProperty({ enum: ['NEED_VERIFICATION', 'DELAYED', 'PROCESSED'] })
   status: string;
+
+  @ApiPropertyOptional({
+    type: ReturnCourierStatusDto,
+    nullable: true,
+    description:
+      'Courier parcel status shown on the order card (e.g. Refused, with its date). Null when the order was not shipped through a connected courier.',
+  })
+  courierStatus: ReturnCourierStatusDto | null;
+
+  @ApiProperty({
+    format: 'date-time',
+    description: 'When the return was detected.',
+  })
+  detectedAt: string;
 
   @ApiProperty({
     description:
@@ -239,8 +337,11 @@ export class VerifyReturnLineDto {
   @IsString()
   orderLineId: string;
 
-  @ApiProperty({ enum: PRODUCT_CONDITIONS, example: ProductCondition.DAMAGED })
-  @IsIn(PRODUCT_CONDITIONS)
+  @ApiProperty({
+    enum: VERIFIABLE_CONDITIONS,
+    example: ProductCondition.DAMAGED,
+  })
+  @IsIn(VERIFIABLE_CONDITIONS)
   condition: ProductCondition;
 
   @ApiPropertyOptional({ example: 120 })
@@ -273,6 +374,20 @@ export class VerifyReturnDto {
   lines: VerifyReturnLineDto[];
 }
 
+export class MarkSoldDto {
+  @ApiPropertyOptional({
+    minimum: 1,
+    description:
+      'How many units (packs for a pack product) the customer kept and paid for. Defaults to the whole ordered quantity of this product.',
+    example: 1,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  quantity?: number;
+}
+
 export class VerifiedReturnResponseDto {
   @ApiProperty({
     description:
@@ -295,14 +410,16 @@ export class VerifiedReturnResponseDto {
 // List (Returns screen)
 // -----------------------------------------------------------------------------
 
-export class ReturnListQueryDto {
+export class ReturnListQueryDto extends RevenueRangeQueryDto {
   @ApiPropertyOptional({
-    enum: ['ALL', 'NEED_VERIFICATION', 'DELAYED', 'PROCESSED'],
+    enum: RETURN_LIST_FILTERS,
     default: 'ALL',
+    description:
+      'INCOMING = parcels the courier reports as refused or on their way back that have not been scanned yet. NEED_VERIFICATION excludes DELAYED (open for more than 2 days).',
   })
   @IsOptional()
-  @IsIn(['ALL', 'NEED_VERIFICATION', 'DELAYED', 'PROCESSED'])
-  status?: 'ALL' | 'NEED_VERIFICATION' | 'DELAYED' | 'PROCESSED';
+  @IsIn(RETURN_LIST_FILTERS)
+  status?: ReturnListFilter;
 
   @ApiPropertyOptional({
     description:
@@ -333,8 +450,14 @@ export class ReturnListQueryDto {
 }
 
 export class ReturnListItemDto {
-  @ApiProperty({ format: 'uuid' })
-  returnRequestId: string;
+  @ApiPropertyOptional({
+    format: 'uuid',
+    nullable: true,
+    type: String,
+    description:
+      'Null for INCOMING rows (not scanned yet). Open those with POST /ecommerce/returns/detect using orderId.',
+  })
+  returnRequestId: string | null;
 
   @ApiProperty({ format: 'uuid' })
   orderId: string;
@@ -350,18 +473,30 @@ export class ReturnListItemDto {
 
   @ApiProperty({
     description:
-      "First returned line's product name, plus a count of any others.",
-    example: 'Product name',
+      'First returned product as "Product – Variant" (variant omitted when there is none), plus a count of any others.',
+    example: 'Product name – Variant',
   })
   productSummary: string;
 
-  @ApiProperty({ enum: ['NEED_VERIFICATION', 'DELAYED', 'PROCESSED'] })
+  @ApiProperty({
+    enum: ['INCOMING', 'NEED_VERIFICATION', 'DELAYED', 'PROCESSED'],
+  })
   status: string;
 
-  @ApiProperty({ example: '100.00' })
+  @ApiProperty({
+    example: '100.00',
+    description: 'Value of the returned products in the store currency.',
+  })
   value: string;
 
-  @ApiProperty({ format: 'date-time' })
+  @ApiPropertyOptional({ type: ReturnCourierStatusDto, nullable: true })
+  courierStatus: ReturnCourierStatusDto | null;
+
+  @ApiProperty({
+    format: 'date-time',
+    description:
+      'Date used by the date filter: when the return was detected, or for INCOMING rows when the courier last changed the parcel status.',
+  })
   createdAt: string;
 }
 
@@ -374,20 +509,57 @@ class ReturnSummaryCardDto {
 }
 
 export class ReturnListSummaryDto {
-  @ApiProperty({ type: ReturnSummaryCardDto })
+  @ApiProperty({
+    type: ReturnSummaryCardDto,
+    description:
+      'incomingReturns + pendingVerification + verifiedOrders for the selected dates.',
+  })
   totalReturns: ReturnSummaryCardDto;
-
-  @ApiProperty({ type: ReturnSummaryCardDto })
-  pendingVerification: ReturnSummaryCardDto;
 
   @ApiProperty({
     type: ReturnSummaryCardDto,
     description:
-      'Interpreted as orders awaiting COD confirmation (financialStatus PENDING with a ' +
-      'codAmount set) — a different concept from returns, grouped onto the same screen ' +
-      'per the mockup. Flag if this interpretation is wrong.',
+      'Parcels the courier reports as refused or on their way back (refused, return pending, in transit, returned to warehouse/seller/stock) that have not been scanned yet.',
+  })
+  incomingReturns: ReturnSummaryCardDto;
+
+  @ApiProperty({
+    type: ReturnSummaryCardDto,
+    description: 'Scanned returns where every product has a condition.',
+  })
+  verifiedOrders: ReturnSummaryCardDto;
+
+  @ApiProperty({
+    type: ReturnSummaryCardDto,
+    description:
+      'Scanned returns where not every product has a condition yet (delayed ones included).',
+  })
+  pendingVerification: ReturnSummaryCardDto;
+
+  @ApiProperty({
+    type: ReturnSummaryCardDto,
+    deprecated: true,
+    description:
+      'Kept for older app versions; not a returns figure and not date-filtered. Orders awaiting COD confirmation (financialStatus PENDING with a codAmount set).',
   })
   totalOrderConfirm: ReturnSummaryCardDto;
+}
+
+export class ReturnListCountsDto {
+  @ApiProperty({ example: 0 })
+  all: number;
+
+  @ApiProperty({ example: 0 })
+  incoming: number;
+
+  @ApiProperty({ example: 0 })
+  needVerification: number;
+
+  @ApiProperty({ example: 0 })
+  delayed: number;
+
+  @ApiProperty({ example: 0 })
+  processed: number;
 }
 
 export class ReturnListResponseDto {
@@ -400,6 +572,13 @@ export class ReturnListResponseDto {
 
   @ApiProperty({ type: ReturnListSummaryDto })
   summary: ReturnListSummaryDto;
+
+  @ApiProperty({
+    type: ReturnListCountsDto,
+    description:
+      'Number of returns behind each filter chip, for the selected dates and search (the cards ignore the search).',
+  })
+  counts: ReturnListCountsDto;
 
   @ApiProperty({ type: [ReturnListItemDto] })
   data: ReturnListItemDto[];

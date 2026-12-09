@@ -36,6 +36,8 @@ export const OrderEventType = {
   CONFIRMATION_CANCELLED: 'CONFIRMATION_CANCELLED',
   CONFIRMATION_FAILED:    'CONFIRMATION_FAILED',
   CONFIRMATION_RESET:     'CONFIRMATION_RESET',
+  // The customer kept part of a returned parcel (Returns "Mark as Sold").
+  PARTIALLY_DELIVERED:    'PARTIALLY_DELIVERED',
   // Catch-all
   OTHER:                  'OTHER',
 } as const;

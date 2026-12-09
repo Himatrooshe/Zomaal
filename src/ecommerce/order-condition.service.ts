@@ -10,7 +10,7 @@ import { Prisma, WarehouseProductKind } from '@prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
 import { withOrderTransaction } from '../prisma/order-transaction';
 import { ProductCondition } from './constants/product-condition';
-import { EcommerceOrderFinancialService } from './ecommerce-order-financial.service';
+import type { EcommerceOrderFinancialService } from './ecommerce-order-financial.service';
 import { OrderStockService } from './order-stock.service';
 import { conditionEffects } from './order-stock.util';
 
@@ -117,8 +117,49 @@ export class OrderConditionService {
         ]);
       }
       // Prepare every allocation before the first write, then commit stock, lines and loss together.
-      const prepared = [...groups].map(([lineId, rows]) => {
+      const prepared = [...groups].map(([lineId, submitted]) => {
         const line = order.lines.find((candidate) => candidate.id === lineId)!;
+        // Units the customer kept (Mark as Sold) are final: a later check of
+        // the returned units keeps them, and only covers what came back.
+        const kept = conditionSnapshot(line.conditionAllocations)?.entries.find(
+          (entry) => entry.condition === ProductCondition.SOLD,
+        );
+        let rows = submitted;
+        if (
+          kept &&
+          !submitted.some((row) => row.condition === ProductCondition.SOLD)
+        ) {
+          if (submitted.some((row) => row.componentVariantId != null))
+            throw new BadRequestException(
+              'Part of this pack was kept by the customer; check the returned packs as a whole',
+            );
+          const remaining = line.quantity - kept.quantity;
+          if (remaining < 1)
+            throw new ConflictException(
+              'The customer kept every unit of this product; nothing came back to check',
+            );
+          rows = [
+            {
+              orderLineId: lineId,
+              condition: ProductCondition.SOLD,
+              quantity: kept.quantity,
+            },
+            ...submitted.map((row) =>
+              submitted.length === 1 && row.quantity === undefined
+                ? { ...row, quantity: remaining }
+                : row,
+            ),
+          ];
+        } else if (
+          kept &&
+          submitted.some(
+            (row) =>
+              row.condition === ProductCondition.SOLD &&
+              row.quantity !== kept.quantity,
+          )
+        ) {
+          throw new ConflictException('Units marked as sold cannot be changed');
+        }
         const variant = line.warehouseVariant;
         if (variant && variant.storeId !== storeId)
           throw new BadRequestException('Product is unavailable in this store');
