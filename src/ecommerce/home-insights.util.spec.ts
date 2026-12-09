@@ -21,10 +21,12 @@ describe('previousPeriod', () => {
   });
 
   it('treats an open end as today in the request timezone', () => {
-    const now = new Date('2026-12-09T23:30:00Z'); // already Dec 10 in Casablanca (UTC+1)
+    // Fixed-offset zone (UTC+4, no DST) so the test does not depend on the
+    // machine's timezone data: 21:30 UTC is already Dec 10 in Dubai.
+    const now = new Date('2026-12-09T21:30:00Z');
     expect(
       previousPeriod(
-        { from: '2026-12-01', to: null, timezone: 'Africa/Casablanca' },
+        { from: '2026-12-01', to: null, timezone: 'Asia/Dubai' },
         now,
       ),
     ).toEqual({ from: '2026-11-21', to: '2026-11-30' });
