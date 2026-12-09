@@ -437,18 +437,19 @@ describe('ReturnRequestService', () => {
       await service.list('user-1', {
         from: '2026-12-01',
         to: '2026-12-07',
-        timezone: 'Africa/Casablanca',
+        timezone: 'Asia/Dubai',
       });
 
       const { values } = sqlText(prisma.$queryRaw.mock.calls[0] as unknown[]);
       const dates = values
         .filter((v): v is Date => v instanceof Date)
         .map((d) => d.toISOString());
-      // Casablanca is UTC+1: Dec 1 00:00 local → Nov 30 23:00 UTC; to is exclusive (Dec 8).
+      // Dubai is a fixed UTC+4 (no DST, independent of the runner's timezone
+      // data): Dec 1 00:00 local → Nov 30 20:00 UTC; to is exclusive (Dec 8).
       expect(dates).toEqual(
         expect.arrayContaining([
-          '2026-11-30T23:00:00.000Z',
-          '2026-12-07T23:00:00.000Z',
+          '2026-11-30T20:00:00.000Z',
+          '2026-12-07T20:00:00.000Z',
         ]),
       );
     });
