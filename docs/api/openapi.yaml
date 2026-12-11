@@ -6252,7 +6252,7 @@ paths:
         - Provider Webhooks
   /shipping/integrations:
     get:
-      description: Frontend bootstrap endpoint. Returns one flat list of shipping companies (there is no country step), the active store’s connection state, instructions, and the exact fields needed to build each credentials form. No credential values are ever returned. The frontend can navigate and search the returned catalog locally without additional API calls.
+      description: Frontend bootstrap endpoint. Returns one flat list of shipping companies (there is no country step; companies not offered yet are left out unless the store is already connected to them), the active store’s connection state, instructions, and the exact fields needed to build each credentials form. No credential values are ever returned. The frontend can navigate and search the returned catalog locally without additional API calls.
       operationId: ShippingIntegrations_list
       parameters:
         - name: search
@@ -6545,7 +6545,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '404':
-          description: Unknown or unsupported shipping company code.
+          description: 'Unknown shipping company code, or a company not offered yet (`reason: COURIER_NOT_AVAILABLE`; Olivraison and Cathedis until switched on).'
           content:
             application/json:
               schema:

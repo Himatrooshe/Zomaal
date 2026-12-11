@@ -4,11 +4,14 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { EcommercePlatform, PrismaClient } from '@prisma/client';
+import { EcommercePlatform, Prisma, PrismaClient } from '@prisma/client';
 import { Pool } from 'pg';
 import request from 'supertest';
 import { GLOBAL_VALIDATION_PIPE_OPTIONS } from '../src/common/validation-pipe.options';
+import { StoreAccessService } from '../src/access/store-access.service';
+import { ShippingProvider } from '../src/ecommerce/dto/ecommerce-dispatch.dto';
 import { EcommerceOrderFinancialService } from '../src/ecommerce/ecommerce-order-financial.service';
+import { EcommerceService } from '../src/ecommerce/ecommerce.service';
 import { OrderStockService } from '../src/ecommerce/order-stock.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { CathedisService } from '../src/shipping/cathedis.service';
@@ -496,6 +499,192 @@ postgres('Olivraison and Cathedis, store-scoped, with PostgreSQL', () => {
         timezone: 'Asia/Dubai',
       });
       expect(later.metrics.totalShipments).toBe(0);
+    });
+  });
+
+  describe('Dispatch and the Orders tabs with Blacklist Protection', () => {
+    let ecommerce: EcommerceService;
+
+    beforeAll(() => {
+      const prisma = db as PrismaService;
+      ecommerce = new EcommerceService(
+        prisma,
+        {} as never,
+        {} as never,
+        {} as never,
+        {
+          convertAmount: jest.fn((amount: Prisma.Decimal.Value) =>
+            Promise.resolve(new Prisma.Decimal(amount)),
+          ),
+        } as never,
+        {} as never,
+        new OrderStockService(prisma),
+        financial,
+        {
+          ensureBlacklistFlag: jest.fn().mockResolvedValue(undefined),
+          recordShipmentOutcome: jest.fn().mockResolvedValue(undefined),
+        } as never,
+        new StoreAccessService(prisma),
+        {} as never,
+        { getTotals: jest.fn() } as never,
+        olivraison,
+        cathedis,
+      );
+    });
+
+    async function manualOrder(city: string | null) {
+      const customer = await db.customer.create({
+        data: {
+          storeId: stores[0],
+          name: 'Test customer',
+          phone: `bl-${randomUUID()}`,
+        },
+      });
+      const order = await db.ecommerceOrder.create({
+        data: {
+          connectionId: connections[0],
+          externalOrderId: randomUUID(),
+          orderName: `BL-${randomUUID()}`,
+          customerId: customer.id,
+          manualCustomerName: 'Test customer',
+          manualCustomerPhone: '0600000000',
+          manualShippingAddress: 'Test street',
+          shippingCity: city,
+          currency: 'MAD',
+          grossSales: 200,
+          discounts: 0,
+          refunds: 0,
+          netSales: 200,
+          shipping: 15,
+          tax: 0,
+          totalCollected: 215,
+          status: 'OPEN',
+          financialStatus: 'PENDING',
+          processedAt: new Date('2026-12-08T10:00:00.000Z'),
+          providerCreatedAt: new Date('2026-12-08T10:00:00.000Z'),
+          providerUpdatedAt: new Date('2026-12-08T10:00:00.000Z'),
+          lines: {
+            create: {
+              externalLineId: randomUUID(),
+              name: 'Test item',
+              quantity: 1,
+              unitPrice: 200,
+              totalPrice: 200,
+              currency: 'MAD',
+            },
+          },
+        },
+      });
+      return { order, customer };
+    }
+
+    it('holds a blacklisted order, then ships it through Cathedis after Send anyway', async () => {
+      const { order, customer } = await manualOrder('Casablanca');
+      const held = await db.blacklistedOrder.create({
+        data: {
+          storeId: stores[0],
+          orderId: order.id,
+          customerId: customer.id,
+          status: 'PENDING',
+        },
+      });
+      const payload = { provider: ShippingProvider.CATHEDIS, options: {} };
+
+      await expect(
+        ecommerce.dispatchOrder(users[0], order.id, payload),
+      ).rejects.toMatchObject({
+        response: { reason: 'BLACKLISTED_ORDER_PENDING' },
+      });
+      expect(cathedisClient.createDelivery).not.toHaveBeenCalled();
+      expect(
+        await db.ecommerceOrderDispatch.findUnique({
+          where: { orderId: order.id },
+        }),
+      ).toBeNull();
+
+      // The held order still appears on the Orders screen with the new
+      // date and store-account filters.
+      const tab = await ecommerce.listOrders(users[0], {
+        connectionId: connections[0],
+        from: '2026-12-08',
+        to: '2026-12-08',
+        timezone: 'Asia/Dubai',
+        includeDispatched: true,
+      });
+      expect(tab.data.map((row) => row.id)).toContain(order.id);
+      const otherDay = await ecommerce.listOrders(users[0], {
+        connectionId: connections[0],
+        from: '2026-12-09',
+        to: '2026-12-09',
+        includeDispatched: true,
+      });
+      expect(otherDay.data.map((row) => row.id)).not.toContain(order.id);
+
+      await db.blacklistedOrder.update({
+        where: { id: held.id },
+        data: { status: 'SENT_ANYWAY', decidedAt: new Date() },
+      });
+      const code = `CT-${randomUUID()}`;
+      cathedisClient.createDelivery.mockResolvedValue({ id: 77, code });
+
+      const result = await ecommerce.dispatchOrder(users[0], order.id, payload);
+
+      expect(result).toMatchObject({
+        trackingNumber: code,
+        provider: 'CATHEDIS',
+        status: 'DISPATCHED',
+      });
+      expect(cathedisClient.createDelivery).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          recipient: 'Test customer',
+          nomOrder: result.merchantTracking,
+        }),
+      );
+      const shipment = await db.cathedisShipment.findUniqueOrThrow({
+        where: {
+          storeId_providerCode: { storeId: stores[0], providerCode: code },
+        },
+        include: { dispatch: true },
+      });
+      expect(shipment.dispatch?.orderId).toBe(order.id);
+    });
+
+    it('refuses a cancelled blacklisted order without calling the courier', async () => {
+      const { order, customer } = await manualOrder('Rabat');
+      await db.blacklistedOrder.create({
+        data: {
+          storeId: stores[0],
+          orderId: order.id,
+          customerId: customer.id,
+          status: 'CANCELLED',
+        },
+      });
+      await expect(
+        ecommerce.dispatchOrder(users[0], order.id, {
+          provider: ShippingProvider.OLIVRAISON,
+          options: {},
+        }),
+      ).rejects.toMatchObject({
+        response: { reason: 'BLACKLISTED_ORDER_CANCELLED' },
+      });
+      expect(olivraisonClient.createPackage).not.toHaveBeenCalled();
+    });
+
+    it('asks for a city before sending to Olivraison or Cathedis', async () => {
+      const { order } = await manualOrder(null);
+      for (const provider of [
+        ShippingProvider.OLIVRAISON,
+        ShippingProvider.CATHEDIS,
+      ]) {
+        await expect(
+          ecommerce.dispatchOrder(users[0], order.id, {
+            provider,
+            options: {},
+          }),
+        ).rejects.toThrow('destination city');
+      }
+      expect(cathedisClient.createDelivery).not.toHaveBeenCalled();
     });
   });
 });

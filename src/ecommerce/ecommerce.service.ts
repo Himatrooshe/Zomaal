@@ -2529,7 +2529,9 @@ function assertDispatchable(
   ].filter(([, value]) => typeof value !== 'string' || !value.trim());
   if (
     (provider === ShippingProvider.FORCELOG ||
-      provider === ShippingProvider.OZONEEXPRESS) &&
+      provider === ShippingProvider.OZONEEXPRESS ||
+      provider === ShippingProvider.OLIVRAISON ||
+      provider === ShippingProvider.CATHEDIS) &&
     !preview.city &&
     !options?.destinationCity
   ) {
