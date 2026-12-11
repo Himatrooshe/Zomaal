@@ -16,7 +16,7 @@ This refresh consolidates recorded work; it does not claim a new full regression
 - [QA tester handoff](qa-tester.md)
 - [Historical initial audit](live-server-test-results-2026-10-21.md)
 
-Inactive staff retain salary agreements and forecasts; deactivation removes access. This resolves a stale documentation sentence while preserving established behavior.
+Status is one flag: deactivation removes access and pauses scheduled salary (no new records or expenses, no forecast). Existing records and history stay, including in reports. Reactivation resumes at the next due date on or after today without backfilling the inactive period. `GET /staff/salary/payments` returns `counts` for the All / Paid / Pending / Overdue tags. `GET /staff/salary/trend` is deprecated (chart removed).
 
 ## Backend audit correction — 22 October 2026
 

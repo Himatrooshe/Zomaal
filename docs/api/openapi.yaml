@@ -25,7 +25,7 @@ paths:
         - Access
   /access/permissions:
     get:
-      description: Returns every permission key grouped by module. Managing staff/roles is intentionally absent — those are owner-only and not expressible as a role permission.
+      description: 'Returns every permission key grouped by module, in Staff Details order, with a label and a short note for each module and permission. Hidden modules are still granted and enforced; modules with `enforced: false` are not checked by any route yet. Managing staff/roles and billing are intentionally absent — those are owner-only and not expressible as a role permission.'
       operationId: Access_catalogue
       parameters: []
       responses:
@@ -14064,7 +14064,7 @@ paths:
         - Staff
   /staff/{staffId}/status:
     patch:
-      description: Removal is deactivate-only — staff members are never deleted.
+      description: 'Removal is deactivate-only — staff members are never deleted. Inactive staff cannot sign in or access the store, and their scheduled salary is paused: no new salary records or expenses are created while inactive. Existing records and history stay. On reactivation the schedule resumes at the next due date on or after today; the inactive period is not backfilled.'
       operationId: Staff_setStatus
       parameters:
         - name: staffId
@@ -14139,6 +14139,8 @@ paths:
         - Staff Salary
   /staff/salary/trend:
     get:
+      deprecated: true
+      description: 'Deprecated: the salary breakdown chart was removed from the Staff Salary overview. Kept for older app versions.'
       operationId: StaffSalary_trend
       parameters:
         - name: months
@@ -14182,6 +14184,7 @@ paths:
         - Staff Salary
   /staff/salary/payments:
     get:
+      description: '`counts` gives the number for each filter tag regardless of the selected status.'
       operationId: StaffSalary_listStorePayments
       parameters:
         - name: timezone
@@ -14953,7 +14956,8 @@ paths:
         - Expenses
   /expenses/trend:
     get:
-      description: Monthly recorded expenses, tracked daily ad spend and courier ledger costs in the supplied phone timezone. Ad spend retains provider calendar dates. Missing exchange rates are reported separately.
+      deprecated: true
+      description: 'Deprecated: the Expenses overview tab that showed this chart was removed; the breakdown screen uses /expenses/summary. Kept for older app versions. Monthly recorded expenses, tracked daily ad spend and courier ledger costs in the supplied phone timezone. Ad spend retains provider calendar dates. Missing exchange rates are reported separately.'
       operationId: Expenses_trend
       parameters:
         - name: months
@@ -19891,6 +19895,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
         permissionsByModule:
           type: object
           description: Same permissions grouped by module for nav / Access Restricted screens.
@@ -19922,12 +19930,60 @@ components:
                 - analytics.export
                 - shop.view
                 - shop.purchase
+                - purchases.view
+                - purchases.manage
+                - integrations.view
+                - integrations.manage
       required:
         - storeId
         - baseCurrency
         - isOwner
         - effectivePermissions
         - permissionsByModule
+    PermissionDetailDto:
+      type: object
+      properties:
+        key:
+          type: string
+          enum:
+            - orders.view
+            - orders.edit
+            - orders.cancel
+            - orders.export
+            - returns.view
+            - returns.process
+            - returns.scan
+            - products.view
+            - products.add
+            - products.edit
+            - products.delete
+            - expenses.view
+            - expenses.add
+            - expenses.edit
+            - expenses.delete
+            - ads.view
+            - ads.manage
+            - customers.view
+            - customers.blacklist
+            - analytics.view
+            - analytics.export
+            - shop.view
+            - shop.purchase
+            - purchases.view
+            - purchases.manage
+            - integrations.view
+            - integrations.manage
+          description: Permission key.
+        label:
+          type: string
+          description: Short toggle label.
+        description:
+          type: string
+          description: One-line note explaining the permission.
+      required:
+        - key
+        - label
+        - description
     PermissionModuleDto:
       type: object
       properties:
@@ -19942,6 +19998,20 @@ components:
             - customers
             - analytics
             - shop
+            - purchases
+            - integrations
+        label:
+          type: string
+          description: Module name shown in Staff Details.
+        description:
+          type: string
+          description: One-line note explaining the module.
+        hidden:
+          type: boolean
+          description: True when the module is not shown as a toggle. Its keys are still granted and enforced (analytics gates Home).
+        enforced:
+          type: boolean
+          description: False while no route checks this module yet (integrations). Granting it is stored but has no effect until it is enforced.
         permissions:
           type: array
           items:
@@ -19970,9 +20040,23 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
+        permissionDetails:
+          description: Same keys as `permissions`, with a label and note each.
+          type: array
+          items:
+            $ref: '#/components/schemas/PermissionDetailDto'
       required:
         - module
+        - label
+        - description
+        - hidden
+        - enforced
         - permissions
+        - permissionDetails
     PermissionsCatalogueResponseDto:
       type: object
       properties:
@@ -31425,6 +31509,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
         isSystem:
           type: boolean
         staffCount:
@@ -31493,6 +31581,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
       required:
         - name
         - permissions
@@ -31538,6 +31630,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
     StaffRoleSummaryDto:
       type: object
       properties:
@@ -31740,6 +31836,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
         salaryProfile:
           nullable: true
           type: object
@@ -31774,6 +31874,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
         hasOverrides:
           type: boolean
           description: True when permissionOverrides is non-empty (this person deviates from their role).
@@ -31888,6 +31992,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
       required:
         - name
         - phone
@@ -31954,6 +32062,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
     UpdateStaffStatusDto:
       type: object
       properties:
@@ -32102,6 +32214,26 @@ components:
         - displayStatus
         - expenseHandling
         - expenseRecorded
+    SalaryPaymentStatusCountsDto:
+      type: object
+      properties:
+        all:
+          type: number
+          description: All payments in scope (sum of the others).
+        paid:
+          type: number
+          description: displayStatus PAID.
+        pending:
+          type: number
+          description: displayStatus PENDING (due today or later).
+        overdue:
+          type: number
+          description: displayStatus OVERDUE (unpaid, due before today).
+      required:
+        - all
+        - paid
+        - pending
+        - overdue
     SalaryPaymentListResponseDto:
       type: object
       properties:
@@ -32111,15 +32243,21 @@ components:
             $ref: '#/components/schemas/SalaryPaymentResponseDto'
         total:
           type: number
+          description: Matches for the selected status filter.
         page:
           type: number
         limit:
           type: number
+        counts:
+          description: Count per filter tag (All / Paid / Pending / Overdue), ignoring the selected status filter. "Today" uses the timezone parameter.
+          allOf:
+            - $ref: '#/components/schemas/SalaryPaymentStatusCountsDto'
       required:
         - payments
         - total
         - page
         - limit
+        - counts
     CreateSalaryPaymentDto:
       type: object
       properties:
@@ -32352,6 +32490,25 @@ components:
         - contentType
         - sizeBytes
         - previewPath
+    ExpensePreviousPeriodDto:
+      type: object
+      properties:
+        dateFrom:
+          type: string
+          example: '2026-11-24'
+          description: Inclusive start day.
+        dateTo:
+          type: string
+          example: '2026-11-30'
+          description: Inclusive end day.
+        totalAmount:
+          type: string
+          example: '0.00'
+          description: Same scope as totalAmount (recorded expenses, tracked ad spend and courier costs) for the previous period, in store currency.
+      required:
+        - dateFrom
+        - dateTo
+        - totalAmount
     ExpenseCategoryTotalDto:
       type: object
       properties:
@@ -32399,6 +32556,18 @@ components:
           type: string
           example: MAD
           description: Store base currency for all totals.
+        previousPeriod:
+          nullable: true
+          description: The same number of days right before dateFrom, in the same timezone. Null for All time (no dateFrom) or when dates include a time.
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/ExpensePreviousPeriodDto'
+        change:
+          nullable: true
+          description: totalAmount compared with previousPeriod.totalAmount ("+1.76% last period"). A rise in expenses is not positive. Null when previousPeriod is null.
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/InsightChangeDto'
         byCategory:
           description: Recorded expense totals by category ID. Use the Packaging category within OTHER to separate packaging from other operational expenses. Categories without expenses are omitted. Tracked ad spend and courier ledger fees are included only in byGroup and totalAmount.
           type: array

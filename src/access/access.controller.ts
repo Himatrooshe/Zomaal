@@ -15,8 +15,9 @@ import {
   PermissionsCatalogueResponseDto,
 } from './dto/access.dto';
 import {
+  PERMISSION_INFO,
+  PERMISSION_MODULE_INFO,
   PERMISSIONS_BY_MODULE,
-  type Permission,
   type PermissionModule,
 } from './permissions';
 import { StoreAccessService } from './store-access.service';
@@ -47,14 +48,25 @@ export class AccessController {
   @ApiOperation({
     summary: 'Permission catalogue for Add/Edit Staff toggles',
     description:
-      'Returns every permission key grouped by module. Managing staff/roles is intentionally absent — those are owner-only and not expressible as a role permission.',
+      'Returns every permission key grouped by module, in Staff Details order, with a label and a short note for each module and permission. Hidden modules are still granted and enforced; modules with `enforced: false` are not checked by any route yet. Managing staff/roles and billing are intentionally absent — those are owner-only and not expressible as a role permission.',
   })
   @ApiOkResponse({ type: PermissionsCatalogueResponseDto })
   catalogue(): PermissionsCatalogueResponseDto {
     return {
-      modules: (
-        Object.entries(PERMISSIONS_BY_MODULE) as [PermissionModule, Permission[]][]
-      ).map(([module, permissions]) => ({ module, permissions })),
+      modules: (Object.keys(PERMISSION_MODULE_INFO) as PermissionModule[]).map(
+        (module) => {
+          const permissions = PERMISSIONS_BY_MODULE[module];
+          return {
+            module,
+            ...PERMISSION_MODULE_INFO[module],
+            permissions,
+            permissionDetails: permissions.map((key) => ({
+              key,
+              ...PERMISSION_INFO[key],
+            })),
+          };
+        },
+      ),
     };
   }
 }

@@ -14,6 +14,7 @@ import {
   OmitType,
 } from '@nestjs/swagger';
 import { ExpenseGroup, ExpensePaymentMethod } from '@prisma/client';
+import { InsightChangeDto } from '../../ecommerce/dto/home-insights.dto';
 import { Transform } from 'class-transformer';
 import {
   IsTimeZone,
@@ -279,12 +280,43 @@ export class ExpenseSummaryQueryDto {
   dateTo?: string;
 }
 
+export class ExpensePreviousPeriodDto {
+  @ApiProperty({ example: '2026-11-24', description: 'Inclusive start day.' })
+  dateFrom!: string;
+
+  @ApiProperty({ example: '2026-11-30', description: 'Inclusive end day.' })
+  dateTo!: string;
+
+  @ApiProperty({
+    example: '0.00',
+    description:
+      'Same scope as totalAmount (recorded expenses, tracked ad spend and courier costs) for the previous period, in store currency.',
+  })
+  totalAmount!: string;
+}
+
 export class ExpenseSummaryResponseDto {
   @ApiProperty({
     example: 'MAD',
     description: 'Store base currency for all totals.',
   })
   currency!: string;
+
+  @ApiPropertyOptional({
+    type: ExpensePreviousPeriodDto,
+    nullable: true,
+    description:
+      'The same number of days right before dateFrom, in the same timezone. Null for All time (no dateFrom) or when dates include a time.',
+  })
+  previousPeriod!: ExpensePreviousPeriodDto | null;
+
+  @ApiPropertyOptional({
+    type: InsightChangeDto,
+    nullable: true,
+    description:
+      'totalAmount compared with previousPeriod.totalAmount ("+1.76% last period"). A rise in expenses is not positive. Null when previousPeriod is null.',
+  })
+  change!: InsightChangeDto | null;
 
   @ApiProperty({
     type: [ExpenseCategoryTotalDto],
