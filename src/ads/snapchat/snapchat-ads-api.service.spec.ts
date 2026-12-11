@@ -128,11 +128,13 @@ describe('Snapchat reporting API', () => {
     );
     await expect(build().refresh('rt')).rejects.toBeInstanceOf(kind);
   });
-  it('discovers authorized accounts and retains actual currency/timezone', async () => {
+  it('discovers authorized accounts with their organization and actual currency/timezone', async () => {
     network.mockResolvedValue(
       ok(
         wrap('organizations', 'organization', [
           {
+            id: 'org-1',
+            name: 'Snap organization',
             ad_accounts: [
               {
                 id: ACCOUNT,
@@ -153,6 +155,8 @@ describe('Snapchat reporting API', () => {
         name: 'Snap account',
         currency: 'USD',
         timezone: 'America/New_York',
+        organizationId: 'org-1',
+        organizationName: 'Snap organization',
       },
     ]);
   });

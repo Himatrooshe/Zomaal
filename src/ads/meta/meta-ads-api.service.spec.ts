@@ -169,6 +169,7 @@ describe('MetaAdsApiService', () => {
               currency: 'MAD',
               timezone_name: 'Africa/Casablanca',
               account_status: 1,
+              business: { id: '9001', name: 'Business A' },
             },
             { account_id: '222', name: 'Closed', account_status: 101 },
             { account_id: '333', name: 'Disabled', account_status: 2 },
@@ -192,7 +193,14 @@ describe('MetaAdsApiService', () => {
       name: 'Main',
       currency: 'MAD',
       timezone: 'Africa/Casablanca',
+      businessId: '9001',
+      businessName: 'Business A',
     });
+    // An ad account outside any Business Manager has no business.
+    expect(accounts[1]).toMatchObject({ businessId: null, businessName: null });
+    expect(calledUrl(fetchMock, 0).searchParams.get('fields')).toContain(
+      'business',
+    );
     expect(calledUrl(fetchMock, 1).searchParams.get('after')).toBe('c1');
     expect(calledUrl(fetchMock, 1).origin).toBe('https://graph.facebook.com');
   });

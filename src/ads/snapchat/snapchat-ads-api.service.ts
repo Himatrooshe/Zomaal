@@ -23,6 +23,8 @@ export interface SnapchatAccount {
   name: string | null;
   currency: string;
   timezone: string;
+  organizationId: string | null;
+  organizationName: string | null;
 }
 export interface SnapchatCampaign {
   id: string;
@@ -97,6 +99,8 @@ export class SnapchatAdsApiService {
     const accounts = new Map<string, SnapchatAccount>();
     for (const org of organizations) {
       if (org.ad_accounts == null) continue;
+      const organizationId = text(org.id);
+      const organizationName = organizationId ? text(org.name) : null;
       if (!Array.isArray(org.ad_accounts))
         throw new BadGatewayException(
           'Snapchat did not return the authorized ad accounts',
@@ -126,7 +130,15 @@ export class SnapchatAdsApiService {
             'Snapchat returned an invalid ad account timezone',
           );
         }
-        accounts.set(id, { id, name: text(value.name), currency, timezone });
+        if (!accounts.has(id))
+          accounts.set(id, {
+            id,
+            name: text(value.name),
+            currency,
+            timezone,
+            organizationId,
+            organizationName,
+          });
       }
     }
     return [...accounts.values()];

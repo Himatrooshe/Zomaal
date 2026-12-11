@@ -1,7 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AdsConnectionStatus, AdsPlatform, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { AdsConnectionService } from '../ads-connection.service';
+import {
+  AdsConnectionService,
+  requireAccountCurrency,
+} from '../ads-connection.service';
 import { TikTokAdsApiService, type TikTokDailyMetric } from './tiktok-ads-api.service';
 import { activeAccountWhere } from '../../billing/subscription-status.util';
 
@@ -80,6 +83,7 @@ export class TikTokAdsSyncService {
     if (connection.campaigns.length === 0) {
       return 0;
     }
+    const currency = requireAccountCurrency(connection);
 
     const accessToken = await this.connections.getAccessToken(connection);
     const campaignByExternalId = new Map(
@@ -135,7 +139,7 @@ export class TikTokAdsSyncService {
             metric.costPerResult !== null ? new Prisma.Decimal(metric.costPerResult) : null,
           conversionRate:
             metric.conversionRate !== null ? new Prisma.Decimal(metric.conversionRate) : null,
-          currency: connection.currency ?? 'USD',
+          currency,
           rawPayload: metric.raw as Prisma.InputJsonValue,
         },
         update: {

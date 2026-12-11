@@ -11,6 +11,19 @@ export class AdsConnectionDto {
   @ApiProperty({ format: 'date-time' }) installedAt!: string;
   @ApiPropertyOptional({ nullable: true, format: 'date-time' }) lastSyncedAt!: string | null;
   @ApiPropertyOptional({ nullable: true }) lastSyncError!: string | null;
+  @ApiPropertyOptional({
+    nullable: true,
+    format: 'uuid',
+    description:
+      'Business account this ad account was imported from. Null for ad accounts connected before ' +
+      'business accounts existed; they keep syncing and are adopted when the merchant connects again.',
+  })
+  businessAccountId!: string | null;
+  @ApiPropertyOptional({
+    description:
+      'Imported (tracked) campaigns. Returned by GET /ads/connections; use it in the ad account dropdown.',
+  })
+  trackedCampaignCount?: number;
 }
 
 export class AdsConnectionListDto {
@@ -26,9 +39,4 @@ export class TikTokAuthStartResponseDto {
 
   @ApiProperty({ format: 'date-time' })
   expiresAt!: string;
-}
-
-export class TikTokAuthCompleteResponseDto {
-  @ApiProperty({ type: [AdsConnectionDto] })
-  connections!: AdsConnectionDto[];
 }

@@ -3,7 +3,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { AdsConnection, AdsConnectionStatus, AdsPlatform } from '@prisma/client';
+import {
+  AdsBusinessAccountStatus,
+  AdsConnection,
+  AdsConnectionStatus,
+  AdsPlatform,
+  Prisma,
+} from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdsTokenEncryptionService, adsAccessTokenContext } from './ads-token-encryption.service';
 import { StoreAccessService } from '../access/store-access.service';
@@ -30,8 +36,14 @@ export class AdsConnectionService {
     const connections = await this.prisma.adsConnection.findMany({
       where: { storeId: store.id, ...(platform ? { platform } : {}) },
       orderBy: [{ platform: 'asc' }, { installedAt: 'asc' }],
+      include: {
+        _count: { select: { campaigns: { where: { tracked: true } } } },
+      },
     });
-    return connections.map(toConnectionSummary);
+    return connections.map(({ _count, ...connection }) => ({
+      ...toConnectionSummary(connection),
+      trackedCampaignCount: _count.campaigns,
+    }));
   }
 
   async getAccessToken(connection: AdsConnection): Promise<string> {
@@ -50,15 +62,9 @@ export class AdsConnectionService {
   }
 
   async markReauthorizationRequired(connectionId: string): Promise<void> {
-    await this.prisma.adsConnection.update({
-      where: { id: connectionId },
-      data: {
-        status: AdsConnectionStatus.REAUTHORIZATION_REQUIRED,
-        encryptedAccessToken: null,
-        encryptedRefreshToken: null,
-        accessTokenExpiresAt: null,
-      },
-    });
+    await this.prisma.$transaction((tx) =>
+      markGrantRevoked(tx, connectionId),
+    );
   }
 
   async disconnect(userId: string, connectionId: string) {
@@ -69,15 +75,11 @@ export class AdsConnectionService {
     if (!connection) {
       throw new NotFoundException('Ads connection not found');
     }
-    const updated = await this.prisma.adsConnection.update({
-      where: { id: connection.id },
-      data: {
-        status: AdsConnectionStatus.DISCONNECTED,
-        encryptedAccessToken: null,
-        encryptedRefreshToken: null,
-        accessTokenExpiresAt: null,
-        disconnectedAt: new Date(),
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await disconnectConnections(tx, [connection.id]);
+      return tx.adsConnection.findUniqueOrThrow({
+        where: { id: connection.id },
+      });
     });
     return toConnectionSummary(updated);
   }
@@ -99,5 +101,94 @@ export function toConnectionSummary(connection: AdsConnection) {
     installedAt: connection.installedAt.toISOString(),
     lastSyncedAt: connection.lastSyncedAt?.toISOString() ?? null,
     lastSyncError: connection.lastSyncError,
+    businessAccountId: connection.businessAccountId,
   };
+}
+
+type Tx = Prisma.TransactionClient;
+
+/**
+ * The ad account currency that spend is reported in. Sync refuses to guess
+ * one: spend labelled with the wrong currency would be converted wrongly in
+ * Home and Expenses. The error is recorded as the connection's sync error.
+ */
+export function requireAccountCurrency(connection: {
+  platform: AdsPlatform;
+  currency: string | null;
+}): string {
+  const currency = connection.currency?.trim().toUpperCase();
+  if (!currency || !/^[A-Z]{3}$/.test(currency)) {
+    throw new ConflictException(
+      `${connection.platform} did not report this ad account's currency; connect it again`,
+    );
+  }
+  return currency;
+}
+
+/**
+ * Disconnects ad accounts: tokens are wiped and their campaigns are
+ * untracked and unlinked from products. Synced spend history is kept, so
+ * Home and Expenses still show money that was really spent.
+ */
+export async function disconnectConnections(tx: Tx, ids: string[]) {
+  if (ids.length === 0) return;
+  await tx.adsConnection.updateMany({
+    where: {
+      id: { in: ids },
+      status: { not: AdsConnectionStatus.DISCONNECTED },
+    },
+    data: {
+      status: AdsConnectionStatus.DISCONNECTED,
+      encryptedAccessToken: null,
+      encryptedRefreshToken: null,
+      accessTokenExpiresAt: null,
+      disconnectedAt: new Date(),
+    },
+  });
+  await tx.adsCampaign.updateMany({
+    where: { connectionId: { in: ids } },
+    data: { tracked: false, productId: null, productLinkedAt: null },
+  });
+}
+
+/**
+ * The provider rejected this ad account's token. Every ad account of the
+ * same business account shares that grant, so all of them (and the business
+ * row) need the merchant to connect again.
+ */
+export async function markGrantRevoked(tx: Tx, connectionId: string) {
+  const connection = await tx.adsConnection.findUnique({
+    where: { id: connectionId },
+    select: { businessAccountId: true },
+  });
+  const revoked = {
+    encryptedAccessToken: null,
+    encryptedRefreshToken: null,
+    accessTokenExpiresAt: null,
+  };
+  await tx.adsConnection.updateMany({
+    where: { id: connectionId, status: AdsConnectionStatus.ACTIVE },
+    data: { status: AdsConnectionStatus.REAUTHORIZATION_REQUIRED, ...revoked },
+  });
+  const businessAccountId = connection?.businessAccountId;
+  if (!businessAccountId) return;
+  await tx.adsBusinessAccount.updateMany({
+    where: {
+      id: businessAccountId,
+      status: {
+        in: [
+          AdsBusinessAccountStatus.ACTIVE,
+          AdsBusinessAccountStatus.PENDING_SELECTION,
+        ],
+      },
+    },
+    data: {
+      status: AdsBusinessAccountStatus.REAUTHORIZATION_REQUIRED,
+      ...revoked,
+    },
+  });
+  await tx.adsConnection.updateMany({
+    where: { businessAccountId, status: AdsConnectionStatus.ACTIVE },
+    data: { status: AdsConnectionStatus.REAUTHORIZATION_REQUIRED, ...revoked },
+  });
 }

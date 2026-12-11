@@ -12735,6 +12735,7 @@ paths:
         - Ads
   /ads/connections/{id}:
     delete:
+      description: Stops syncing, removes its selected campaigns and unlinks their products. Spend already synced is kept.
       operationId: Ads_disconnect
       parameters:
         - name: id
@@ -12764,14 +12765,39 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Disconnect an ad platform account
+      summary: Disconnect one ad account ("Disconnect Account")
       tags:
         - Ads
   /ads/campaigns:
     get:
-      description: Backs the Metrics tab campaign cards (Spent/Clicks/Results/Cost-R + expandable detail). available is false when the platform has no ACTIVE connection yet.
+      description: Backs the Metrics tab campaign cards (Spent/Clicks/Results/Cost-R/ROAS + expandable detail). Filter by ad account (connectionId), status and date range (from/to/timezone; omit for all time). ROAS = delivered revenue of the linked product, split by spend between campaigns sharing it, ÷ spend, both in the store currency. available is false when the platform has no ACTIVE connection yet.
       operationId: Ads_getCampaigns
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first date (YYYY-MM-DD) in `timezone`. Ad spend uses the provider daily snapshot dates; ROAS revenue uses the order date in `timezone`. Omit from and to for all time (MAX).
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last date (YYYY-MM-DD) in `timezone`.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-10'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone for the date boundaries and for "today".
+          schema:
+            maxLength: 64
+            default: UTC
+            example: Asia/Dubai
+            type: string
         - name: platform
           required: true
           in: query
@@ -12782,12 +12808,28 @@ paths:
               - META
               - GOOGLE
               - SNAPCHAT
+        - name: connectionId
+          required: false
+          in: query
+          description: 'Ad account dropdown: only this AdsConnection. Omit for every ad account of the platform.'
+          schema:
+            format: uuid
+            type: string
+        - name: status
+          required: false
+          in: query
+          schema:
+            default: all
+            type: string
+            enum:
+              - all
+              - active
+              - inactive
         - name: days
           required: false
           in: query
-          description: Rolling reporting window ending today. Use 1 for Today.
+          description: Legacy rolling window ending today in `timezone` (1 = Today). Do not combine with from/to. Without days, from and to, the range is all time.
           schema:
-            default: 1
             type: number
             enum:
               - 1
@@ -12826,19 +12868,47 @@ paths:
         - Ads
   /ads/statistics:
     get:
-      description: Backs the Statistic tab ring chart + per-platform legend for one selected metric. Platforms with no ACTIVE connection report available:false and a 0 share.
+      description: Backs the Statistic tab ring chart + per-platform legend for one selected metric. Money metrics are converted to the store currency at each day's rate; spend without a rate is listed in unconverted. Platforms with no ACTIVE connection report available:false and a 0 share.
       operationId: Ads_getStatistics
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first date (YYYY-MM-DD) in `timezone`. Ad spend uses the provider daily snapshot dates; ROAS revenue uses the order date in `timezone`. Omit from and to for all time (MAX).
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last date (YYYY-MM-DD) in `timezone`.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-10'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone for the date boundaries and for "today".
+          schema:
+            maxLength: 64
+            default: UTC
+            example: Asia/Dubai
+            type: string
         - name: period
           required: false
           in: query
+          description: Rolling window ending today in `timezone` (week = 7 days, month = 30, quarter = 90; max = all time). Ignored when from or to is given.
           schema:
             default: month
             type: string
             enum:
+              - today
               - week
               - month
               - quarter
+              - max
         - name: metric
           required: false
           in: query
@@ -12856,6 +12926,7 @@ paths:
               - reach
               - impressions
               - conversionRate
+              - roas
       responses:
         '200':
           headers:
@@ -12884,6 +12955,446 @@ paths:
       security:
         - bearer: []
       summary: Get the cross-platform metric breakdown ring chart
+      tags:
+        - Ads
+  /ads/business-accounts:
+    get:
+      description: One business account per platform (Meta Business Manager, TikTok Business Center, Snapchat organization, or the Google login). Platforms never connected are absent. After the OAuth redirect, status PENDING_SELECTION means the merchant must choose a business.
+      operationId: Ads_listBusinessAccounts
+      parameters:
+        - name: platform
+          required: false
+          in: query
+          schema:
+            enum:
+              - TIKTOK
+              - META
+              - GOOGLE
+              - SNAPCHAT
+            type: string
+      responses:
+        '200':
+          headers:
+            Cache-Control:
+              description: Ads data is private to the authenticated store and must not be cached.
+              schema:
+                type: string
+                example: private, no-store
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsBusinessAccountListDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: List the store business account per platform
+      tags:
+        - Ads
+  /ads/business-accounts/{id}/businesses:
+    get:
+      description: Read at the last authorization. Connect again to refresh the list.
+      operationId: Ads_listBusinesses
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          headers:
+            Cache-Control:
+              description: Ads data is private to the authenticated store and must not be cached.
+              schema:
+                type: string
+                example: private, no-store
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsBusinessOptionListDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Business account not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Businesses this login can connect ("Business Manager" screen)
+      tags:
+        - Ads
+  /ads/business-accounts/{id}/select:
+    post:
+      description: Allowed while no ad account is imported from the current business. Ad accounts of the chosen business that were connected before business accounts existed are adopted.
+      operationId: Ads_selectBusiness
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SelectAdsBusinessDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsBusinessAccountDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Business account or business not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: Ad accounts are already imported from another business, or the platform must be connected again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Choose the one business account for this platform
+      tags:
+        - Ads
+  /ads/business-accounts/{id}/ad-accounts:
+    get:
+      description: imported marks the ones already in Zomaal. Empty until a business is selected.
+      operationId: Ads_listBusinessAdAccounts
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          headers:
+            Cache-Control:
+              description: Ads data is private to the authenticated store and must not be cached.
+              schema:
+                type: string
+                example: private, no-store
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsBusinessAdAccountListDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Business account not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Ad accounts of the selected business ("Ad Accounts" / "Select ad account")
+      tags:
+        - Ads
+  /ads/business-accounts/{id}/ad-accounts/import:
+    post:
+      description: Adds the listed ad accounts; already imported ones stay. Then choose campaigns per ad account with POST /ads/{platform}/campaigns/{connectionId}/selection.
+      operationId: Ads_importAdAccounts
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportAdAccountsDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsConnectionListDto'
+        '400':
+          description: Invalid body, or the platform reported no currency for an ad account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Business account or ad account not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: No business selected yet, or the platform must be connected again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Import ad accounts from the selected business ("Import N accounts")
+      tags:
+        - Ads
+  /ads/business-accounts/{id}:
+    delete:
+      description: Stops syncing, removes the selected campaigns and unlinks their products. Nothing is deleted on the ad platform, and spend already synced stays in Home and Expenses.
+      operationId: Ads_disconnectBusiness
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsBusinessAccountDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Business account not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Disconnect the business account and all its ad accounts
+      tags:
+        - Ads
+  /ads/connections/{id}/campaigns:
+    get:
+      description: Backs the ad account Campaigns screen (search, All/Active/Inactive with counts, Link Product). Reads Zomaal data only; use the platform campaign list to add campaigns.
+      operationId: Ads_listImportedCampaigns
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: status
+          required: false
+          in: query
+          schema:
+            default: all
+            type: string
+            enum:
+              - all
+              - active
+              - inactive
+        - name: search
+          required: false
+          in: query
+          description: Case-insensitive campaign name search.
+          schema:
+            type: string
+      responses:
+        '200':
+          headers:
+            Cache-Control:
+              description: Ads data is private to the authenticated store and must not be cached.
+              schema:
+                type: string
+                example: private, no-store
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsImportedCampaignListDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Connection not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Imported campaigns of one ad account, with their linked product
+      tags:
+        - Ads
+  /ads/campaigns/{id}/product:
+    put:
+      description: One product per campaign; a product can have several campaigns. ROAS counts delivered sales of this product. Send productId null to unlink.
+      operationId: Ads_linkProduct
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: AdsCampaign id.
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkCampaignProductDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsImportedCampaignDto'
+        '400':
+          description: productId missing or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Campaign or product not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: The campaign is not imported, or the product is archived.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Link a product to a campaign, swap it, or unlink it
+      tags:
+        - Ads
+  /ads/campaigns/{id}:
+    delete:
+      description: Stops tracking and unlinks its product. Nothing changes on the ad platform; spend already synced is kept.
+      operationId: Ads_removeCampaign
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: AdsCampaign id.
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '204':
+          description: Removed.
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Campaign not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Remove a campaign from Zomaal ("Delete campaign?")
+      tags:
+        - Ads
+  /ads/products/{productId}/campaigns:
+    get:
+      description: Every platform. Empty list (200) when none are linked.
+      operationId: Ads_listProductCampaigns
+      parameters:
+        - name: productId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          headers:
+            Cache-Control:
+              description: Ads data is private to the authenticated store and must not be cached.
+              schema:
+                type: string
+                example: private, no-store
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsProductCampaignListDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Product not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Campaigns linked to a product ("Linked Campaigns")
       tags:
         - Ads
   /ads/tiktok/auth/start:
@@ -13016,7 +13527,7 @@ paths:
         - Ads — TikTok
   /auth/tiktok/callback:
     get:
-      description: Public browser callback invoked by TikTok. Validates and consumes the single-use OAuth state, exchanges the auth code, and stores one AdsConnection per advertiser account TikTok granted access to. Do not add a Zomaal bearer token.
+      description: Public browser callback invoked by TikTok. Validates and consumes the single-use OAuth state, exchanges the auth code, and saves the grant on the store business account for this platform (selected automatically when the login has one business). Do not add a Zomaal bearer token.
       operationId: TikTokAdsOAuth_callback
       parameters:
         - name: error
@@ -13040,7 +13551,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TikTokAuthCompleteResponseDto'
+                $ref: '#/components/schemas/AdsAuthCompleteResponseDto'
         '302':
           description: Redirects to TIKTOK_ADS_AUTH_SUCCESS_REDIRECT_URL with tiktok_ads=connected.
         '400':
@@ -13253,7 +13764,7 @@ paths:
         - Ads — Google
   /auth/google-ads/callback:
     get:
-      description: Public browser callback invoked by Google. Consumes the single-use state, exchanges the code, and stores one AdsConnection per accessible advertiser account. Do not add a Zomaal bearer token.
+      description: Public browser callback invoked by Google. Consumes the single-use state, exchanges the code, and saves the grant on the store business account for this platform (selected automatically when the login has one business). Do not add a Zomaal bearer token.
       operationId: GoogleAdsOAuth_callback
       parameters:
         - name: error
@@ -13277,7 +13788,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GoogleAdsAuthCompleteResponseDto'
+                $ref: '#/components/schemas/AdsAuthCompleteResponseDto'
         '302':
           description: Redirects to GOOGLE_ADS_AUTH_SUCCESS_REDIRECT_URL with google_ads=connected (or the failure URL with google_ads=failed).
         '400':
@@ -13496,7 +14007,7 @@ paths:
         - Ads — Meta
   /auth/meta-ads/callback:
     get:
-      description: Public browser callback invoked by Facebook. Consumes the single-use state, exchanges the code for a long-lived token, and stores one AdsConnection per active ad account. Do not add a Zomaal bearer token.
+      description: Public browser callback invoked by Facebook. Consumes the single-use state, exchanges the code for a long-lived token, and saves the grant on the store business account for this platform (selected automatically when the login has one business). Do not add a Zomaal bearer token.
       operationId: MetaAdsOAuth_callback
       parameters:
         - name: error
@@ -13520,7 +14031,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MetaAdsAuthCompleteResponseDto'
+                $ref: '#/components/schemas/AdsAuthCompleteResponseDto'
         '302':
           description: Redirects to META_ADS_AUTH_SUCCESS_REDIRECT_URL with meta_ads=connected (or the failure URL with meta_ads=failed).
         '400':
@@ -13656,11 +14167,16 @@ paths:
         - Ads — Snapchat
   /auth/snapchat-ads/callback:
     get:
+      description: Saves the grant on the store business account for Snapchat, grouping ad accounts by organization. Redirects to SNAPCHAT_ADS_AUTH_SUCCESS_REDIRECT_URL when configured.
       operationId: SnapchatAdsOAuth_callback
       parameters: []
       responses:
         '200':
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsAuthCompleteResponseDto'
       summary: Snapchat browser OAuth callback; consumes single-use state and stores encrypted credentials
       tags:
         - Ads — Snapchat OAuth
@@ -30904,6 +31420,14 @@ components:
         lastSyncError:
           type: object
           nullable: true
+        businessAccountId:
+          type: object
+          nullable: true
+          format: uuid
+          description: Business account this ad account was imported from. Null for ad accounts connected before business accounts existed; they keep syncing and are adopted when the merchant connects again.
+        trackedCampaignCount:
+          type: number
+          description: Imported (tracked) campaigns. Returned by GET /ads/connections; use it in the ad account dropdown.
       required:
         - id
         - platform
@@ -30962,6 +31486,21 @@ components:
           type: object
           example: '60.0000'
           nullable: true
+        spentInStoreCurrency:
+          type: object
+          example: '820.00'
+          nullable: true
+          description: Spend converted to the store currency at each day's rate. Null when a day has no exchange rate.
+        revenue:
+          type: object
+          example: '2460.00'
+          nullable: true
+          description: Delivered revenue of the linked product attributed to this campaign, in the store currency. When several campaigns share a product, its revenue is split by spend. Null without a linked product or exchange rate.
+        roas:
+          type: object
+          example: '3.00'
+          nullable: true
+          description: Return on ad spend = revenue ÷ spentInStoreCurrency (3.00 means 3x). Null without spend, linked product or exchange rate.
       required:
         - spent
         - clicks
@@ -30993,6 +31532,13 @@ components:
           type: string
           example: MAD
           description: The ad account's currency for this campaign's money.
+        linkedProduct:
+          type: object
+          nullable: true
+          description: Product linked to this campaign (ROAS source).
+          example:
+            id: <product-id>
+            name: <product-name>
         metrics:
           $ref: '#/components/schemas/AdsCampaignMetricsDto'
       required:
@@ -31020,12 +31566,18 @@ components:
           type: string
           example: MAD
           description: First account's currency. With several accounts, use each campaign's currency.
+        storeCurrency:
+          type: string
+          example: MAD
+          description: Store currency for revenue, ROAS and spentInStoreCurrency.
         period:
           type: object
+          description: Resolved calendar range. from/to are null for all time; days is set only for the legacy days filter.
           example:
-            days: 1
-            from: '2026-08-30T00:00:00.000Z'
-            to: '2026-08-30T23:59:59.999Z'
+            days: null
+            from: '2026-12-01'
+            to: '2026-12-10'
+            timezone: UTC
         campaigns:
           type: array
           items:
@@ -31038,6 +31590,7 @@ components:
         - platform
         - available
         - currency
+        - storeCurrency
         - period
         - campaigns
         - dataUpdatedAt
@@ -31057,6 +31610,7 @@ components:
         sharePercentage:
           type: number
           example: 25
+          description: 'Share of the total. For roas: the platform''s share of attributed revenue.'
         available:
           type: boolean
           description: False when there is no ACTIVE connection for this platform.
@@ -31071,9 +31625,19 @@ components:
         period:
           type: string
           enum:
+            - today
             - week
             - month
             - quarter
+            - max
+          nullable: true
+          description: Null when from/to were given.
+        range:
+          type: object
+          example:
+            from: '2026-11-11'
+            to: '2026-12-10'
+            timezone: UTC
         metric:
           type: string
           enum:
@@ -31087,9 +31651,23 @@ components:
             - reach
             - impressions
             - conversionRate
+            - roas
+        currency:
+          type: string
+          example: MAD
+          description: Store currency. Money metrics (spent, costPerResult, cpm) are converted to it at each day's rate.
         total:
           type: number
           example: 100
+          description: Sum over platforms. For roas it is the blended ROAS (all attributed revenue ÷ all spend).
+        unconverted:
+          example:
+            - currency: <ISO-4217>
+              amount: '0.00'
+          description: Spend with no exchange rate for its day, left out of money metrics.
+          type: array
+          items:
+            type: object
         byPlatform:
           type: array
           items:
@@ -31099,11 +31677,319 @@ components:
           nullable: true
           format: date-time
       required:
-        - period
+        - range
         - metric
+        - currency
         - total
+        - unconverted
         - byPlatform
         - dataUpdatedAt
+    AdsBusinessAccountDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        platform:
+          type: string
+          enum:
+            - TIKTOK
+            - META
+            - GOOGLE
+            - SNAPCHAT
+        status:
+          type: string
+          enum:
+            - PENDING_SELECTION
+            - ACTIVE
+            - REAUTHORIZATION_REQUIRED
+            - DISCONNECTED
+          description: 'PENDING_SELECTION: authorized, the merchant must pick a business ("Business Manager" screen). REAUTHORIZATION_REQUIRED: connect again. DISCONNECTED: show the Connect button.'
+        externalBusinessId:
+          type: object
+          nullable: true
+          description: Provider business id. Null until a business is selected.
+        name:
+          type: object
+          nullable: true
+          description: Business name from the provider. Null for LOGIN businesses and when the provider gives no name.
+        kind:
+          type: string
+          enum:
+            - BUSINESS
+            - LOGIN
+          nullable: true
+          description: 'BUSINESS: Meta Business Manager, TikTok Business Center or Snapchat organization. LOGIN: the ad accounts the signed-in login reaches directly (Google, and ad accounts outside any business).'
+        adAccountCount:
+          type: number
+          description: Ad accounts in the selected business at the last authorization.
+        importedAdAccountCount:
+          type: number
+          description: Ad accounts imported into Zomaal.
+        availableBusinessCount:
+          type: number
+          description: Businesses this login can choose from.
+        connectedAt:
+          type: string
+          format: date-time
+        directoryFetchedAt:
+          type: object
+          nullable: true
+          format: date-time
+          description: When the business and ad account list was read from the provider. Connect again to refresh it.
+      required:
+        - id
+        - platform
+        - status
+        - adAccountCount
+        - importedAdAccountCount
+        - availableBusinessCount
+        - connectedAt
+    AdsBusinessAccountListDto:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdsBusinessAccountDto'
+      required:
+        - data
+    AdsBusinessOptionDto:
+      type: object
+      properties:
+        externalBusinessId:
+          type: string
+        name:
+          type: object
+          nullable: true
+        kind:
+          type: string
+          enum:
+            - BUSINESS
+            - LOGIN
+        adAccountCount:
+          type: number
+        selected:
+          type: boolean
+      required:
+        - externalBusinessId
+        - kind
+        - adAccountCount
+        - selected
+    AdsBusinessOptionListDto:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdsBusinessOptionDto'
+      required:
+        - data
+    SelectAdsBusinessDto:
+      type: object
+      properties:
+        externalBusinessId:
+          type: string
+          description: externalBusinessId from GET /ads/business-accounts/{id}/businesses.
+          example: <business-id>
+      required:
+        - externalBusinessId
+    AdsBusinessAdAccountDto:
+      type: object
+      properties:
+        externalAdAccountId:
+          type: string
+          description: Provider ad account id.
+        name:
+          type: object
+          nullable: true
+        currency:
+          type: object
+          nullable: true
+          example: MAD
+        timezone:
+          type: object
+          nullable: true
+        imported:
+          type: boolean
+          description: Imported into Zomaal and not disconnected.
+        connectionId:
+          type: object
+          nullable: true
+          format: uuid
+          description: AdsConnection id once imported; use it for campaigns.
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - DISCONNECTED
+            - REAUTHORIZATION_REQUIRED
+          nullable: true
+        trackedCampaignCount:
+          type: number
+          description: Imported campaigns on this ad account.
+      required:
+        - externalAdAccountId
+        - imported
+        - trackedCampaignCount
+    AdsBusinessAdAccountListDto:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdsBusinessAdAccountDto'
+      required:
+        - data
+    ImportAdAccountsDto:
+      type: object
+      properties:
+        externalAdAccountIds:
+          description: externalAdAccountId values to import. Already imported ones are kept; nothing is removed.
+          example:
+            - <ad-account-id>
+          type: array
+          items:
+            type: string
+      required:
+        - externalAdAccountIds
+    AdsImportedCampaignCountsDto:
+      type: object
+      properties:
+        all:
+          type: number
+        active:
+          type: number
+        inactive:
+          type: number
+      required:
+        - all
+        - active
+        - inactive
+    AdsLinkedProductDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+        - id
+        - name
+    AdsImportedCampaignDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        externalCampaignId:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          description: Raw platform status.
+        active:
+          type: boolean
+        startDate:
+          type: object
+          nullable: true
+          format: date-time
+        endDate:
+          type: object
+          nullable: true
+          format: date-time
+        linkedProduct:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/AdsLinkedProductDto'
+      required:
+        - id
+        - externalCampaignId
+        - name
+        - status
+        - active
+    AdsImportedCampaignListDto:
+      type: object
+      properties:
+        connectionId:
+          type: string
+          format: uuid
+        accountName:
+          type: object
+          nullable: true
+        counts:
+          $ref: '#/components/schemas/AdsImportedCampaignCountsDto'
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdsImportedCampaignDto'
+      required:
+        - connectionId
+        - counts
+        - data
+    LinkCampaignProductDto:
+      type: object
+      properties:
+        productId:
+          type: object
+          format: uuid
+          nullable: true
+          description: Warehouse product to link. null unlinks the campaign.
+    AdsProductCampaignDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        platform:
+          type: string
+          enum:
+            - TIKTOK
+            - META
+            - GOOGLE
+            - SNAPCHAT
+        status:
+          type: string
+        active:
+          type: boolean
+        connectionId:
+          type: string
+          format: uuid
+        accountName:
+          type: object
+          nullable: true
+        currency:
+          type: object
+          nullable: true
+        linkedAt:
+          type: object
+          nullable: true
+          format: date-time
+      required:
+        - id
+        - name
+        - platform
+        - status
+        - active
+        - connectionId
+    AdsProductCampaignListDto:
+      type: object
+      properties:
+        productId:
+          type: string
+          format: uuid
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdsProductCampaignDto'
+      required:
+        - productId
+        - data
     TikTokAuthStartResponseDto:
       type: object
       properties:
@@ -31176,15 +32062,15 @@ components:
             type: string
       required:
         - externalCampaignIds
-    TikTokAuthCompleteResponseDto:
+    AdsAuthCompleteResponseDto:
       type: object
       properties:
-        connections:
-          type: array
-          items:
-            $ref: '#/components/schemas/AdsConnectionDto'
+        businessAccount:
+          description: The store's business account for this platform. With one business it is selected automatically; otherwise status is PENDING_SELECTION.
+          allOf:
+            - $ref: '#/components/schemas/AdsBusinessAccountDto'
       required:
-        - connections
+        - businessAccount
     GoogleAdsAuthStartResponseDto:
       type: object
       properties:
@@ -31271,16 +32157,6 @@ components:
           description: PAUSED stops the ads immediately.
       required:
         - status
-    GoogleAdsAuthCompleteResponseDto:
-      type: object
-      properties:
-        connections:
-          description: One connection per Google Ads advertiser account the user can access.
-          type: array
-          items:
-            $ref: '#/components/schemas/AdsConnectionDto'
-      required:
-        - connections
     MetaAdsAuthStartResponseDto:
       type: object
       properties:
@@ -31367,16 +32243,6 @@ components:
           description: PAUSED stops the ads immediately. ACTIVE resumes them.
       required:
         - status
-    MetaAdsAuthCompleteResponseDto:
-      type: object
-      properties:
-        connections:
-          description: One connection per active Meta ad account the Facebook user can access.
-          type: array
-          items:
-            $ref: '#/components/schemas/AdsConnectionDto'
-      required:
-        - connections
     SnapchatCampaignSelectionDto:
       type: object
       properties:
@@ -32494,7 +33360,7 @@ components:
         spend:
           type: string
           example: '0.00'
-          description: Spend of tracked campaigns in the period, converted to the store currency.
+          description: Synced spend of selected campaigns in the period (history is kept after a campaign is removed), converted to the store currency.
         results:
           type: number
           example: 0

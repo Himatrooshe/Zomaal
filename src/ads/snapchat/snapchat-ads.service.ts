@@ -142,6 +142,10 @@ export class SnapchatAdsService {
         where: { connectionId: id, externalCampaignId: { in: ids } },
         data: { tracked: true },
       });
+      await tx.adsCampaign.updateMany({
+        where: { connectionId: id, tracked: false, productId: { not: null } },
+        data: { productId: null, productLinkedAt: null },
+      });
       if (
         previous.length !== ids.length ||
         previous.some((c) => !ids.includes(c.externalCampaignId))

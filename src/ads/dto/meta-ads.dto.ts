@@ -6,7 +6,6 @@ import {
   IsString,
   Matches,
 } from 'class-validator';
-import { AdsConnectionDto } from './ads-connection.dto';
 
 export class MetaAdsAuthStartResponseDto {
   @ApiProperty({
@@ -17,15 +16,6 @@ export class MetaAdsAuthStartResponseDto {
 
   @ApiProperty({ format: 'date-time' })
   expiresAt!: string;
-}
-
-export class MetaAdsAuthCompleteResponseDto {
-  @ApiProperty({
-    type: [AdsConnectionDto],
-    description:
-      'One connection per active Meta ad account the Facebook user can access.',
-  })
-  connections!: AdsConnectionDto[];
 }
 
 export class MetaCampaignDto {

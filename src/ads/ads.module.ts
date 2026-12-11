@@ -4,6 +4,9 @@ import { AdsController } from './ads.controller';
 import { AdsSpendService } from './ads-spend.service';
 import { AdsConnectionService } from './ads-connection.service';
 import { AdsDashboardService } from './ads-dashboard.service';
+import { AdsBusinessService } from './ads-business.service';
+import { AdsCampaignLinkService } from './ads-campaign-link.service';
+import { AdsRoasService } from './ads-roas.service';
 import { AdsTokenEncryptionService } from './ads-token-encryption.service';
 import { AdsSchedulerGuard } from './ads-scheduler.guard';
 import { AdsSchedulerController } from './ads-scheduler.controller';
@@ -57,6 +60,9 @@ import { SnapchatAdsService } from './snapchat/snapchat-ads.service';
   providers: [
     AdsConnectionService,
     AdsDashboardService,
+    AdsBusinessService,
+    AdsCampaignLinkService,
+    AdsRoasService,
     AdsTokenEncryptionService,
     AdsSchedulerGuard,
     TikTokAdsApiService,

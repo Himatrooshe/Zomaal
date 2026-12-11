@@ -912,6 +912,7 @@ model Store {
   mediaAssets             MediaAsset[]
   packagingMaterials      PackagingMaterial[]
   adsConnections          AdsConnection[]
+  adsBusinessAccounts     AdsBusinessAccount[]
   roles                   Role[]
   staffMembers            StaffMember[]
   expenseCategories       ExpenseCategory[]
@@ -1637,6 +1638,7 @@ model WarehouseProduct {
   packagingRequirements ProductPackagingRequirement[]
   bundleComponents      ProductBundleComponent[]      @relation("BundleProduct")
   purchases             MerchantPurchase[]
+  adsCampaigns          AdsCampaign[]
 
   @@unique([storeId, idempotencyKey])
   @@index([storeId, status, createdAt])
@@ -1955,6 +1957,44 @@ enum AdsConnectionStatus {
   REAUTHORIZATION_REQUIRED
 }
 
+enum AdsBusinessAccountStatus {
+  PENDING_SELECTION // authorized, but the merchant has not picked a business yet
+  ACTIVE
+  REAUTHORIZATION_REQUIRED
+  DISCONNECTED
+}
+
+// The one business account a store connects per platform: a Meta Business
+// Manager, a TikTok Business Center, a Snapchat organization, or (Google, or
+// ad accounts that belong to no business) the signed-in login itself. Holds
+// the OAuth grant; each imported ad account (AdsConnection) gets its own
+// encrypted copy so per-account sync code is unchanged. directory is the
+// provider's business -> ad account list from the last authorization.
+model AdsBusinessAccount {
+  id                    String                   @id @default(uuid())
+  platform              AdsPlatform
+  status                AdsBusinessAccountStatus @default(PENDING_SELECTION)
+  externalBusinessId    String?
+  name                  String?
+  encryptedAccessToken  String?
+  encryptedRefreshToken String?
+  accessTokenExpiresAt  DateTime?
+  grantedScopes         String?
+  directory             Json?
+  directoryFetchedAt    DateTime?
+  connectedAt           DateTime                 @default(now())
+  disconnectedAt        DateTime?
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  adAccounts AdsConnection[]
+
+  @@unique([storeId, platform])
+}
+
 // One authorized ad account (TikTok "advertiser", Meta "ad account", etc.)
 // linked to a Zomaal store. A store can connect multiple accounts on the
 // same platform (e.g. two TikTok advertiser IDs) — externalAdvertiserId
@@ -1983,9 +2023,14 @@ model AdsConnection {
   storeId String
   store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
+  // Null for ad accounts connected before business accounts existed.
+  businessAccountId String?
+  businessAccount   AdsBusinessAccount? @relation(fields: [businessAccountId], references: [id], onDelete: SetNull)
+
   campaigns AdsCampaign[]
 
   @@unique([storeId, platform, externalAdvertiserId])
+  @@index([businessAccountId])
   @@index([storeId, platform])
   @@index([platform, status])
 }
@@ -2026,10 +2071,17 @@ model AdsCampaign {
   connectionId String
   connection   AdsConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
 
+  // The product this campaign advertises (one per campaign). ROAS counts
+  // delivered sales of this product. Cleared when the campaign is untracked.
+  productId       String?
+  product         WarehouseProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productLinkedAt DateTime?
+
   metrics AdsMetricSnapshot[]
 
   @@unique([connectionId, externalCampaignId])
   @@index([connectionId, tracked])
+  @@index([productId])
 }
 
 // One day of performance for one tracked campaign. Upserted idempotently on

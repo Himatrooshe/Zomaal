@@ -18,11 +18,9 @@ import {
   adsAccessTokenContext,
   adsRefreshTokenContext,
 } from '../ads-token-encryption.service';
-import {
-  AdsConnectionService,
-  toConnectionSummary,
-} from '../ads-connection.service';
+import { AdsConnectionService } from '../ads-connection.service';
 import { StoreAccessService } from '../../access/store-access.service';
+import { AdsBusinessService, groupByBusiness } from '../ads-business.service';
 import {
   GOOGLE_ADS_SCOPE,
   GoogleAdsApiService,
@@ -43,6 +41,7 @@ export class GoogleAdsAuthService {
     private readonly tokenEncryption: AdsTokenEncryptionService,
     private readonly connections: AdsConnectionService,
     private readonly storeAccess: StoreAccessService,
+    private readonly businesses: AdsBusinessService,
   ) {}
 
   async begin(userId: string) {
@@ -139,46 +138,29 @@ export class GoogleAdsAuthService {
       );
     }
 
-    const connections: ReturnType<typeof toConnectionSummary>[] = [];
-    for (const customer of customers) {
-      const id = customer.customerId;
-      const data = {
-        status: AdsConnectionStatus.ACTIVE,
-        displayName: customer.name,
-        currency: customer.currency,
-        timezone: customer.timezone,
-        encryptedAccessToken: this.tokenEncryption.encrypt(
-          tokens.accessToken,
-          adsAccessTokenContext(AdsPlatform.GOOGLE, id),
-        ),
-        encryptedRefreshToken: this.tokenEncryption.encrypt(
-          tokens.refreshToken,
-          adsRefreshTokenContext(AdsPlatform.GOOGLE, id),
-        ),
+    // Manager (MCC) accounts are not supported, so a Google login is its own
+    // "business": the advertiser accounts it can reach directly.
+    const businessAccount = await this.businesses.recordGrant(
+      oauthState.storeId,
+      AdsPlatform.GOOGLE,
+      {
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
         accessTokenExpiresAt: tokens.expiresAt,
-        grantedScopes: tokens.scope.join(','),
-        lastVerifiedAt: new Date(),
-      };
-      const connection = await this.prisma.adsConnection.upsert({
-        where: {
-          storeId_platform_externalAdvertiserId: {
-            storeId: oauthState.storeId,
-            platform: AdsPlatform.GOOGLE,
-            externalAdvertiserId: id,
-          },
-        },
-        create: {
-          storeId: oauthState.storeId,
-          platform: AdsPlatform.GOOGLE,
-          externalAdvertiserId: id,
-          ...data,
-        },
-        update: { ...data, disconnectedAt: null, lastSyncError: null },
-      });
-      connections.push(toConnectionSummary(connection));
-    }
-
-    return { connections };
+        grantedScopes: tokens.scope,
+      },
+      groupByBusiness(
+        customers.map((customer) => ({
+          id: customer.customerId,
+          name: customer.name,
+          currency: customer.currency,
+          timezone: customer.timezone,
+          businessId: null,
+          businessName: null,
+        })),
+      ),
+    );
+    return { businessAccount };
   }
 
   /**

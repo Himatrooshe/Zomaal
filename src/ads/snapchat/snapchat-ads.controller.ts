@@ -11,7 +11,13 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { AdsAuthCompleteResponseDto } from '../dto/ads-business.dto';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -136,7 +142,11 @@ export class SnapchatAdsOAuthController {
   @ApiOperation({
     summary:
       'Snapchat browser OAuth callback; consumes single-use state and stores encrypted credentials',
+    description:
+      'Saves the grant on the store business account for Snapchat, grouping ad accounts by organization. ' +
+      'Redirects to SNAPCHAT_ADS_AUTH_SUCCESS_REDIRECT_URL when configured.',
   })
+  @ApiOkResponse({ type: AdsAuthCompleteResponseDto })
   async callback(
     @Query() query: Record<string, unknown>,
     @Res({ passthrough: true }) response: Response,

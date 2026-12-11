@@ -60,7 +60,7 @@ export class AdSpendResponseDto {
   @ApiProperty({
     example: '0.00',
     description:
-      'Spend of tracked campaigns in the period, converted to the store currency.',
+      'Synced spend of selected campaigns in the period (history is kept after a campaign is removed), converted to the store currency.',
   })
   spend!: string;
 

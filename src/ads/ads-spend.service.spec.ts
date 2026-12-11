@@ -118,12 +118,13 @@ describe('AdsSpendService.getTotals', () => {
     expect(totals.dataUpdatedAt).toBeNull();
   });
 
-  it('only counts tracked campaigns of the store, within the dates', async () => {
+  it('counts synced spend of the store within the dates, including removed campaigns', async () => {
     const { service, prisma } = build([]);
     await service.getTotals(STORE, { from: '2026-10-01', to: '2026-10-18' });
     const call = prisma.$queryRaw.mock.calls[0] as unknown[];
     const sql = sqlText(call);
-    expect(sql).toContain('cp."tracked" = true');
+    // Removing a campaign keeps the spend already synced for it.
+    expect(sql).not.toContain('"tracked"');
     expect(sql).toContain('c."storeId" =');
     expect(sql).toContain('s."date" >=');
     expect(sql).toContain('s."date" <=');

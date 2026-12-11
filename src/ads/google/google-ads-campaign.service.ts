@@ -102,6 +102,15 @@ export class GoogleAdsCampaignService {
         },
         data: { tracked: true },
       }),
+      // An untracked campaign no longer advertises a product in Zomaal.
+      this.prisma.adsCampaign.updateMany({
+        where: {
+          connectionId: connection.id,
+          tracked: false,
+          productId: { not: null },
+        },
+        data: { productId: null, productLinkedAt: null },
+      }),
     ]);
     return this.list(userId, connectionId);
   }

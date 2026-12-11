@@ -311,7 +311,7 @@ describe('MetaAdsSyncService', () => {
     });
   });
 
-  it('falls back to the store currency when the account has none', async () => {
+  it('refuses to guess a currency when the account has none', async () => {
     const ctx = build();
     ctx.prisma.adsConnection.findUniqueOrThrow.mockResolvedValue({
       ...connectionWithCampaigns(),
@@ -319,13 +319,10 @@ describe('MetaAdsSyncService', () => {
       store: { baseCurrency: 'EUR' },
     });
     ctx.metaApi.getDailyInsights.mockResolvedValue([insight()]);
-    await ctx.sync.syncConnection('conn-1');
-    const call = (
-      ctx.prisma.adsMetricSnapshot.upsert.mock.calls[0] as [
-        { create: Record<string, unknown> },
-      ]
-    )[0];
-    expect(call.create.currency).toBe('EUR');
+    await expect(ctx.sync.syncConnection('conn-1')).rejects.toThrow(
+      /did not report this ad account's currency/,
+    );
+    expect(ctx.prisma.adsMetricSnapshot.upsert).not.toHaveBeenCalled();
   });
 
   it('ignores insights for campaigns that are not tracked', async () => {

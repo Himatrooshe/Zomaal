@@ -6,7 +6,6 @@ import {
   IsString,
   Matches,
 } from 'class-validator';
-import { AdsConnectionDto } from './ads-connection.dto';
 
 export class GoogleAdsAuthStartResponseDto {
   @ApiProperty({
@@ -17,15 +16,6 @@ export class GoogleAdsAuthStartResponseDto {
 
   @ApiProperty({ format: 'date-time' })
   expiresAt!: string;
-}
-
-export class GoogleAdsAuthCompleteResponseDto {
-  @ApiProperty({
-    type: [AdsConnectionDto],
-    description:
-      'One connection per Google Ads advertiser account the user can access.',
-  })
-  connections!: AdsConnectionDto[];
 }
 
 export class GoogleCampaignDto {
