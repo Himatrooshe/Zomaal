@@ -11301,9 +11301,150 @@ paths:
       summary: Delete an unattached temporary upload
       tags:
         - Warehouse Media
+  /warehouse/products/stock-summary:
+    get:
+      description: Units and value (units × cost price, store currency) for the four Products cards, plus the product count for the page header. Total = on-hand. Wasted = damaged bucket + units recorded LOST/MISSING on verified returns. Incoming = incoming bucket. Returned = units verified back as GOOD/RETURNED/DAMAGED. Pack products are skipped (their stock is their components). Units with cost 0 are counted but not valued, as in Item Value. A store without products gets zeros.
+      operationId: Product_stockSummary
+      parameters: []
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductStockSummaryResponseDto'
+        '401':
+          description: Bearer token is missing, invalid, or expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: The authenticated user has no store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: 'Products overview cards: total, wasted, incoming, returned stock'
+      tags:
+        - Warehouse Products
+  /warehouse/products/filter-counts:
+    get:
+      description: Count shown next to each filter chip. Each group applies the search and the other groups’ selections but not its own, so a count is what the list shows after tapping that option.
+      operationId: Product_filterCounts
+      parameters:
+        - name: search
+          required: false
+          in: query
+          description: Same search as GET /warehouse/products. Every count applies it.
+          schema:
+            type: string
+        - name: categoryId
+          required: false
+          in: query
+          description: Currently selected category. Applied to the stock-status and archived counts, not to the category counts.
+          schema:
+            format: uuid
+            type: string
+        - name: stockStatus
+          required: false
+          in: query
+          description: Currently selected stock status. Applied to the category and archived counts, not to the stock-status counts.
+          schema:
+            type: string
+            enum:
+              - IN_STOCK
+              - LOW_STOCK
+              - OUT_OF_STOCK
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductFilterCountsResponseDto'
+        '401':
+          description: Bearer token is missing, invalid, or expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: The authenticated user has no store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Counts for each Products filter option
+      tags:
+        - Warehouse Products
+  /warehouse/products/stock/{view}:
+    get:
+      description: Products with at least one unit in the selected view, most units first, with the overall total. Returns an empty data array (200) when there are none.
+      operationId: Product_stockList
+      parameters:
+        - name: view
+          required: true
+          in: path
+          schema:
+            enum:
+              - wasted
+              - incoming
+              - returned
+            type: string
+        - name: search
+          required: false
+          in: query
+          description: Case-insensitive product-name or SKU search.
+          schema:
+            type: string
+        - name: page
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 1000000
+            default: 1
+            type: number
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductStockListResponseDto'
+        '400':
+          description: Unknown view or invalid query.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Bearer token is missing, invalid, or expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Wasted, Incoming or Returned stock list
+      tags:
+        - Warehouse Products
   /warehouse/products:
     post:
-      description: Atomic Add Product operation used by the Figma flow. Creates the product, option/value definitions, all variants, one inventory item and barcode per variant, opening balances and movement history, media attachments, optional free gift, and optional packaging requirements. Upload media first. Product status toggle maps to ACTIVE/DRAFT. The client must create and retain a unique idempotencyKey until the request succeeds.
+      description: Atomic Add Product operation used by the Figma flow. Creates the product, option/value definitions, all variants, one inventory item and barcode per variant, opening balances and movement history, the product image (one image per product), and optional packaging requirements. Tracking codes (productCode) and barcodes are generated automatically for every variant. The gift field is deprecated. Upload media first. Product status toggle maps to ACTIVE/DRAFT. The client must create and retain a unique idempotencyKey until the request succeeds.
       operationId: Product_create
       parameters: []
       requestBody:
@@ -11327,8 +11468,8 @@ paths:
                   stockQuantity: 50
                   lowStockAlertThreshold: 5
                   sku: HEADPHONE-001
-              variantGiftAndPackaging:
-                summary: Variant product with gift and packaging tracking
+              variantsAndPackaging:
+                summary: Variant product with packaging tracking
                 value:
                   idempotencyKey: mobile-create-product-002
                   name: Premium Cotton T-Shirt
@@ -11362,9 +11503,6 @@ paths:
                       sku: TSHIRT-XL
                       price: 55
                       stockQuantity: 10
-                  gift:
-                    giftVariantId: b03ab5df-a184-4f73-a633-20ce08dffdb4
-                    quantity: 1
                   packaging:
                     - packagingMaterialId: 2d5e2688-0818-429a-bb03-8351130c60ea
                       quantityPerUnit: 1
@@ -11663,6 +11801,7 @@ paths:
         - name: period
           required: false
           in: query
+          description: 7D/30D/90D end today (UTC days). MAX = all time, from the first order of the product(s) to today. CUSTOM needs from and to (at most 366 days).
           schema:
             default: 7D
             type: string
@@ -11670,6 +11809,7 @@ paths:
               - 7D
               - 30D
               - 90D
+              - MAX
               - CUSTOM
         - name: from
           required: false
@@ -11761,6 +11901,7 @@ paths:
         - name: period
           required: false
           in: query
+          description: 7D/30D/90D end today (UTC days). MAX = all time, from the first order of the product(s) to today. CUSTOM needs from and to (at most 366 days).
           schema:
             default: 7D
             type: string
@@ -11768,6 +11909,7 @@ paths:
               - 7D
               - 30D
               - 90D
+              - MAX
               - CUSTOM
         - name: from
           required: false
@@ -11894,8 +12036,48 @@ paths:
       summary: Get a complete warehouse product
       tags:
         - Warehouse Products
+    delete:
+      description: 'Removes the product from every list, picker and compare search. History stays: order lines, purchases, returns and the stock journal keep their links, and tracking codes and barcodes stay reserved so old labels still scan. Remaining on-hand, damaged and incoming stock is written off with journaled adjustments; SKUs are released.'
+      operationId: Product_remove
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteWarehouseProductResponseDto'
+        '401':
+          description: Bearer token is missing, invalid, or expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Store or store-owned product was not found (or already deleted).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: 'reason PRODUCT_IN_PACK: a variant is a component of a pack. reason PRODUCT_STOCK_RESERVED: stock is reserved for open orders.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Delete a product (cannot be restored)
+      tags:
+        - Warehouse Products
     patch:
-      description: Updates name, description, category, status, prices, costs, low-stock thresholds and SKUs. Also replaces the main image, adds or removes gallery images (max 4), sets variant images, sets or removes (null) the gift, replaces packaging, replaces bundle components (bundle cost is recalculated), adds variants for existing options, and removes unused variants that have no stock, actual inventory movements, purchases, orders, gift or bundle uses. A zero opening-balance initialization alone does not block removal. Upload images first via the media upload endpoint. Send the latest version returned by GET/PATCH; the response increments it. Stock changes use the dedicated inventory endpoint.
+      description: Updates name, description, category, status, prices, costs, low-stock thresholds and SKUs. Also replaces the product image (one image per product; gallery and variant images are rejected), removes (null) a legacy gift, replaces packaging, replaces bundle components (bundle cost is recalculated), adds variants for existing options, and removes unused variants that have no stock, actual inventory movements, purchases, orders, gift or bundle uses. A zero opening-balance initialization alone does not block removal. Upload images first via the media upload endpoint. Send the latest version returned by GET/PATCH; the response increments it. Stock changes use the dedicated inventory endpoint.
       operationId: Product_update
       parameters:
         - name: id
@@ -11937,7 +12119,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The supplied product version is stale, or a SKU, barcode or product code is already used.
+          description: 'The supplied product version is stale, a SKU, barcode or product code is already used, or reason PRODUCT_EDIT_LOCKED: the product was imported from an ecom store and the request changes store-managed fields (listed in lockedFields).'
           content:
             application/json:
               schema:
@@ -11947,9 +12129,147 @@ paths:
       summary: Edit a warehouse product
       tags:
         - Warehouse Products
+  /warehouse/products/{id}/stock/{view}:
+    get:
+      description: Per-variant units, price and value for the details screen. view=wasted also returns the Damaged / Missing rows used by the product details damaged-stock section.
+      operationId: Product_stockDetail
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: view
+          required: true
+          in: path
+          schema:
+            enum:
+              - wasted
+              - incoming
+              - returned
+            type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductStockDetailResponseDto'
+        '400':
+          description: Invalid product ID or view.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Bearer token is missing, invalid, or expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Store or store-owned product was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Wasted, Incoming or Returned stock details of one product
+      tags:
+        - Warehouse Products
+  /warehouse/products/{id}/stock:
+    put:
+      description: Update Stock popup with one input per variant. Sets each listed variant’s final on-hand quantity in one transaction; every change is a MANUAL_ADJUSTMENT movement in the stock journal. Allowed for imported products too. Resending the same idempotencyKey does not move stock twice.
+      operationId: Product_setStock
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProductStockDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WarehouseProductResponseDto'
+        '400':
+          description: Variant not in this product, repeated variant, a pack product, or a quantity below reserved + damaged stock.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Bearer token is missing, invalid, or expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Store or store-owned product was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: Inventory changed concurrently after three retries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Update stock per variant
+      tags:
+        - Warehouse Products
+  /warehouse/products/{id}/campaigns:
+    get:
+      description: Ad campaigns linked to the product. Campaign-to-product linking is not available yet, so this returns available=false and an empty list (200).
+      operationId: Product_linkedCampaigns
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductLinkedCampaignsResponseDto'
+        '401':
+          description: Bearer token is missing, invalid, or expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Store or store-owned product was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Linked Campaigns of a product
+      tags:
+        - Warehouse Products
   /warehouse/products/{id}/performance:
     get:
-      description: Returns 7D, 30D, 90D, or custom product performance based on normalized synchronized order lines matched by warehouse SKU.
+      description: Returns 7D, 30D, 90D, MAX (all time) or custom product performance based on normalized synchronized order lines matched by warehouse SKU.
       operationId: Product_performance
       parameters:
         - name: id
@@ -11962,6 +12282,7 @@ paths:
         - name: period
           required: false
           in: query
+          description: 7D/30D/90D end today (UTC days). MAX = all time, from the first order of the product(s) to today. CUSTOM needs from and to (at most 366 days).
           schema:
             default: 7D
             type: string
@@ -11969,6 +12290,7 @@ paths:
               - 7D
               - 30D
               - 90D
+              - MAX
               - CUSTOM
         - name: from
           required: false
@@ -28824,6 +29146,231 @@ components:
           example: true
       required:
         - deleted
+    StockQuantityValueDto:
+      type: object
+      properties:
+        units:
+          type: number
+          example: 0
+        value:
+          type: string
+          example: '0.00'
+          description: Units with a known cost × cost price (2 decimals).
+        unvaluedUnits:
+          type: number
+          example: 0
+          description: Units left out of value because their cost price is 0.
+      required:
+        - units
+        - value
+        - unvaluedUnits
+    WastedStockQuantityDto:
+      type: object
+      properties:
+        units:
+          type: number
+          example: 0
+        value:
+          type: string
+          example: '0.00'
+          description: Units with a known cost × cost price (2 decimals).
+        unvaluedUnits:
+          type: number
+          example: 0
+          description: Units left out of value because their cost price is 0.
+        damaged:
+          description: Units currently in the DAMAGED bucket.
+          allOf:
+            - $ref: '#/components/schemas/StockQuantityValueDto'
+        missing:
+          description: Units recorded LOST or MISSING when returns were verified (all time). Pack lines count their component units.
+          allOf:
+            - $ref: '#/components/schemas/StockQuantityValueDto'
+      required:
+        - units
+        - value
+        - unvaluedUnits
+        - damaged
+        - missing
+    ProductStockSummaryResponseDto:
+      type: object
+      properties:
+        currency:
+          type: string
+          example: MAD
+        asOf:
+          type: string
+          format: date-time
+        productCount:
+          type: number
+          example: 0
+          description: Products shown in the list (not archived, not deleted). Same as GET /warehouse/products pagination.total without filters.
+        totalStock:
+          description: 'Physical on-hand units of all product variants (bundles excluded: their stock is their components).'
+          allOf:
+            - $ref: '#/components/schemas/StockQuantityValueDto'
+        wastedStock:
+          description: Wasted = damaged + missing.
+          allOf:
+            - $ref: '#/components/schemas/WastedStockQuantityDto'
+        incomingStock:
+          description: Expected units not yet received (INCOMING bucket).
+          allOf:
+            - $ref: '#/components/schemas/StockQuantityValueDto'
+        returnedStock:
+          description: Units that came back through verified returns in GOOD, RETURNED or DAMAGED condition (all time). Pack lines count their component units.
+          allOf:
+            - $ref: '#/components/schemas/StockQuantityValueDto'
+      required:
+        - currency
+        - asOf
+        - productCount
+        - totalStock
+        - wastedStock
+        - incomingStock
+        - returnedStock
+    ProductCategoryFilterCountDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Category name
+        count:
+          type: number
+          example: 0
+      required:
+        - id
+        - name
+        - count
+    ProductStockStatusCountsDto:
+      type: object
+      properties:
+        IN_STOCK:
+          type: number
+          example: 0
+        LOW_STOCK:
+          type: number
+          example: 0
+        OUT_OF_STOCK:
+          type: number
+          example: 0
+      required:
+        - IN_STOCK
+        - LOW_STOCK
+        - OUT_OF_STOCK
+    ProductFilterCountsResponseDto:
+      type: object
+      properties:
+        allProducts:
+          type: number
+          example: 0
+          description: '"All Products": non-archived products matching search and the selected stock status.'
+        categories:
+          description: Every active category with the number of non-archived products in it (search and stock status applied). Categories with 0 are included.
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductCategoryFilterCountDto'
+        stockStatus:
+          description: Non-archived products per stock status (search and category applied).
+          allOf:
+            - $ref: '#/components/schemas/ProductStockStatusCountsDto'
+        archived:
+          type: number
+          example: 0
+          description: Archived products (search, category and stock status applied).
+      required:
+        - allProducts
+        - categories
+        - stockStatus
+        - archived
+    ProductStockListItemDto:
+      type: object
+      properties:
+        productId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Product name
+        imageUrl:
+          type: object
+          nullable: true
+          example: /warehouse/media/{id}/content
+        price:
+          type: string
+          example: '0.00'
+          description: 'Selling price of the product: the default variant price, or the lowest variant price when it has variants.'
+        units:
+          type: number
+          example: 0
+          description: Units in this view.
+        value:
+          type: string
+          example: '0.00'
+          description: Units × cost price.
+        unvaluedUnits:
+          type: number
+          example: 0
+      required:
+        - productId
+        - name
+        - imageUrl
+        - price
+        - units
+        - value
+        - unvaluedUnits
+    ProductStockListPaginationDto:
+      type: object
+      properties:
+        total:
+          type: number
+          example: 0
+        page:
+          type: number
+          example: 1
+        limit:
+          type: number
+          example: 20
+        totalPages:
+          type: number
+          example: 0
+      required:
+        - total
+        - page
+        - limit
+        - totalPages
+    ProductStockListResponseDto:
+      type: object
+      properties:
+        view:
+          type: string
+          enum:
+            - wasted
+            - incoming
+            - returned
+        currency:
+          type: string
+          example: MAD
+        summary:
+          description: Total over every product in this view (ignores paging).
+          allOf:
+            - $ref: '#/components/schemas/StockQuantityValueDto'
+        data:
+          description: Products with at least one unit in this view, most units first. Empty array when there are none.
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductStockListItemDto'
+        pagination:
+          $ref: '#/components/schemas/ProductStockListPaginationDto'
+      required:
+        - view
+        - currency
+        - summary
+        - data
+        - pagination
     ProductOptionInputDto:
       type: object
       properties:
@@ -28891,7 +29438,8 @@ components:
         imageUploadId:
           type: string
           format: uuid
-          description: ID returned by POST /warehouse/media with purpose VARIANT. An upload ID can be attached only once.
+          deprecated: true
+          description: 'Deprecated: a product has one image (mainImageUploadId). Requests that send a variant image are rejected with 400.'
       required:
         - optionValues
         - price
@@ -28964,8 +29512,9 @@ components:
           format: uuid
           description: ID returned by POST /warehouse/media with purpose PRODUCT_MAIN. Required and single-use.
         galleryImageUploadIds:
-          maxItems: 4
-          description: Unique IDs returned by POST /warehouse/media with purpose PRODUCT_GALLERY.
+          maxItems: 0
+          deprecated: true
+          description: 'Deprecated: a product has one image (mainImageUploadId). Omit it or send an empty array; any ID is rejected with 400.'
           type: array
           items:
             type: string
@@ -29016,7 +29565,8 @@ components:
           items:
             $ref: '#/components/schemas/ProductVariantInputDto'
         gift:
-          description: Omit when Enable Gift is off.
+          deprecated: true
+          description: 'Deprecated: the Add Product screen no longer offers a gift. Still accepted for older app versions; existing gifts keep counting in order financials.'
           allOf:
             - $ref: '#/components/schemas/ProductGiftInputDto'
         packaging:
@@ -29032,6 +29582,34 @@ components:
         - basePrice
         - costPrice
         - stockQuantity
+    WarehouseMediaReferenceDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+            - PRODUCT_MAIN
+            - PRODUCT_GALLERY
+            - VARIANT
+        position:
+          type: number
+          example: 0
+        contentType:
+          type: string
+          example: image/webp
+        url:
+          type: string
+          description: Authenticated relative URL. Prefix it with the API base URL and send the bearer token when loading.
+          example: /warehouse/media/6ee20108-004a-49c8-bff1-f197b7b67939/content
+      required:
+        - id
+        - purpose
+        - position
+        - contentType
+        - url
     ProductOptionValueResponseDto:
       type: object
       properties:
@@ -29069,34 +29647,6 @@ components:
         - name
         - position
         - values
-    WarehouseMediaReferenceDto:
-      type: object
-      properties:
-        id:
-          type: string
-          format: uuid
-        purpose:
-          type: string
-          enum:
-            - PRODUCT_MAIN
-            - PRODUCT_GALLERY
-            - VARIANT
-        position:
-          type: number
-          example: 0
-        contentType:
-          type: string
-          example: image/webp
-        url:
-          type: string
-          description: Authenticated relative URL. Prefix it with the API base URL and send the bearer token when loading.
-          example: /warehouse/media/6ee20108-004a-49c8-bff1-f197b7b67939/content
-      required:
-        - id
-        - purpose
-        - position
-        - contentType
-        - url
     WarehouseVariantOptionResponseDto:
       type: object
       properties:
@@ -29156,6 +29706,15 @@ components:
         available:
           type: number
           example: 7
+        incoming:
+          type: number
+          example: 0
+          description: Expected units not yet received (INCOMING bucket).
+        value:
+          type: object
+          nullable: true
+          example: '0.00'
+          description: On-hand units × cost price, in store currency (2 decimals). Null when the cost is 0/unknown, as in Item Value.
         locations:
           type: array
           items:
@@ -29165,6 +29724,8 @@ components:
         - reserved
         - damaged
         - available
+        - incoming
+        - value
         - locations
     WarehouseVariantResponseDto:
       type: object
@@ -29215,6 +29776,8 @@ components:
         inventory:
           $ref: '#/components/schemas/WarehouseVariantInventoryResponseDto'
         images:
+          deprecated: true
+          description: 'Always empty: a product has one image (product.image). Kept for older app versions.'
           type: array
           items:
             $ref: '#/components/schemas/WarehouseMediaReferenceDto'
@@ -29384,6 +29947,34 @@ components:
             - STANDARD
             - BUNDLE
           example: STANDARD
+        source:
+          type: string
+          enum:
+            - MANUAL
+            - SHOPIFY
+            - YOUCAN
+            - LIGHTFUNNELS
+          example: MANUAL
+          description: MANUAL = created in Zomaal. SHOPIFY / YOUCAN / LIGHTFUNNELS = imported from that store.
+        editLocked:
+          type: boolean
+          example: false
+          description: 'True for products imported from an ecom store: name, description, options, variants, prices, SKUs and image are managed in the store and PATCH rejects them with 409 PRODUCT_EDIT_LOCKED. Stock, cost, low-stock threshold, category, status, suppliers and packaging stay editable.'
+        hasVariants:
+          type: boolean
+          example: true
+          description: False for a product without options (one hidden default variant).
+        trackingCode:
+          type: object
+          nullable: true
+          example: XXXXXXXX
+          description: 'Product-level tracking code: the default variant code for a product without variants. Null when the product has variants; each variant then has its own productCode.'
+        image:
+          nullable: true
+          description: The product image (a product has one image).
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/WarehouseMediaReferenceDto'
         version:
           type: number
           description: Optimistic-lock version required by PATCH.
@@ -29398,6 +29989,8 @@ components:
           items:
             $ref: '#/components/schemas/ProductOptionResponseDto'
         images:
+          deprecated: true
+          description: 'Deprecated: holds at most the one product image (same as image). Kept for older app versions.'
           type: array
           items:
             $ref: '#/components/schemas/WarehouseMediaReferenceDto'
@@ -29437,6 +30030,11 @@ components:
         - description
         - status
         - kind
+        - source
+        - editLocked
+        - hasVariants
+        - trackingCode
+        - image
         - version
         - category
         - options
@@ -29840,6 +30438,91 @@ components:
         - metric
         - winner
         - message
+    ProductComparisonRowSideDto:
+      type: object
+      properties:
+        value:
+          nullable: true
+          oneOf:
+            - type: number
+            - type: string
+          example: 0
+          description: Counts and percentages are numbers; money is a 2-decimal string in store currency. Null when the value is not available for this product (for example ad metrics before a campaign is linked).
+        score:
+          type: object
+          nullable: true
+          example: 50
+          description: This side’s share of the comparison bar, 0–100 (the two sides add up to 100). Null when either side has no value.
+      required:
+        - value
+        - score
+    ProductComparisonRowDto:
+      type: object
+      properties:
+        key:
+          type: string
+          enum:
+            - totalOrders
+            - deliveredOrders
+            - cancelledOrders
+            - refusedOrders
+            - deliveryRate
+            - refusalRate
+            - cancellationRate
+            - revenue
+            - shippingCost
+            - income
+            - netProfit
+            - profitMargin
+            - adSpend
+            - linkClicks
+            - results
+            - cpr
+            - cpm
+            - ctr
+            - conversionRate
+        label:
+          type: string
+          example: Total Orders
+        format:
+          type: string
+          enum:
+            - count
+            - percent
+            - money
+        higherIsBetter:
+          type: boolean
+          description: True when a higher value is better. For lower-is-better rows the score is flipped, so the bigger bar always means better.
+        productA:
+          $ref: '#/components/schemas/ProductComparisonRowSideDto'
+        productB:
+          $ref: '#/components/schemas/ProductComparisonRowSideDto'
+      required:
+        - key
+        - label
+        - format
+        - higherIsBetter
+        - productA
+        - productB
+    ProductComparisonHeadToHeadDto:
+      type: object
+      properties:
+        productA:
+          type: number
+          example: 50
+          description: 0–100, 2 decimals.
+        productB:
+          type: number
+          example: 50
+          description: 100 − productA.
+        scoredRows:
+          type: number
+          example: 0
+          description: Rows that had a score on both sides and were averaged.
+      required:
+        - productA
+        - productB
+        - scoredRows
     ProductComparisonResponseDto:
       type: object
       properties:
@@ -29857,6 +30540,17 @@ components:
           type: object
           allOf:
             - $ref: '#/components/schemas/ProductComparisonInsightDto'
+        rows:
+          description: The 19 compare-table rows in screen order, each with both values and bar scores.
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductComparisonRowDto'
+        headToHead:
+          nullable: true
+          description: 'Head to Head card: the average of the row scores that exist on both sides. Null when no row could be scored.'
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/ProductComparisonHeadToHeadDto'
         dataUpdatedAt:
           type: object
           nullable: true
@@ -29867,7 +30561,215 @@ components:
         - productA
         - productB
         - insight
+        - rows
+        - headToHead
         - dataUpdatedAt
+    ProductStockVariantDto:
+      type: object
+      properties:
+        variantId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          example: Option / Option
+        productCode:
+          type: object
+          nullable: true
+          example: XXXXXXXX
+        price:
+          type: string
+          example: '0.00'
+          description: Selling price.
+        unitCost:
+          type: string
+          example: '0.00'
+          description: Cost price per unit.
+        units:
+          type: number
+          example: 0
+        value:
+          type: string
+          example: '0.00'
+          description: units × unitCost (0.00 when the cost is unknown).
+        damagedUnits:
+          type: object
+          nullable: true
+          example: 0
+          description: 'Wasted view only: DAMAGED-bucket units. Null otherwise.'
+        missingUnits:
+          type: object
+          nullable: true
+          example: 0
+          description: 'Wasted view only: LOST/MISSING return units. Null otherwise.'
+      required:
+        - variantId
+        - title
+        - productCode
+        - price
+        - unitCost
+        - units
+        - value
+        - damagedUnits
+        - missingUnits
+    ProductStockDetailResponseDto:
+      type: object
+      properties:
+        view:
+          type: string
+          enum:
+            - wasted
+            - incoming
+            - returned
+        currency:
+          type: string
+          example: MAD
+        productId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Product name
+        imageUrl:
+          type: object
+          nullable: true
+        price:
+          type: string
+          example: '0.00'
+        variants:
+          description: Every variant of the product, including variants with 0 units in this view.
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductStockVariantDto'
+        total:
+          $ref: '#/components/schemas/StockQuantityValueDto'
+        damaged:
+          nullable: true
+          description: Wasted view only (the product details "Damaged Stock" row). Null otherwise.
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/StockQuantityValueDto'
+        missing:
+          nullable: true
+          description: Wasted view only (the product details "Missing Stock" row). Null otherwise.
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/StockQuantityValueDto'
+      required:
+        - view
+        - currency
+        - productId
+        - name
+        - imageUrl
+        - price
+        - variants
+        - total
+        - damaged
+        - missing
+    ProductVariantStockInputDto:
+      type: object
+      properties:
+        variantId:
+          type: string
+          format: uuid
+          description: Variant of this product.
+        quantity:
+          type: number
+          minimum: 0
+          description: Final on-hand quantity typed for this variant.
+      required:
+        - variantId
+        - quantity
+    UpdateProductStockDto:
+      type: object
+      properties:
+        variants:
+          description: One row per variant input in the Update Stock popup. Variants not listed are left unchanged.
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductVariantStockInputDto'
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+          example: Manual stock count
+        idempotencyKey:
+          type: string
+          minLength: 8
+          maxLength: 90
+          description: Client retry key for the whole popup save. Resending it does not move stock twice.
+      required:
+        - variants
+        - reason
+        - idempotencyKey
+    LinkedCampaignDto:
+      type: object
+      properties:
+        campaignId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Campaign name
+        platform:
+          type: string
+          example: META
+        startDate:
+          type: object
+          nullable: true
+          format: date-time
+        endDate:
+          type: object
+          nullable: true
+          format: date-time
+        totalSpent:
+          type: string
+          example: '0.00'
+        currency:
+          type: string
+          example: MAD
+      required:
+        - campaignId
+        - name
+        - platform
+        - startDate
+        - endDate
+        - totalSpent
+        - currency
+    ProductLinkedCampaignsResponseDto:
+      type: object
+      properties:
+        productId:
+          type: string
+          format: uuid
+        available:
+          type: boolean
+          example: false
+          description: False until campaign-to-product linking exists in the Ads module; campaigns is then always empty.
+        campaigns:
+          type: array
+          items:
+            $ref: '#/components/schemas/LinkedCampaignDto'
+      required:
+        - productId
+        - available
+        - campaigns
+    DeleteWarehouseProductResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        deleted:
+          type: boolean
+          example: true
+        deletedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - deleted
+        - deletedAt
     ProductPerformanceMetricsDto:
       type: object
       properties:
@@ -30003,7 +30905,8 @@ components:
         imageUploadId:
           type: string
           format: uuid
-          description: New VARIANT upload that replaces this variant’s image (the old file is deleted).
+          deprecated: true
+          description: 'Deprecated: a product has one image (mainImageUploadId). Any value is rejected with 400.'
         price:
           type: number
           minimum: 0
@@ -30065,19 +30968,21 @@ components:
           format: uuid
           description: New PRODUCT_MAIN upload that replaces the current main image (the old file is deleted).
         galleryImageUploadIds:
-          maxItems: 4
-          description: New PRODUCT_GALLERY uploads appended to the gallery. The gallery holds at most 4 images after removals.
+          maxItems: 0
+          deprecated: true
+          description: 'Deprecated: a product has one image. Replace it with mainImageUploadId; any ID here is rejected with 400.'
           type: array
           items:
             type: string
         removeMediaIds:
-          description: Attached gallery or variant image IDs (from the product response media) to delete. The main image can only be replaced.
+          description: Legacy gallery or variant image IDs to delete (products created before the one-image rule may still have them stored). The main image can only be replaced.
           type: array
           items:
             type: string
         gift:
           nullable: true
-          description: Sets or replaces the gift. Send null to remove it.
+          deprecated: true
+          description: 'Deprecated: the Edit Product screen no longer offers a gift. Send null to remove an existing gift; setting one is still accepted for older app versions.'
           type: object
           allOf:
             - $ref: '#/components/schemas/ProductGiftInputDto'

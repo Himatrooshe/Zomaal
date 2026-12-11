@@ -339,6 +339,16 @@ describe('warehouse product compare', () => {
             fulfillmentStatus: 'FULFILLED',
             providerUpdatedAt: new Date('2026-08-11T12:00:00.000Z'),
             dispatch: null,
+            lines: [
+              { totalPrice: new Prisma.Decimal(200), quantity: 1 },
+              { totalPrice: new Prisma.Decimal(100), quantity: 1 },
+            ],
+            financialEvents: [
+              {
+                type: 'REVENUE_RECOGNIZED',
+                shippingCost: new Prisma.Decimal(30),
+              },
+            ],
           },
         },
       ],
@@ -354,6 +364,8 @@ describe('warehouse product compare', () => {
             fulfillmentStatus: 'FULFILLED',
             providerUpdatedAt: new Date('2026-08-10T12:00:00.000Z'),
             dispatch: null,
+            lines: [],
+            financialEvents: [],
           },
         },
       ],
@@ -414,6 +426,31 @@ describe('warehouse product compare', () => {
       message: 'Product A has 200% better profit than Product B',
     });
     expect(result.dataUpdatedAt).toBe('2026-08-11T12:00:00.000Z');
+
+    const row = (key: string) => result.rows.find((r) => r.key === key)!;
+    expect(result.rows).toHaveLength(19);
+    // Order A's 30 courier cost is split by line value: 200 of 300 → 20.
+    expect(row('shippingCost')).toMatchObject({
+      productA: { value: '20.00', score: 0 },
+      productB: { value: '0.00', score: 100 },
+    });
+    expect(row('income').productA.value).toBe('180.00');
+    expect(row('netProfit')).toMatchObject({
+      productA: { value: '130.00', score: 72.22 },
+      productB: { value: '50.00', score: 27.78 },
+    });
+    expect(row('profitMargin').productA.value).toBe(65);
+    expect(row('totalOrders')).toMatchObject({
+      productA: { value: 1, score: 50 },
+      productB: { value: 1, score: 50 },
+    });
+    expect(row('adSpend')).toMatchObject({
+      productA: { value: null, score: null },
+      productB: { value: null, score: null },
+    });
+    expect(result.headToHead).not.toBeNull();
+    expect(result.headToHead!.scoredRows).toBe(12);
+    expect(result.headToHead!.productA + result.headToHead!.productB).toBe(100);
   });
 
   it('rejects comparing a product against itself without touching the database', async () => {
@@ -481,6 +518,8 @@ describe('warehouse product compare', () => {
                 fulfillmentStatus: 'FULFILLED',
                 providerUpdatedAt: new Date('2026-08-11T12:00:00.000Z'),
                 dispatch: null,
+                lines: [],
+                financialEvents: [],
               },
             },
           ]);
@@ -501,6 +540,16 @@ describe('warehouse product compare', () => {
                       fulfillmentStatus: 'FULFILLED',
                       providerUpdatedAt: new Date('2026-08-11T12:00:00.000Z'),
                       dispatch: null,
+                      lines: [
+                        { totalPrice: new Prisma.Decimal(200), quantity: 1 },
+                        { totalPrice: new Prisma.Decimal(100), quantity: 1 },
+                      ],
+                      financialEvents: [
+                        {
+                          type: 'REVENUE_RECOGNIZED',
+                          shippingCost: new Prisma.Decimal(30),
+                        },
+                      ],
                     },
                   },
                 ],

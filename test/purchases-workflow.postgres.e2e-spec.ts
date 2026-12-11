@@ -27,6 +27,7 @@ import { WarehouseStoreService } from '../src/warehouse/warehouse-store.service'
 import { ProductController } from '../src/warehouse/product.controller';
 import { ProductService } from '../src/warehouse/product.service';
 import { ProductComparisonPdfService } from '../src/warehouse/product-comparison-pdf.service';
+import { ProductStockService } from '../src/warehouse/product-stock.service';
 import { BarcodeService } from '../src/warehouse/barcode.service';
 import { PackagingController } from '../src/warehouse/packaging.controller';
 import { PackagingService } from '../src/warehouse/packaging.service';
@@ -126,6 +127,7 @@ postgres('Purchases audit regressions with PostgreSQL', () => {
         { provide: PurchasesService, useValue: service },
         { provide: MediaService, useValue: media },
         { provide: ProductComparisonPdfService, useValue: {} },
+        { provide: ProductStockService, useValue: {} },
         {
           provide: ProductService,
           useValue: new ProductService(

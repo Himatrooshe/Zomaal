@@ -1533,6 +1533,18 @@ enum WarehouseProductKind {
   BUNDLE
 }
 
+// Where a warehouse product came from. MANUAL = created in Zomaal (fully
+// editable). The platform values = imported from that ecom store: its
+// catalog fields (name, description, options, variants, prices, image) stay
+// owned by the store, so Zomaal locks them; stock, cost and packaging stay
+// editable because Zomaal owns those.
+enum WarehouseProductSource {
+  MANUAL
+  SHOPIFY
+  YOUCAN
+  LIGHTFUNNELS
+}
+
 enum InventoryItemKind {
   PRODUCT_VARIANT
   PACKAGING_MATERIAL
@@ -1617,12 +1629,17 @@ model WarehouseProduct {
   description            String?
   status                 WarehouseProductStatus @default(DRAFT)
   kind                   WarehouseProductKind   @default(STANDARD)
+  source                 WarehouseProductSource @default(MANUAL)
   idempotencyKey         String?
   idempotencyFingerprint String?
   version                Int                    @default(1)
   createdAt              DateTime               @default(now())
   updatedAt              DateTime               @updatedAt
   archivedAt             DateTime?
+  // Soft delete ("Delete Product"). The row, its variants, tracking codes,
+  // barcodes and stock journal stay so old orders, purchases, scans and
+  // returns keep resolving; every merchant-facing list and picker hides it.
+  deletedAt              DateTime?
 
   storeId String
   store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
@@ -1640,6 +1657,7 @@ model WarehouseProduct {
 
   @@unique([storeId, idempotencyKey])
   @@index([storeId, status, createdAt])
+  @@index([storeId, deletedAt])
   @@index([categoryId])
 }
 

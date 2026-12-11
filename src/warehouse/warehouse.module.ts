@@ -19,6 +19,7 @@ import { PackagingService } from './packaging.service';
 import { ProductController } from './product.controller';
 import { ProductComparisonPdfService } from './product-comparison-pdf.service';
 import { ProductService } from './product.service';
+import { ProductStockService } from './product-stock.service';
 import { WarehouseStoreService } from './warehouse-store.service';
 
 @Module({
@@ -39,6 +40,7 @@ import { WarehouseStoreService } from './warehouse-store.service';
     BarcodeLabelService,
     MediaService,
     ProductService,
+    ProductStockService,
     ProductComparisonPdfService,
     InventoryService,
     ItemValueService,

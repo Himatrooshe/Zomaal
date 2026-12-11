@@ -1,11 +1,14 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
+  ParseEnumPipe,
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Res,
   UseGuards,
@@ -38,10 +41,22 @@ import {
   CompareProductsQueryDto,
   CreateProductBundleDto,
   CreateWarehouseProductDto,
+  ProductFilterCountsQueryDto,
   ProductPerformanceQueryDto,
+  ProductStockListQueryDto,
+  ProductStockView,
+  UpdateProductStockDto,
   UpdateWarehouseProductDto,
   WarehouseProductQueryDto,
 } from './dto/product.dto';
+import {
+  DeleteWarehouseProductResponseDto,
+  ProductFilterCountsResponseDto,
+  ProductLinkedCampaignsResponseDto,
+  ProductStockDetailResponseDto,
+  ProductStockListResponseDto,
+  ProductStockSummaryResponseDto,
+} from './dto/product-stock-response.dto';
 import {
   CompareCatalogResponseDto,
   ComparePlatformsResponseDto,
@@ -56,6 +71,7 @@ import {
 } from './dto/product-import.dto';
 import { ProductComparisonPdfService } from './product-comparison-pdf.service';
 import { ProductService } from './product.service';
+import { ProductStockService } from './product-stock.service';
 
 @ApiTags('Warehouse Products')
 @ApiBearerAuth()
@@ -71,14 +87,71 @@ export class ProductController {
   constructor(
     private readonly products: ProductService,
     private readonly comparisonPdf: ProductComparisonPdfService,
+    private readonly stock: ProductStockService,
   ) {}
+
+  @Get('stock-summary')
+  @RequirePermission(PERMISSIONS.PRODUCTS_VIEW)
+  @ApiOperation({
+    summary: 'Products overview cards: total, wasted, incoming, returned stock',
+    description:
+      'Units and value (units × cost price, store currency) for the four Products cards, plus the product count for the page header. Total = on-hand. Wasted = damaged bucket + units recorded LOST/MISSING on verified returns. Incoming = incoming bucket. Returned = units verified back as GOOD/RETURNED/DAMAGED. Pack products are skipped (their stock is their components). Units with cost 0 are counted but not valued, as in Item Value. A store without products gets zeros.',
+  })
+  @ApiOkResponse({ type: ProductStockSummaryResponseDto })
+  @ApiNotFoundResponse({
+    description: 'The authenticated user has no store.',
+    type: ApiErrorDto,
+  })
+  stockSummary(@CurrentUser() user: JwtPayload) {
+    return this.stock.summary(user.userId);
+  }
+
+  @Get('filter-counts')
+  @RequirePermission(PERMISSIONS.PRODUCTS_VIEW)
+  @ApiOperation({
+    summary: 'Counts for each Products filter option',
+    description:
+      'Count shown next to each filter chip. Each group applies the search and the other groups’ selections but not its own, so a count is what the list shows after tapping that option.',
+  })
+  @ApiOkResponse({ type: ProductFilterCountsResponseDto })
+  @ApiNotFoundResponse({
+    description: 'The authenticated user has no store.',
+    type: ApiErrorDto,
+  })
+  filterCounts(
+    @CurrentUser() user: JwtPayload,
+    @Query() query: ProductFilterCountsQueryDto,
+  ) {
+    return this.products.filterCounts(user.userId, query);
+  }
+
+  @Get('stock/:view')
+  @RequirePermission(PERMISSIONS.PRODUCTS_VIEW)
+  @ApiParam({ name: 'view', enum: ProductStockView })
+  @ApiOperation({
+    summary: 'Wasted, Incoming or Returned stock list',
+    description:
+      'Products with at least one unit in the selected view, most units first, with the overall total. Returns an empty data array (200) when there are none.',
+  })
+  @ApiOkResponse({ type: ProductStockListResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Unknown view or invalid query.',
+    type: ApiErrorDto,
+  })
+  stockList(
+    @CurrentUser() user: JwtPayload,
+    @Param('view', new ParseEnumPipe(ProductStockView)) view: ProductStockView,
+    @Query() query: ProductStockListQueryDto,
+  ) {
+    return this.stock.list(user.userId, view, query);
+  }
 
   @Post()
   @RequirePermission(PERMISSIONS.PRODUCTS_ADD)
   @ApiOperation({
     summary: 'Create a complete merchant warehouse product',
     description:
-      'Atomic Add Product operation used by the Figma flow. Creates the product, option/value definitions, all variants, one inventory item and barcode per variant, opening balances and movement history, media attachments, optional free gift, and optional packaging requirements. Upload media first. Product status toggle maps to ACTIVE/DRAFT. The client must create and retain a unique idempotencyKey until the request succeeds.',
+      'Atomic Add Product operation used by the Figma flow. Creates the product, option/value definitions, all variants, one inventory item and barcode per variant, opening balances and movement history, the product image (one image per product), and optional packaging requirements. Tracking codes (productCode) and barcodes are generated automatically for every variant. The gift field is deprecated. Upload media first. Product status toggle maps to ACTIVE/DRAFT. The client must create and retain a unique idempotencyKey until the request succeeds.',
   })
   @ApiBody({
     type: CreateWarehouseProductDto,
@@ -99,8 +172,8 @@ export class ProductController {
           sku: 'HEADPHONE-001',
         },
       },
-      variantGiftAndPackaging: {
-        summary: 'Variant product with gift and packaging tracking',
+      variantsAndPackaging: {
+        summary: 'Variant product with packaging tracking',
         value: {
           idempotencyKey: 'mobile-create-product-002',
           name: 'Premium Cotton T-Shirt',
@@ -133,10 +206,6 @@ export class ProductController {
               stockQuantity: 10,
             },
           ],
-          gift: {
-            giftVariantId: 'b03ab5df-a184-4f73-a633-20ce08dffdb4',
-            quantity: 1,
-          },
           packaging: [
             {
               packagingMaterialId: '2d5e2688-0818-429a-bb03-8351130c60ea',
@@ -363,6 +432,108 @@ export class ProductController {
     return this.products.get(user.userId, id);
   }
 
+  @Get(':id/stock/:view')
+  @RequirePermission(PERMISSIONS.PRODUCTS_VIEW)
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiParam({ name: 'view', enum: ProductStockView })
+  @ApiOperation({
+    summary: 'Wasted, Incoming or Returned stock details of one product',
+    description:
+      'Per-variant units, price and value for the details screen. view=wasted also returns the Damaged / Missing rows used by the product details damaged-stock section.',
+  })
+  @ApiOkResponse({ type: ProductStockDetailResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Invalid product ID or view.',
+    type: ApiErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Store or store-owned product was not found.',
+    type: ApiErrorDto,
+  })
+  stockDetail(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('view', new ParseEnumPipe(ProductStockView)) view: ProductStockView,
+  ) {
+    return this.stock.detail(user.userId, id, view);
+  }
+
+  @Put(':id/stock')
+  @RequirePermission(PERMISSIONS.PRODUCTS_EDIT)
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOperation({
+    summary: 'Update stock per variant',
+    description:
+      'Update Stock popup with one input per variant. Sets each listed variant’s final on-hand quantity in one transaction; every change is a MANUAL_ADJUSTMENT movement in the stock journal. Allowed for imported products too. Resending the same idempotencyKey does not move stock twice.',
+  })
+  @ApiOkResponse({ type: WarehouseProductResponseDto })
+  @ApiBadRequestResponse({
+    description:
+      'Variant not in this product, repeated variant, a pack product, or a quantity below reserved + damaged stock.',
+    type: ApiErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Store or store-owned product was not found.',
+    type: ApiErrorDto,
+  })
+  @ApiConflictResponse({
+    description: 'Inventory changed concurrently after three retries.',
+    type: ApiErrorDto,
+  })
+  setStock(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: UpdateProductStockDto,
+  ) {
+    return this.products.setVariantStock(user.userId, id, dto);
+  }
+
+  @Get(':id/campaigns')
+  @RequirePermission(PERMISSIONS.PRODUCTS_VIEW)
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOperation({
+    summary: 'Linked Campaigns of a product',
+    description:
+      'Ad campaigns linked to the product. Campaign-to-product linking is not available yet, so this returns available=false and an empty list (200).',
+  })
+  @ApiOkResponse({ type: ProductLinkedCampaignsResponseDto })
+  @ApiNotFoundResponse({
+    description: 'Store or store-owned product was not found.',
+    type: ApiErrorDto,
+  })
+  linkedCampaigns(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.stock.linkedCampaigns(user.userId, id);
+  }
+
+  @Delete(':id')
+  @RequirePermission(PERMISSIONS.PRODUCTS_DELETE)
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOperation({
+    summary: 'Delete a product (cannot be restored)',
+    description:
+      'Removes the product from every list, picker and compare search. History stays: order lines, purchases, returns and the stock journal keep their links, and tracking codes and barcodes stay reserved so old labels still scan. Remaining on-hand, damaged and incoming stock is written off with journaled adjustments; SKUs are released.',
+  })
+  @ApiOkResponse({ type: DeleteWarehouseProductResponseDto })
+  @ApiNotFoundResponse({
+    description:
+      'Store or store-owned product was not found (or already deleted).',
+    type: ApiErrorDto,
+  })
+  @ApiConflictResponse({
+    description:
+      'reason PRODUCT_IN_PACK: a variant is a component of a pack. reason PRODUCT_STOCK_RESERVED: stock is reserved for open orders.',
+    type: ApiErrorDto,
+  })
+  remove(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.products.remove(user.userId, id);
+  }
+
   @Get(':id/performance')
   @RequirePermission(PERMISSIONS.PRODUCTS_VIEW)
   @ApiParam({
@@ -373,7 +544,7 @@ export class ProductController {
   @ApiOperation({
     summary: 'Get product-level order and financial performance',
     description:
-      'Returns 7D, 30D, 90D, or custom product performance based on normalized synchronized order lines matched by warehouse SKU.',
+      'Returns 7D, 30D, 90D, MAX (all time) or custom product performance based on normalized synchronized order lines matched by warehouse SKU.',
   })
   @ApiOkResponse({ type: ProductPerformanceResponseDto })
   performance(
@@ -394,7 +565,7 @@ export class ProductController {
   @ApiOperation({
     summary: 'Edit a warehouse product',
     description:
-      'Updates name, description, category, status, prices, costs, low-stock thresholds and SKUs. Also replaces the main image, adds or removes gallery images (max 4), sets variant images, sets or removes (null) the gift, replaces packaging, replaces bundle components (bundle cost is recalculated), adds variants for existing options, and removes unused variants that have no stock, actual inventory movements, purchases, orders, gift or bundle uses. A zero opening-balance initialization alone does not block removal. Upload images first via the media upload endpoint. Send the latest version returned by GET/PATCH; the response increments it. Stock changes use the dedicated inventory endpoint.',
+      'Updates name, description, category, status, prices, costs, low-stock thresholds and SKUs. Also replaces the product image (one image per product; gallery and variant images are rejected), removes (null) a legacy gift, replaces packaging, replaces bundle components (bundle cost is recalculated), adds variants for existing options, and removes unused variants that have no stock, actual inventory movements, purchases, orders, gift or bundle uses. A zero opening-balance initialization alone does not block removal. Upload images first via the media upload endpoint. Send the latest version returned by GET/PATCH; the response increments it. Stock changes use the dedicated inventory endpoint.',
   })
   @ApiOkResponse({ type: WarehouseProductResponseDto })
   @ApiBadRequestResponse({
@@ -408,7 +579,7 @@ export class ProductController {
   })
   @ApiConflictResponse({
     description:
-      'The supplied product version is stale, or a SKU, barcode or product code is already used.',
+      'The supplied product version is stale, a SKU, barcode or product code is already used, or reason PRODUCT_EDIT_LOCKED: the product was imported from an ecom store and the request changes store-managed fields (listed in lockedFields).',
     type: ApiErrorDto,
   })
   update(

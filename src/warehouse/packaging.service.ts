@@ -237,7 +237,9 @@ export class PackagingService {
     const store = await this.stores.requireStore(userId);
     await this.requireActive(store.id, id);
     const products = await this.prisma.productPackagingRequirement.findMany({
-      where: { packagingMaterialId: id },
+      // A deleted product keeps its requirements for history but no longer
+      // uses the material.
+      where: { packagingMaterialId: id, product: { deletedAt: null } },
       distinct: ['productId'],
       select: { productId: true },
     });
@@ -271,6 +273,7 @@ export class PackagingService {
       include: {
         ...MATERIAL_INCLUDE,
         requirements: {
+          where: { product: { deletedAt: null } },
           select: {
             quantityPerUnit: true,
             product: { select: { id: true, name: true } },

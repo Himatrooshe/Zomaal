@@ -1,5 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { WarehouseProductKind, WarehouseProductStatus } from '@prisma/client';
+import {
+  WarehouseProductKind,
+  WarehouseProductSource,
+  WarehouseProductStatus,
+} from '@prisma/client';
 import { WarehouseBarcodeDto } from './barcode.dto';
 import { ProductCategoryResponseDto } from './category-response.dto';
 
@@ -93,6 +97,20 @@ export class WarehouseVariantInventoryResponseDto {
   @ApiProperty({ example: 7 })
   available: number;
 
+  @ApiProperty({
+    example: 0,
+    description: 'Expected units not yet received (INCOMING bucket).',
+  })
+  incoming: number;
+
+  @ApiProperty({
+    nullable: true,
+    example: '0.00',
+    description:
+      'On-hand units × cost price, in store currency (2 decimals). Null when the cost is 0/unknown, as in Item Value.',
+  })
+  value: string | null;
+
   @ApiProperty({ type: [WarehouseInventoryLocationResponseDto] })
   locations: WarehouseInventoryLocationResponseDto[];
 }
@@ -143,7 +161,12 @@ export class WarehouseVariantResponseDto {
   @ApiProperty({ type: WarehouseVariantInventoryResponseDto })
   inventory: WarehouseVariantInventoryResponseDto;
 
-  @ApiProperty({ type: [WarehouseMediaReferenceDto] })
+  @ApiProperty({
+    type: [WarehouseMediaReferenceDto],
+    deprecated: true,
+    description:
+      'Always empty: a product has one image (product.image). Kept for older app versions.',
+  })
   images: WarehouseMediaReferenceDto[];
 }
 
@@ -252,6 +275,43 @@ export class WarehouseProductResponseDto {
   kind: WarehouseProductKind;
 
   @ApiProperty({
+    enum: WarehouseProductSource,
+    example: 'MANUAL',
+    description:
+      'MANUAL = created in Zomaal. SHOPIFY / YOUCAN / LIGHTFUNNELS = imported from that store.',
+  })
+  source: WarehouseProductSource;
+
+  @ApiProperty({
+    example: false,
+    description:
+      'True for products imported from an ecom store: name, description, options, variants, prices, SKUs and image are managed in the store and PATCH rejects them with 409 PRODUCT_EDIT_LOCKED. Stock, cost, low-stock threshold, category, status, suppliers and packaging stay editable.',
+  })
+  editLocked: boolean;
+
+  @ApiProperty({
+    example: true,
+    description:
+      'False for a product without options (one hidden default variant).',
+  })
+  hasVariants: boolean;
+
+  @ApiProperty({
+    nullable: true,
+    example: 'XXXXXXXX',
+    description:
+      'Product-level tracking code: the default variant code for a product without variants. Null when the product has variants; each variant then has its own productCode.',
+  })
+  trackingCode: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    type: WarehouseMediaReferenceDto,
+    description: 'The product image (a product has one image).',
+  })
+  image: WarehouseMediaReferenceDto | null;
+
+  @ApiProperty({
     description: 'Optimistic-lock version required by PATCH.',
     example: 1,
   })
@@ -263,7 +323,12 @@ export class WarehouseProductResponseDto {
   @ApiProperty({ type: [ProductOptionResponseDto] })
   options: ProductOptionResponseDto[];
 
-  @ApiProperty({ type: [WarehouseMediaReferenceDto] })
+  @ApiProperty({
+    type: [WarehouseMediaReferenceDto],
+    deprecated: true,
+    description:
+      'Deprecated: holds at most the one product image (same as image). Kept for older app versions.',
+  })
   images: WarehouseMediaReferenceDto[];
 
   @ApiProperty({ type: [WarehouseVariantResponseDto] })
@@ -519,6 +584,84 @@ export class ProductComparisonInsightDto {
   message: string;
 }
 
+export class ProductComparisonRowSideDto {
+  @ApiProperty({
+    nullable: true,
+    oneOf: [{ type: 'number' }, { type: 'string' }],
+    example: 0,
+    description:
+      'Counts and percentages are numbers; money is a 2-decimal string in store currency. Null when the value is not available for this product (for example ad metrics before a campaign is linked).',
+  })
+  value: number | string | null;
+
+  @ApiProperty({
+    nullable: true,
+    example: 50,
+    description:
+      'This side’s share of the comparison bar, 0–100 (the two sides add up to 100). Null when either side has no value.',
+  })
+  score: number | null;
+}
+
+export class ProductComparisonRowDto {
+  @ApiProperty({
+    enum: [
+      'totalOrders',
+      'deliveredOrders',
+      'cancelledOrders',
+      'refusedOrders',
+      'deliveryRate',
+      'refusalRate',
+      'cancellationRate',
+      'revenue',
+      'shippingCost',
+      'income',
+      'netProfit',
+      'profitMargin',
+      'adSpend',
+      'linkClicks',
+      'results',
+      'cpr',
+      'cpm',
+      'ctr',
+      'conversionRate',
+    ],
+  })
+  key: string;
+
+  @ApiProperty({ example: 'Total Orders' })
+  label: string;
+
+  @ApiProperty({ enum: ['count', 'percent', 'money'] })
+  format: 'count' | 'percent' | 'money';
+
+  @ApiProperty({
+    description:
+      'True when a higher value is better. For lower-is-better rows the score is flipped, so the bigger bar always means better.',
+  })
+  higherIsBetter: boolean;
+
+  @ApiProperty({ type: ProductComparisonRowSideDto })
+  productA: ProductComparisonRowSideDto;
+
+  @ApiProperty({ type: ProductComparisonRowSideDto })
+  productB: ProductComparisonRowSideDto;
+}
+
+export class ProductComparisonHeadToHeadDto {
+  @ApiProperty({ example: 50, description: '0–100, 2 decimals.' })
+  productA: number;
+
+  @ApiProperty({ example: 50, description: '100 − productA.' })
+  productB: number;
+
+  @ApiProperty({
+    example: 0,
+    description: 'Rows that had a score on both sides and were averaged.',
+  })
+  scoredRows: number;
+}
+
 export class ProductComparisonResponseDto {
   @ApiProperty({ type: ProductPerformancePeriodDto })
   period: ProductPerformancePeriodDto;
@@ -534,6 +677,19 @@ export class ProductComparisonResponseDto {
       'Null when every metric ties (including both products having zero orders) — nothing meaningful to call out.',
   })
   insight: ProductComparisonInsightDto | null;
+  @ApiProperty({
+    type: [ProductComparisonRowDto],
+    description:
+      'The 19 compare-table rows in screen order, each with both values and bar scores.',
+  })
+  rows: ProductComparisonRowDto[];
+  @ApiProperty({
+    type: ProductComparisonHeadToHeadDto,
+    nullable: true,
+    description:
+      'Head to Head card: the average of the row scores that exist on both sides. Null when no row could be scored.',
+  })
+  headToHead: ProductComparisonHeadToHeadDto | null;
   @ApiProperty({ nullable: true, format: 'date-time' })
   dataUpdatedAt: string | null;
 }

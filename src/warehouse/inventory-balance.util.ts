@@ -116,6 +116,50 @@ export async function moveOnHandInTx(
   });
 }
 
+/**
+ * Moves any one bucket at the default location inside the caller's
+ * transaction and writes the matching journal row. Same validation as the
+ * user-facing adjustment endpoint (no negative buckets, reserved + damaged
+ * never above on-hand).
+ */
+export async function moveBucketInTx(
+  tx: Prisma.TransactionClient,
+  storeId: string,
+  inventoryItemId: string,
+  movement: {
+    type: InventoryMovementType;
+    bucket: InventoryBucket;
+    quantityDelta: number;
+    reason: string;
+    referenceType: string;
+    referenceId?: string | null;
+    idempotencyKey?: string | null;
+  },
+) {
+  const balance = await ensureDefaultBalance(tx, storeId, inventoryItemId);
+  const field = bucketField(movement.bucket);
+  const resultingQuantity = balance[field] + movement.quantityDelta;
+  validateBalance({ ...balance, [field]: resultingQuantity });
+  await tx.inventoryBalance.update({
+    where: { id: balance.id },
+    data: { [field]: resultingQuantity, version: { increment: 1 } },
+  });
+  return tx.inventoryMovement.create({
+    data: {
+      inventoryItemId,
+      locationId: balance.locationId,
+      type: movement.type,
+      bucket: movement.bucket,
+      quantityDelta: movement.quantityDelta,
+      resultingQuantity,
+      reason: movement.reason,
+      referenceType: movement.referenceType,
+      referenceId: movement.referenceId ?? null,
+      idempotencyKey: movement.idempotencyKey ?? null,
+    },
+  });
+}
+
 export function isWriteConflict(error: unknown): boolean {
   return (
     error instanceof Prisma.PrismaClientKnownRequestError &&

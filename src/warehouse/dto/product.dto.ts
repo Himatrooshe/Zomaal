@@ -129,8 +129,9 @@ export class ProductVariantInputDto {
 
   @ApiPropertyOptional({
     format: 'uuid',
+    deprecated: true,
     description:
-      'ID returned by POST /warehouse/media with purpose VARIANT. An upload ID can be attached only once.',
+      'Deprecated: a product has one image (mainImageUploadId). Requests that send a variant image are rejected with 400.',
   })
   @IsOptional()
   @IsUUID()
@@ -233,13 +234,16 @@ export class CreateWarehouseProductDto extends SupplierNamesDto {
 
   @ApiPropertyOptional({
     type: [String],
-    maxItems: 4,
+    maxItems: 0,
+    deprecated: true,
     description:
-      'Unique IDs returned by POST /warehouse/media with purpose PRODUCT_GALLERY.',
+      'Deprecated: a product has one image (mainImageUploadId). Omit it or send an empty array; any ID is rejected with 400.',
   })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(4)
+  @ArrayMaxSize(0, {
+    message: 'A product has one image; use mainImageUploadId only',
+  })
   @IsUUID('4', { each: true })
   galleryImageUploadIds?: string[];
 
@@ -337,7 +341,9 @@ export class CreateWarehouseProductDto extends SupplierNamesDto {
 
   @ApiPropertyOptional({
     type: ProductGiftInputDto,
-    description: 'Omit when Enable Gift is off.',
+    deprecated: true,
+    description:
+      'Deprecated: the Add Product screen no longer offers a gift. Still accepted for older app versions; existing gifts keep counting in order financials.',
   })
   @IsOptional()
   @ValidateNested()
@@ -442,20 +448,23 @@ export class UpdateWarehouseProductDto extends SupplierNamesDto {
 
   @ApiPropertyOptional({
     type: [String],
-    maxItems: 4,
+    maxItems: 0,
+    deprecated: true,
     description:
-      'New PRODUCT_GALLERY uploads appended to the gallery. The gallery holds at most 4 images after removals.',
+      'Deprecated: a product has one image. Replace it with mainImageUploadId; any ID here is rejected with 400.',
   })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(4)
+  @ArrayMaxSize(0, {
+    message: 'A product has one image; use mainImageUploadId only',
+  })
   @IsUUID('4', { each: true })
   galleryImageUploadIds?: string[];
 
   @ApiPropertyOptional({
     type: [String],
     description:
-      'Attached gallery or variant image IDs (from the product response media) to delete. The main image can only be replaced.',
+      'Legacy gallery or variant image IDs to delete (products created before the one-image rule may still have them stored). The main image can only be replaced.',
   })
   @IsOptional()
   @IsArray()
@@ -466,7 +475,9 @@ export class UpdateWarehouseProductDto extends SupplierNamesDto {
   @ApiPropertyOptional({
     type: ProductGiftInputDto,
     nullable: true,
-    description: 'Sets or replaces the gift. Send null to remove it.',
+    deprecated: true,
+    description:
+      'Deprecated: the Edit Product screen no longer offers a gift. Send null to remove an existing gift; setting one is still accepted for older app versions.',
   })
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
@@ -540,8 +551,9 @@ export class UpdateWarehouseVariantDto {
 
   @ApiPropertyOptional({
     format: 'uuid',
+    deprecated: true,
     description:
-      'New VARIANT upload that replaces this variant’s image (the old file is deleted).',
+      'Deprecated: a product has one image (mainImageUploadId). Any value is rejected with 400.',
   })
   @IsOptional()
   @IsUUID()
@@ -646,6 +658,8 @@ export enum ProductPerformancePeriod {
   SEVEN_DAYS = '7D',
   THIRTY_DAYS = '30D',
   NINETY_DAYS = '90D',
+  /** All time: from the product's first order up to today. */
+  MAX = 'MAX',
   CUSTOM = 'CUSTOM',
 }
 
@@ -653,6 +667,8 @@ export class ProductPerformanceQueryDto {
   @ApiPropertyOptional({
     enum: ProductPerformancePeriod,
     default: ProductPerformancePeriod.SEVEN_DAYS,
+    description:
+      '7D/30D/90D end today (UTC days). MAX = all time, from the first order of the product(s) to today. CUSTOM needs from and to (at most 366 days).',
   })
   @IsOptional()
   @IsEnum(ProductPerformancePeriod)
@@ -828,4 +844,114 @@ export class WarehouseProductQueryDto {
   @Min(1)
   @Max(100)
   limit?: number;
+}
+
+export enum ProductStockView {
+  WASTED = 'wasted',
+  INCOMING = 'incoming',
+  RETURNED = 'returned',
+}
+
+export class ProductStockListQueryDto {
+  @ApiPropertyOptional({
+    description: 'Case-insensitive product-name or SKU search.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: MAX_QUERY_PAGE, default: 1 })
+  @IsOptional()
+  @Transform(strictInteger)
+  @IsInt()
+  @Min(1)
+  @Max(MAX_QUERY_PAGE)
+  page?: number;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 100, default: 20 })
+  @IsOptional()
+  @Transform(strictInteger)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+export class ProductFilterCountsQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'Same search as GET /warehouse/products. Every count applies it.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Currently selected category. Applied to the stock-status and archived counts, not to the category counts.',
+  })
+  @IsOptional()
+  @IsUUID()
+  categoryId?: string;
+
+  @ApiPropertyOptional({
+    enum: ProductStockStatus,
+    description:
+      'Currently selected stock status. Applied to the category and archived counts, not to the stock-status counts.',
+  })
+  @IsOptional()
+  @IsEnum(ProductStockStatus)
+  stockStatus?: ProductStockStatus;
+}
+
+export class ProductVariantStockInputDto {
+  @ApiProperty({ format: 'uuid', description: 'Variant of this product.' })
+  @IsUUID()
+  variantId: string;
+
+  @ApiProperty({
+    minimum: 0,
+    description: 'Final on-hand quantity typed for this variant.',
+  })
+  @IsInt()
+  @Min(0)
+  @Max(2147483647)
+  quantity: number;
+}
+
+export class UpdateProductStockDto {
+  @ApiProperty({
+    type: [ProductVariantStockInputDto],
+    description:
+      'One row per variant input in the Update Stock popup. Variants not listed are left unchanged.',
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => ProductVariantStockInputDto)
+  variants: ProductVariantStockInputDto[];
+
+  @ApiProperty({ minLength: 3, maxLength: 500, example: 'Manual stock count' })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  reason: string;
+
+  @ApiProperty({
+    minLength: 8,
+    maxLength: 90,
+    description:
+      'Client retry key for the whole popup save. Resending it does not move stock twice.',
+  })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(90)
+  idempotencyKey: string;
 }

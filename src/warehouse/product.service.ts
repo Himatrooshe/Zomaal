@@ -11,13 +11,16 @@ import {
   EcommercePaymentStatus,
   EcommercePlatform,
   InventoryBarcodeType,
+  InventoryBucket,
   InventoryItemKind,
+  InventoryMovementType,
   MediaAssetPurpose,
   MediaAssetStatus,
   OrderLineStockStatus,
   Prisma,
   ShippingShipmentStatus,
   WarehouseProductKind,
+  WarehouseProductSource,
   WarehouseProductStatus,
 } from '@prisma/client';
 import { createHash } from 'node:crypto';
@@ -52,13 +55,22 @@ import {
   ProductPerformancePeriod,
   ProductPerformanceQueryDto,
   ProductOptionInputDto,
+  ProductFilterCountsQueryDto,
   ProductStockStatus,
   ProductVariantInputDto,
+  UpdateProductStockDto,
   UpdateWarehouseProductDto,
   WarehouseProductQueryDto,
 } from './dto/product.dto';
 import { WarehouseStoreService } from './warehouse-store.service';
-import { computeComparisonInsight } from './product-comparison.util';
+import {
+  allocateToProduct,
+  buildComparisonTable,
+  comparisonValues,
+  computeComparisonInsight,
+  orderShippingCost,
+} from './product-comparison.util';
+import { isWriteConflict, moveBucketInTx } from './inventory-balance.util';
 import { resolvePackagingUnitCosts } from './packaging-cost.util';
 import {
   ORDER_LINE_STOCK_INCLUDE,
@@ -220,6 +232,7 @@ export class ProductService {
     }
 
     await this.requireActiveCategory(store.id, dto.categoryId);
+    assertSingleProductImage(dto.variants ?? []);
     const prepared = prepareProduct(dto);
     await this.prepareBarcodes(store.id, prepared.variants);
     await this.prepareProductCodes(store.id, prepared.variants);
@@ -614,34 +627,13 @@ export class ProductService {
       : null;
     const where: Prisma.WarehouseProductWhereInput = {
       storeId: store.id,
+      deletedAt: null,
       ...(query.status
         ? { status: query.status }
         : { status: { not: 'ARCHIVED' } }),
       ...(query.categoryId ? { categoryId: query.categoryId } : {}),
       ...(stockProductIds ? { id: { in: stockProductIds } } : {}),
-      ...(query.search
-        ? {
-            OR: [
-              { name: { contains: query.search, mode: 'insensitive' } },
-              {
-                variants: {
-                  some: {
-                    sku: { contains: query.search, mode: 'insensitive' },
-                  },
-                },
-              },
-              {
-                variants: {
-                  some: {
-                    inventoryItem: {
-                      barcodes: { some: { value: query.search } },
-                    },
-                  },
-                },
-              },
-            ],
-          }
-        : {}),
+      ...productSearchWhere(query.search),
     };
     const [total, products] = await Promise.all([
       this.prisma.warehouseProduct.count({ where }),
@@ -734,7 +726,16 @@ export class ProductService {
   ) {
     const store = await this.stores.requireStore(userId);
     await this.requireProduct(store.id, productId);
-    const range = performanceRange(query);
+    const productLines: Prisma.EcommerceOrderLineWhereInput = {
+      warehouseVariant: { productId, storeId: store.id },
+      order: { connection: { storeId: store.id } },
+    };
+    const range = performanceRange(
+      query,
+      query.period === ProductPerformancePeriod.MAX
+        ? await this.firstOrderAt([productLines])
+        : null,
+    );
     const lines = await this.prisma.ecommerceOrderLine.findMany({
       where: {
         warehouseVariant: { productId, storeId: store.id },
@@ -928,6 +929,26 @@ export class ProductService {
     };
   }
 
+  /** Earliest processedAt among the order lines matched by any filter. */
+  private async firstOrderAt(
+    filters: Prisma.EcommerceOrderLineWhereInput[],
+  ): Promise<Date | null> {
+    const firsts = await Promise.all(
+      filters.map((where) =>
+        this.prisma.ecommerceOrderLine.findFirst({
+          where,
+          orderBy: { order: { processedAt: 'asc' } },
+          select: { order: { select: { processedAt: true } } },
+        }),
+      ),
+    );
+    const dates = firsts
+      .map((line) => line?.order.processedAt ?? null)
+      .filter((value): value is Date => value !== null)
+      .sort((left, right) => left.getTime() - right.getTime());
+    return dates[0] ?? null;
+  }
+
   /**
    * Platforms available for the Compare Products dropdown. Warehouse is always
    * listed; e-com platforms are available only with an ACTIVE connection.
@@ -1043,7 +1064,6 @@ export class ProductService {
     }
 
     const store = await this.stores.requireStore(userId);
-    const range = performanceRange(query);
 
     if (platformA !== CompareProductPlatform.WAREHOUSE) {
       await this.requireActiveEcommercePlatform(store.id, platformA);
@@ -1051,6 +1071,15 @@ export class ProductService {
     if (platformB !== CompareProductPlatform.WAREHOUSE) {
       await this.requireActiveEcommercePlatform(store.id, platformB);
     }
+    const range = performanceRange(
+      query,
+      query.period === ProductPerformancePeriod.MAX
+        ? await this.firstOrderAt([
+            comparisonLineFilter(store.id, platformA, query.productAId),
+            comparisonLineFilter(store.id, platformB, query.productBId),
+          ])
+        : null,
+    );
 
     const [sideA, sideB] = await Promise.all([
       this.computeComparisonSide(
@@ -1074,6 +1103,10 @@ export class ProductService {
       sideB.insightMetrics,
       sideA.name,
       sideB.name,
+    );
+    const table = buildComparisonTable(
+      comparisonValues(sideA.figures),
+      comparisonValues(sideB.figures),
     );
 
     const dataUpdatedAt = [sideA.dataUpdatedAt, sideB.dataUpdatedAt]
@@ -1102,6 +1135,8 @@ export class ProductService {
         metrics: sideB.metrics,
       },
       insight,
+      rows: table.rows,
+      headToHead: table.headToHead,
       dataUpdatedAt: dataUpdatedAt?.toISOString() ?? null,
     };
   }
@@ -1298,11 +1333,16 @@ export class ProductService {
     range: { from: Date; toExclusive: Date },
   ) {
     const product = await this.prisma.warehouseProduct.findFirst({
-      where: { id: productId, storeId },
+      where: { id: productId, storeId, deletedAt: null },
       select: {
         id: true,
         name: true,
-        media: { orderBy: { position: 'asc' }, take: 1, select: { id: true } },
+        media: {
+          where: { purpose: MediaAssetPurpose.PRODUCT_MAIN },
+          orderBy: { position: 'asc' },
+          take: 1,
+          select: { id: true },
+        },
       },
     });
     if (!product) {
@@ -1310,13 +1350,14 @@ export class ProductService {
     }
 
     const lines = await this.prisma.ecommerceOrderLine.findMany({
-      where: {
-        warehouseVariant: { productId, storeId },
-        order: {
-          connection: { storeId },
-          processedAt: { gte: range.from, lt: range.toExclusive },
-        },
-      },
+      where: withProcessedRange(
+        comparisonLineFilter(
+          storeId,
+          CompareProductPlatform.WAREHOUSE,
+          productId,
+        ),
+        range,
+      ),
       include: comparisonLineInclude,
     });
 
@@ -1343,9 +1384,6 @@ export class ProductService {
     productId: string,
     range: { from: Date; toExclusive: Date },
   ) {
-    const ecommercePlatform = toEcommercePlatform(platform)!;
-    const productIds = expandExternalProductIds(platform, productId);
-
     const meta = await this.resolveEcommerceProductMeta(
       userId,
       platform,
@@ -1353,13 +1391,10 @@ export class ProductService {
     );
 
     const lines = await this.prisma.ecommerceOrderLine.findMany({
-      where: {
-        externalProductId: { in: productIds },
-        order: {
-          connection: { storeId, platform: ecommercePlatform },
-          processedAt: { gte: range.from, lt: range.toExclusive },
-        },
-      },
+      where: withProcessedRange(
+        comparisonLineFilter(storeId, platform, productId),
+        range,
+      ),
       include: comparisonLineInclude,
     });
 
@@ -1443,6 +1478,11 @@ export class ProductService {
   ) {
     const store = await this.stores.requireStore(userId);
     const product = await this.requireProduct(store.id, productId);
+    assertEditAllowed(product.source, dto);
+    assertSingleProductImage([
+      ...(dto.variants ?? []),
+      ...(dto.addVariants ?? []),
+    ]);
     if (dto.name !== undefined) requireProductName(dto.name);
     if (dto.categoryId)
       await this.requireActiveCategory(store.id, dto.categoryId);
@@ -2253,6 +2293,7 @@ export class ProductService {
             name: imported.name,
             description: imported.description,
             status: dto.status ?? WarehouseProductStatus.ACTIVE,
+            source: importSource(dto.platform),
             idempotencyKey,
             options: {
               create: imported.options.map((name, position) => ({
@@ -2447,6 +2488,275 @@ export class ProductService {
     return this.toResponse(await this.requireProduct(store.id, productId));
   }
 
+  /**
+   * "Delete Product" (cannot be restored). Soft delete so the history that
+   * references the product stays intact: order lines, purchases, return
+   * allocations and the stock journal keep pointing at the same variants,
+   * and its tracking codes and barcodes stay reserved so old labels still
+   * scan and are never reused.
+   *
+   * - Refused (409) while a variant is a component of a pack that is not
+   *   deleted (the pack's stock is built from it) or while stock is
+   *   reserved for open orders.
+   * - Remaining damaged, incoming and on-hand stock is written off through
+   *   journaled MANUAL_ADJUSTMENT movements (referenceType PRODUCT_DELETED).
+   * - SKUs are released so new synced orders stop linking to it; the
+   *   import key is released so the store product can be imported again.
+   */
+  async remove(userId: string, productId: string) {
+    const store = await this.stores.requireStore(userId);
+    const product = await this.requireProduct(store.id, productId);
+    const variantIds = product.variants.map((variant) => variant.id);
+
+    const packUses = await this.prisma.productBundleComponent.findMany({
+      where: {
+        componentVariantId: { in: variantIds },
+        bundleProduct: { deletedAt: null, id: { not: productId } },
+      },
+      select: { bundleProduct: { select: { name: true } } },
+      distinct: ['bundleProductId'],
+    });
+    if (packUses.length) {
+      throw new ConflictException({
+        statusCode: 409,
+        error: 'Conflict',
+        reason: 'PRODUCT_IN_PACK',
+        message: `This product is part of ${packUses.length === 1 ? 'a pack' : `${packUses.length} packs`} (${packUses
+          .map((use) => use.bundleProduct.name)
+          .join(', ')}). Remove it from the pack or delete the pack first.`,
+      });
+    }
+
+    const deletedAt = new Date();
+    await this.prisma.$transaction(
+      async (tx) => {
+        const items = await tx.inventoryItem.findMany({
+          where: { storeId: store.id, variantId: { in: variantIds } },
+          include: { balances: true },
+        });
+        if (
+          items.some((item) =>
+            item.balances.some((balance) => balance.reserved > 0),
+          )
+        ) {
+          throw new ConflictException({
+            statusCode: 409,
+            error: 'Conflict',
+            reason: 'PRODUCT_STOCK_RESERVED',
+            message:
+              'Stock of this product is reserved for open orders. Finish or cancel those orders first.',
+          });
+        }
+        const writeOff = async (
+          itemId: string,
+          bucket: InventoryBucket,
+          quantity: number,
+        ) => {
+          if (quantity <= 0) return;
+          await moveBucketInTx(tx, store.id, itemId, {
+            type: InventoryMovementType.MANUAL_ADJUSTMENT,
+            bucket,
+            quantityDelta: -quantity,
+            reason: 'Product deleted',
+            referenceType: 'PRODUCT_DELETED',
+            referenceId: productId,
+          });
+        };
+        for (const item of items) {
+          const totals = item.balances.reduce(
+            (sum, balance) => ({
+              onHand: sum.onHand + balance.onHand,
+              damaged: sum.damaged + balance.damaged,
+              incoming: sum.incoming + balance.incoming,
+            }),
+            { onHand: 0, damaged: 0, incoming: 0 },
+          );
+          // Damaged first: on-hand can only go to 0 once nothing is
+          // counted as damaged inside it.
+          await writeOff(item.id, InventoryBucket.DAMAGED, totals.damaged);
+          await writeOff(item.id, InventoryBucket.INCOMING, totals.incoming);
+          await writeOff(item.id, InventoryBucket.ON_HAND, totals.onHand);
+        }
+        await tx.warehouseVariant.updateMany({
+          where: { productId, storeId: store.id },
+          data: { sku: null },
+        });
+        const result = await tx.warehouseProduct.updateMany({
+          where: { id: productId, storeId: store.id, deletedAt: null },
+          data: {
+            deletedAt,
+            status: WarehouseProductStatus.ARCHIVED,
+            archivedAt: product.archivedAt ?? deletedAt,
+            idempotencyKey: null,
+            idempotencyFingerprint: null,
+            version: { increment: 1 },
+          },
+        });
+        if (result.count === 0) {
+          throw new NotFoundException('Warehouse product not found');
+        }
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+    return { id: productId, deleted: true, deletedAt: deletedAt.toISOString() };
+  }
+
+  /**
+   * Update Stock popup with one input per variant: sets each listed
+   * variant's final on-hand quantity in one transaction, journaled like
+   * PUT /warehouse/inventory/items/:id/stock (MANUAL_ADJUSTMENT,
+   * referenceType ABSOLUTE_STOCK_UPDATE). Retrying with the same
+   * idempotencyKey does not move stock twice.
+   */
+  async setVariantStock(
+    userId: string,
+    productId: string,
+    dto: UpdateProductStockDto,
+  ) {
+    const store = await this.stores.requireStore(userId);
+    const product = await this.requireProduct(store.id, productId);
+    if (product.kind === WarehouseProductKind.BUNDLE) {
+      throw new BadRequestException(
+        'A pack has no stock of its own; update its component products',
+      );
+    }
+    const ids = dto.variants.map((row) => row.variantId);
+    if (new Set(ids).size !== ids.length) {
+      throw new BadRequestException('A variant can be listed only once');
+    }
+    const itemByVariant = new Map(
+      product.variants.map((variant) => [
+        variant.id,
+        variant.inventoryItem?.id ?? null,
+      ]),
+    );
+    for (const id of ids) {
+      if (!itemByVariant.has(id)) {
+        throw new BadRequestException(
+          'Every variant must belong to this product',
+        );
+      }
+      if (!itemByVariant.get(id)) {
+        throw new BadRequestException('Variant has no inventory item');
+      }
+    }
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        await this.prisma.$transaction(
+          async (tx) => {
+            for (const row of dto.variants) {
+              const inventoryItemId = itemByVariant.get(row.variantId)!;
+              const idempotencyKey = `product-stock:${dto.idempotencyKey}:${row.variantId}`;
+              const duplicate = await tx.inventoryMovement.findUnique({
+                where: {
+                  inventoryItemId_idempotencyKey: {
+                    inventoryItemId,
+                    idempotencyKey,
+                  },
+                },
+                select: { id: true },
+              });
+              if (duplicate) continue;
+              const balance = await tx.inventoryBalance.findFirst({
+                where: { inventoryItemId, location: { isDefault: true } },
+                select: { onHand: true },
+              });
+              const quantityDelta = row.quantity - (balance?.onHand ?? 0);
+              if (quantityDelta === 0) continue;
+              await moveBucketInTx(tx, store.id, inventoryItemId, {
+                type: InventoryMovementType.MANUAL_ADJUSTMENT,
+                bucket: InventoryBucket.ON_HAND,
+                quantityDelta,
+                reason: dto.reason.trim(),
+                referenceType: 'ABSOLUTE_STOCK_UPDATE',
+                idempotencyKey,
+              });
+            }
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        );
+        return this.toResponse(await this.requireProduct(store.id, productId));
+      } catch (error) {
+        if (!isWriteConflict(error) || attempt === 3) {
+          if (isWriteConflict(error)) {
+            throw new ConflictException(
+              'Inventory changed concurrently; retry the request',
+            );
+          }
+          throw error;
+        }
+      }
+    }
+    throw new ConflictException(
+      'Inventory changed concurrently; retry the request',
+    );
+  }
+
+  /**
+   * Counts shown next to each product filter option. Facet rule: each group
+   * ignores its own selection and applies the others (so "Shoes (12)" is how
+   * many you would see after tapping it). Search always applies.
+   */
+  async filterCounts(userId: string, query: ProductFilterCountsQueryDto) {
+    const store = await this.stores.requireStore(userId);
+    const searchWhere = productSearchWhere(query.search);
+    const [products, categories, stockRows] = await Promise.all([
+      this.prisma.warehouseProduct.findMany({
+        where: { storeId: store.id, deletedAt: null, ...searchWhere },
+        select: { id: true, status: true, categoryId: true },
+      }),
+      this.prisma.productCategory.findMany({
+        where: { storeId: store.id, isActive: true },
+        orderBy: [{ position: 'asc' }, { name: 'asc' }],
+        select: { id: true, name: true },
+      }),
+      Promise.all(
+        Object.values(ProductStockStatus).map(async (status) => ({
+          status,
+          ids: new Set(await this.stockMatchingProductIds(store.id, status)),
+        })),
+      ),
+    ]);
+    const stockOf = (id: string) =>
+      stockRows.find((row) => row.ids.has(id))?.status ??
+      ProductStockStatus.OUT_OF_STOCK;
+    const listed = products.filter((product) => product.status !== 'ARCHIVED');
+    const matchesStock = (id: string) =>
+      !query.stockStatus || stockOf(id) === query.stockStatus;
+    const matchesCategory = (categoryId: string | null) =>
+      !query.categoryId || categoryId === query.categoryId;
+
+    const stockStatus = {
+      IN_STOCK: 0,
+      LOW_STOCK: 0,
+      OUT_OF_STOCK: 0,
+    };
+    for (const product of listed) {
+      if (matchesCategory(product.categoryId)) {
+        stockStatus[stockOf(product.id)] += 1;
+      }
+    }
+    return {
+      allProducts: listed.filter((product) => matchesStock(product.id)).length,
+      categories: categories.map((category) => ({
+        id: category.id,
+        name: category.name,
+        count: listed.filter(
+          (product) =>
+            product.categoryId === category.id && matchesStock(product.id),
+        ).length,
+      })),
+      stockStatus,
+      archived: products.filter(
+        (product) =>
+          product.status === 'ARCHIVED' &&
+          matchesCategory(product.categoryId) &&
+          matchesStock(product.id),
+      ).length,
+    };
+  }
+
   private async prepareBarcodes(storeId: string, variants: PreparedVariant[]) {
     for (const variant of variants) {
       if (variant.barcode) {
@@ -2578,7 +2888,7 @@ export class ProductService {
 
   private async requireProduct(storeId: string, productId: string) {
     const product = await this.prisma.warehouseProduct.findFirst({
-      where: { id: productId, storeId },
+      where: { id: productId, storeId, deletedAt: null },
       include: PRODUCT_INCLUDE,
     });
     if (!product) throw new NotFoundException('Warehouse product not found');
@@ -2705,6 +3015,10 @@ export class ProductService {
         product.kind === WarehouseProductKind.BUNDLE
           ? bundleAvailable
           : onHand - reserved - damaged;
+      const incoming = balances.reduce(
+        (sum, balance) => sum + balance.incoming,
+        0,
+      );
       return {
         id: variant.id,
         title: variant.title,
@@ -2740,6 +3054,13 @@ export class ProductService {
           reserved,
           damaged,
           available,
+          incoming,
+          // Item Value rule: cost 0 means unknown, so no value.
+          value:
+            product.kind !== WarehouseProductKind.BUNDLE &&
+            variant.costPrice.gt(0)
+              ? variant.costPrice.times(onHand).toFixed(2)
+              : null,
           locations: balances.map((balance) => ({
             id: balance.location.id,
             name: balance.location.name,
@@ -2750,9 +3071,15 @@ export class ProductService {
             available: balance.onHand - balance.reserved - balance.damaged,
           })),
         },
-        images: variant.media.map(mediaResponse),
+        // One image per product: legacy variant images stay stored but
+        // are no longer part of the contract.
+        images: [],
       };
     });
+    const mainImage = product.media.find(
+      (media) => media.purpose === MediaAssetPurpose.PRODUCT_MAIN,
+    );
+    const hasVariants = product.options.length > 0;
     return {
       id: product.id,
       name: product.name,
@@ -2760,6 +3087,11 @@ export class ProductService {
       description: product.description,
       status: product.status,
       kind: product.kind,
+      source: product.source,
+      editLocked: isStoreManaged(product.source),
+      hasVariants,
+      trackingCode: hasVariants ? null : (variants[0]?.productCode ?? null),
+      image: mainImage ? mediaResponse(mainImage) : null,
       version: product.version,
       category: product.category,
       options: product.options.map((option) => ({
@@ -2772,7 +3104,7 @@ export class ProductService {
           position: value.position,
         })),
       })),
-      images: product.media.map(mediaResponse),
+      images: mainImage ? [mediaResponse(mainImage)] : [],
       variants,
       inventory: {
         onHand: variants.reduce(
@@ -2831,7 +3163,15 @@ export class ProductService {
   }
 }
 
-function performanceRange(query: ProductPerformanceQueryDto) {
+/**
+ * `firstOrderAt` is the earliest order date of the product(s) in view; it is
+ * only used for period=MAX (All time) and may be null when there are none,
+ * in which case MAX is just today.
+ */
+function performanceRange(
+  query: ProductPerformanceQueryDto,
+  firstOrderAt: Date | null = null,
+) {
   const period = query.period ?? ProductPerformancePeriod.SEVEN_DAYS;
   const now = new Date();
   if (period === ProductPerformancePeriod.CUSTOM) {
@@ -2852,6 +3192,25 @@ function performanceRange(query: ProductPerformanceQueryDto) {
       );
     }
     return { period, from, toExclusive };
+  }
+  if (period === ProductPerformancePeriod.MAX) {
+    const today = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+    );
+    const first = firstOrderAt
+      ? new Date(
+          Date.UTC(
+            firstOrderAt.getUTCFullYear(),
+            firstOrderAt.getUTCMonth(),
+            firstOrderAt.getUTCDate(),
+          ),
+        )
+      : today;
+    return {
+      period,
+      from: first < today ? first : today,
+      toExclusive: new Date(today.getTime() + 86_400_000),
+    };
   }
   const count =
     period === ProductPerformancePeriod.NINETY_DAYS
@@ -3101,9 +3460,47 @@ const comparisonLineInclude = {
           ozoneExpressShipment: { select: { normalizedStatus: true } },
         },
       },
+      // Whole-order lines and ledger, to split the order's courier cost
+      // across its products for the Shipping Cost row.
+      lines: { select: { totalPrice: true, quantity: true } },
+      financialEvents: { select: { type: true, shippingCost: true } },
     },
   },
 } as const;
+
+function withProcessedRange(
+  filter: Prisma.EcommerceOrderLineWhereInput,
+  range: { from: Date; toExclusive: Date },
+): Prisma.EcommerceOrderLineWhereInput {
+  const order = filter.order as Prisma.EcommerceOrderWhereInput;
+  return {
+    ...filter,
+    order: {
+      ...order,
+      processedAt: { gte: range.from, lt: range.toExclusive },
+    },
+  };
+}
+
+/** Order lines of one compare side, without the date range. */
+function comparisonLineFilter(
+  storeId: string,
+  platform: CompareProductPlatform,
+  productId: string,
+): Prisma.EcommerceOrderLineWhereInput {
+  if (platform === CompareProductPlatform.WAREHOUSE) {
+    return {
+      warehouseVariant: { productId, storeId },
+      order: { connection: { storeId } },
+    };
+  }
+  return {
+    externalProductId: { in: expandExternalProductIds(platform, productId) },
+    order: {
+      connection: { storeId, platform: toEcommercePlatform(platform)! },
+    },
+  };
+}
 
 type ComparisonLine = Prisma.EcommerceOrderLineGetPayload<{
   include: typeof comparisonLineInclude;
@@ -3127,6 +3524,24 @@ function finalizeComparisonSide(input: {
   let cost = new Prisma.Decimal(0);
   let costAvailable = false;
   let dataUpdatedAt: Date | null = null;
+
+  const linesByOrder = new Map<string, ComparisonLine[]>();
+  for (const line of input.lines) {
+    const group = linesByOrder.get(line.order.id) ?? [];
+    group.push(line);
+    linesByOrder.set(line.order.id, group);
+  }
+  let shippingCost = new Prisma.Decimal(0);
+  for (const group of linesByOrder.values()) {
+    const order = group[0].order;
+    shippingCost = shippingCost.plus(
+      allocateToProduct(
+        orderShippingCost(order.financialEvents),
+        order.lines,
+        group,
+      ),
+    );
+  }
 
   for (const line of input.lines) {
     const state = productOrderState(line.order);
@@ -3162,6 +3577,18 @@ function finalizeComparisonSide(input: {
 
   const orderStates = [...orders.values()];
   const totalOrders = orders.size;
+  const figures = {
+    totalOrders,
+    deliveredOrders: orderStates.filter((order) => order.delivered).length,
+    cancelledOrders: orderStates.filter((order) => order.cancelled).length,
+    refusedOrders: orderStates.filter((order) => order.returned).length,
+    revenue,
+    shippingCost,
+    productCost: costAvailable ? cost : null,
+    // Ad figures need a campaign linked to the product (Ads module); until
+    // that link exists the six ad rows stay null.
+    ads: null,
+  };
   const deliveryRate = percentage(
     orderStates.filter((order) => order.delivered).length,
     totalOrders,
@@ -3208,6 +3635,7 @@ function finalizeComparisonSide(input: {
       avgOrderValue: avgOrderValue.toNumber(),
       cpo: cpo?.toNumber() ?? null,
     },
+    figures,
     dataUpdatedAt,
   };
 }
@@ -3296,6 +3724,103 @@ function sortForFingerprint(value: unknown): unknown {
     );
   }
   return value;
+}
+
+/** Name / SKU (contains, case-insensitive) or exact barcode search. */
+export function productSearchWhere(
+  search: string | undefined,
+): Prisma.WarehouseProductWhereInput {
+  if (!search) return {};
+  return {
+    OR: [
+      { name: { contains: search, mode: 'insensitive' } },
+      {
+        variants: {
+          some: { sku: { contains: search, mode: 'insensitive' } },
+        },
+      },
+      {
+        variants: {
+          some: {
+            inventoryItem: { barcodes: { some: { value: search } } },
+          },
+        },
+      },
+    ],
+  };
+}
+
+function importSource(platform: EcommercePlatform): WarehouseProductSource {
+  switch (platform) {
+    case EcommercePlatform.SHOPIFY:
+      return WarehouseProductSource.SHOPIFY;
+    case EcommercePlatform.YOUCAN:
+      return WarehouseProductSource.YOUCAN;
+    case EcommercePlatform.LIGHTFUNNELS:
+      return WarehouseProductSource.LIGHTFUNNELS;
+    default:
+      return WarehouseProductSource.MANUAL;
+  }
+}
+
+/** Imported from an ecom store, which keeps owning its catalog data. */
+export function isStoreManaged(
+  source: WarehouseProductSource | null | undefined,
+) {
+  return (
+    source === WarehouseProductSource.SHOPIFY ||
+    source === WarehouseProductSource.YOUCAN ||
+    source === WarehouseProductSource.LIGHTFUNNELS
+  );
+}
+
+/** A product has one image: variant images are no longer accepted. */
+function assertSingleProductImage(variants: { imageUploadId?: string }[]) {
+  if (variants.some((variant) => variant.imageUploadId)) {
+    throw new BadRequestException(
+      'A product has one image; use mainImageUploadId only',
+    );
+  }
+}
+
+/**
+ * Products imported from an ecom store keep their catalog data in the store
+ * ("Editing Locked: this product is synced from your store"). Zomaal-owned
+ * data stays editable: cost, low-stock threshold, category, status,
+ * suppliers, packaging, removing a legacy gift, and stock (inventory
+ * endpoints). Returns 409 PRODUCT_EDIT_LOCKED listing the rejected fields.
+ */
+export function assertEditAllowed(
+  source: WarehouseProductSource,
+  dto: UpdateWarehouseProductDto,
+) {
+  if (!isStoreManaged(source)) return;
+  const locked: string[] = [];
+  if (dto.name !== undefined) locked.push('name');
+  if (dto.description !== undefined) locked.push('description');
+  if (dto.basePrice !== undefined) locked.push('basePrice');
+  if (dto.mainImageUploadId !== undefined) locked.push('mainImageUploadId');
+  if (dto.galleryImageUploadIds?.length) locked.push('galleryImageUploadIds');
+  if (dto.removeMediaIds?.length) locked.push('removeMediaIds');
+  if (dto.addVariants?.length) locked.push('addVariants');
+  if (dto.removeVariantIds?.length) locked.push('removeVariantIds');
+  if (dto.bundleComponents) locked.push('bundleComponents');
+  for (const variant of dto.variants ?? []) {
+    if (variant.price !== undefined) locked.push('variants.price');
+    if (variant.sku !== undefined) locked.push('variants.sku');
+    if (variant.imageUploadId !== undefined) {
+      locked.push('variants.imageUploadId');
+    }
+  }
+  if (!locked.length) return;
+  throw new ConflictException({
+    statusCode: 409,
+    error: 'Conflict',
+    reason: 'PRODUCT_EDIT_LOCKED',
+    message:
+      'This product is synced from your store. Please make any updates directly in the store.',
+    lockedFields: [...new Set(locked)],
+  });
 }
 
 function requireProductName(name: string): void {

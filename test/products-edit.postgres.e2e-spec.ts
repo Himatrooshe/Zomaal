@@ -20,6 +20,7 @@ import type { PrismaService } from '../src/prisma/prisma.service';
 import { ProductController } from '../src/warehouse/product.controller';
 import { ProductService } from '../src/warehouse/product.service';
 import { ProductComparisonPdfService } from '../src/warehouse/product-comparison-pdf.service';
+import { ProductStockService } from '../src/warehouse/product-stock.service';
 import { WarehouseStoreService } from '../src/warehouse/warehouse-store.service';
 import { BarcodeService } from '../src/warehouse/barcode.service';
 import { MediaService } from '../src/warehouse/media.service';
@@ -106,6 +107,7 @@ postgres('Product edits with PostgreSQL', () => {
       providers: [
         { provide: ProductService, useValue: service },
         { provide: ProductComparisonPdfService, useValue: {} },
+        { provide: ProductStockService, useValue: {} },
         { provide: StoreAccessService, useValue: access },
         PermissionGuard,
       ],
@@ -206,33 +208,45 @@ postgres('Product edits with PostgreSQL', () => {
     });
   });
 
-  it('removes a gallery image without violating the media attachment check', async () => {
+  it('still removes a legacy gallery image without violating the media attachment check', async () => {
     const p = await fixture();
+    // Stored before the one-image rule: attach directly, as old data is.
     const image = await upload('PRODUCT_GALLERY');
-    await patch(p.id, { galleryImageUploadIds: [image.id] });
-    const response = await patch(p.id, { removeMediaIds: [image.id] });
-    expect(response.body.images.map((i: { id: string }) => i.id)).not.toContain(
-      image.id,
-    );
+    await db.mediaAsset.update({
+      where: { id: image.id },
+      data: {
+        status: 'ATTACHED',
+        productId: p.id,
+        expiresAt: null,
+        position: 1,
+      },
+    });
+    expect(
+      (await service.get(owner, p.id)).images.map((i) => i.id),
+    ).not.toContain(image.id);
+    await patch(p.id, { removeMediaIds: [image.id] });
     expect(
       await db.mediaAsset.findUnique({ where: { id: image.id } }),
     ).toBeNull();
   });
 
-  it('replaces a variant image using the same constraint-safe detachment', async () => {
+  it('rejects gallery and variant images: a product has one image', async () => {
     const p = await fixture();
-    const first = await upload('VARIANT');
-    const second = await upload('VARIANT');
-    await patch(p.id, {
-      variants: [{ id: p.variants[0].id, imageUploadId: first.id }],
-    });
-    const response = await patch(p.id, {
-      variants: [{ id: p.variants[0].id, imageUploadId: second.id }],
-    });
-    expect(response.body.variants[0].images[0].id).toBe(second.id);
+    const gallery = await upload('PRODUCT_GALLERY');
+    const variant = await upload('VARIANT');
+    await patch(p.id, { galleryImageUploadIds: [gallery.id] }, 400);
+    await patch(
+      p.id,
+      { variants: [{ id: p.variants[0].id, imageUploadId: variant.id }] },
+      400,
+    );
+    const current = await service.get(owner, p.id);
+    expect(current.version).toBe(p.version);
+    expect(current.image?.id).toBe(p.images[0].id);
+    expect(current.variants[0].images).toEqual([]);
     expect(
-      await db.mediaAsset.findUnique({ where: { id: first.id } }),
-    ).toBeNull();
+      await db.mediaAsset.findUnique({ where: { id: variant.id } }),
+    ).toMatchObject({ status: 'TEMPORARY', variantId: null });
   });
 
   it('rolls back image detachment, name and version when the new upload cannot attach', async () => {
