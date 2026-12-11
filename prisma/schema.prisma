@@ -1108,6 +1108,7 @@ model Store {
   customers               Customer[]
   blacklistSettings       BlacklistSettings?
   duplicateOrderReviews   DuplicateOrderReview[]
+  blacklistedOrders       BlacklistedOrder[]
   shopFavorites           ShopFavorite[]
   shopCartItems           ShopCartItem[]
   shopAddresses           ShopAddress[]
@@ -1265,6 +1266,7 @@ model EcommerceOrder {
   returnRequests   ReturnRequest[]
   whatsAppMessages WhatsAppMessage[]
   duplicateReview  DuplicateOrderReview?
+  blacklistFlag    BlacklistedOrder?
 
   // Nullable: set at sync/creation time once the customer is resolved by
   // phone. Null for orders synced before this field existed, until a
@@ -1517,7 +1519,8 @@ model Customer {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  orders EcommerceOrder[]
+  orders            EcommerceOrder[]
+  blacklistedOrders BlacklistedOrder[]
 
   @@unique([storeId, phone])
   @@index([storeId, isBlacklisted])
@@ -1547,8 +1550,54 @@ model BlacklistSettings {
   // not a separate notification system.
   warnOnNewOrder Boolean @default(true)
 
+  // Blacklist Protection screen. Off by default: orders from blacklisted
+  // customers are only flagged (WARNED). When on, protectionMode decides
+  // what happens to a new order from a blacklisted customer.
+  protectionEnabled Boolean                 @default(false)
+  protectionMode    BlacklistProtectionMode @default(ASK_FIRST)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+enum BlacklistProtectionMode {
+  AUTO_CANCEL // "Cancel automatically"
+  ASK_FIRST // "Ask me first": held until Send anyway / Cancel shipment
+  WARN_ONLY // "Manual cancellation": flagged only, the merchant cancels
+}
+
+enum BlacklistedOrderStatus {
+  PENDING // held: courier dispatch blocked until the merchant decides
+  SENT_ANYWAY // merchant chose "Send anyway"
+  CANCELLED // "Cancel shipment" or auto-cancel; Zomaal-side only for platform orders
+  WARNED // flagged only (protection off or WARN_ONLY)
+}
+
+// One row per order placed by (or open when the customer became) a
+// blacklisted customer: the Blacklisted Orders screen. A snapshot taken when
+// the order is flagged, so lifting the blacklist later never rewrites it.
+// The unique orderId makes intake idempotent and serializes decisions.
+model BlacklistedOrder {
+  id              String                 @id @default(uuid())
+  status          BlacklistedOrderStatus
+  // True when protection cancelled the order without asking.
+  automatic       Boolean                @default(false)
+  decidedAt       DateTime?
+  decidedByUserId String?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  orderId String         @unique
+  order   EcommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([storeId, status])
+  @@index([customerId])
 }
 
 // Duplicate orders (Risk Center). Groups are computed at read time from

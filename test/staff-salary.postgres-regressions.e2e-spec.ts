@@ -448,39 +448,80 @@ postgres('Staff live findings with PostgreSQL and HTTP validation', () => {
       await db.staffSalaryPayment.count({ where: { staffMemberId: staffId } }),
     ).toBe(0);
   });
-  it('inactive staff retain the salary agreement, forecast and scheduled obligations', async () => {
+  it('inactive staff keep history, pause scheduled salary and resume without backfill', async () => {
     const day = calendarDay(new Date());
-    await db.staffMember.update({
-      where: { id: staffId },
-      data: { status: 'INACTIVE' },
-    });
-    await db.staffSalaryProfile.create({
+    const pausedDue = new Date(day);
+    pausedDue.setUTCDate(pausedDue.getUTCDate() - 7);
+    await db.staffSalaryPayment.create({
       data: {
         staffMemberId: staffId,
-        baseSalary: '25.50',
-        startDate: day,
-        nextPaymentDate: day,
-        frequency: 'MONTHLY',
+        amount: '25.50',
+        paymentDate: pausedDue,
         paymentMethod: 'CASH',
         expenseHandling: 'MANUAL',
       },
     });
+    await request(server)
+      .patch(`/staff/${staffId}/status`)
+      .send({ status: 'INACTIVE' })
+      .expect(200);
+    await db.staffSalaryProfile.create({
+      data: {
+        staffMemberId: staffId,
+        baseSalary: '25.50',
+        startDate: pausedDue,
+        nextPaymentDate: pausedDue,
+        frequency: 'DAILY',
+        paymentMethod: 'CASH',
+        expenseHandling: 'AUTOMATIC',
+      },
+    });
+
+    // History and outstanding obligations stay; nothing is forecast.
     const annual = await request(server)
       .get(`/staff/${staffId}/salary/annual-summary`)
-      .query({ year: day.getUTCFullYear() })
+      .query({ year: pausedDue.getUTCFullYear() })
       .expect(200);
-    expect((annual.body as { projected: boolean }).projected).toBe(true);
+    expect(annual.body).toMatchObject({ projected: false });
+    const listed = await request(server)
+      .get('/staff/salary/payments')
+      .expect(200);
+    expect((listed.body as { total: number }).total).toBe(1);
+
+    // Paused: the scheduler creates no records and no expenses.
+    const run = await request(server)
+      .post('/internal/staff-salary/run')
+      .set('x-zomaal-scheduler-secret', secret)
+      .expect(200);
+    expect(run.body).toMatchObject({ processed: 0 });
+    expect(
+      await db.staffSalaryPayment.count({ where: { staffMemberId: staffId } }),
+    ).toBe(1);
+    expect(await db.expense.count({ where: { staffMemberId: staffId } })).toBe(
+      0,
+    );
+
+    // Reactivation resumes today: the paused week is not backfilled.
+    await request(server)
+      .patch(`/staff/${staffId}/status`)
+      .send({ status: 'ACTIVE' })
+      .expect(200);
+    const resumed = await db.staffSalaryProfile.findUniqueOrThrow({
+      where: { staffMemberId: staffId },
+    });
+    expect(resumed.nextPaymentDate).toEqual(day);
     await request(server)
       .post('/internal/staff-salary/run')
       .set('x-zomaal-scheduler-secret', secret)
       .expect(200);
-    const paid = await db.staffSalaryPayment.findMany({
+    const after = await db.staffSalaryPayment.findMany({
       where: { staffMemberId: staffId },
+      orderBy: { paymentDate: 'asc' },
     });
-    expect(paid).toHaveLength(1);
-    expect(paid[0].status).toBe('PENDING');
+    expect(after.map((p) => p.paymentDate)).toEqual([pausedDue, day]);
+    expect(after[1].status).toBe('PAID');
     expect(await db.expense.count({ where: { staffMemberId: staffId } })).toBe(
-      0,
+      1,
     );
   });
 });

@@ -39,4 +39,37 @@ describe('AccessController', () => {
     expect(allKeys).toEqual(expect.arrayContaining(ALL_PERMISSIONS));
     expect(allKeys).toHaveLength(ALL_PERMISSIONS.length);
   });
+
+  it('labels every module and permission in Staff Details order', () => {
+    const controller = new AccessController({} as StoreAccessService);
+    const { modules } = controller.catalogue();
+
+    expect(modules.map((m) => m.label)).toEqual([
+      'Products',
+      'Purchases',
+      'Orders',
+      'Returns',
+      'Expenses',
+      'Integrations',
+      'Risk Center',
+      'Shop',
+      'Advertisement',
+      'Home & Analytics',
+    ]);
+    for (const m of modules) {
+      expect(m.description.length).toBeGreaterThan(0);
+      expect(m.permissionDetails.map((d) => d.key)).toEqual(m.permissions);
+      for (const d of m.permissionDetails) {
+        expect(d.label.length).toBeGreaterThan(0);
+        expect(d.description.length).toBeGreaterThan(0);
+      }
+    }
+    const byModule = Object.fromEntries(modules.map((m) => [m.module, m]));
+    expect(byModule.analytics).toMatchObject({ hidden: true, enforced: true });
+    expect(byModule.integrations).toMatchObject({
+      hidden: false,
+      enforced: false,
+    });
+    expect(modules.some((m) => m.label === 'Billing')).toBe(false);
+  });
 });

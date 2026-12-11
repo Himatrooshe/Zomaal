@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Customer } from '@prisma/client';
+import { Customer, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { deriveCurrentStatus } from '../ecommerce/order-status.util';
 import { OrderEventType } from '../ecommerce/constants/order-event-type';
@@ -17,6 +17,7 @@ import {
 } from './dto/blacklist.dto';
 import { customerPhoneIdentity } from './customer-phone.util';
 import { CustomerRiskService } from './customer-risk.service';
+import { BlacklistProtectionService } from './blacklist-protection.service';
 import {
   closestRiskProximity,
   computeRiskDistances,
@@ -61,6 +62,9 @@ const STATUS_LABEL: Record<string, string> = {
   [OrderEventType.CONFIRMATION_FAILED]: 'Confirmation failed',
   [OrderEventType.CONFIRMATION_RESET]: 'Awaiting confirmation',
   [OrderEventType.PARTIALLY_DELIVERED]: 'Partially delivered',
+  [OrderEventType.BLACKLIST_ORDER_HELD]: 'On hold',
+  [OrderEventType.BLACKLIST_ORDER_SENT_ANYWAY]: 'Order placed',
+  [OrderEventType.BLACKLIST_ORDER_CANCELLED]: 'Cancelled',
   [OrderEventType.OTHER]: 'Updated',
   // EcommerceOrderStatus fallback values.
   CANCELLED: 'Cancelled',
@@ -73,6 +77,7 @@ export class CustomersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly risk: CustomerRiskService,
+    private readonly protection: BlacklistProtectionService,
   ) {}
 
   async list(
@@ -83,26 +88,7 @@ export class CustomersService {
     const limit = query.limit ?? 20;
     const settings = await this.risk.getSettings(storeId);
 
-    const search = query.search?.trim();
-    const where = {
-      storeId,
-      ...(search && {
-        OR: [
-          { phone: { contains: search, mode: 'insensitive' as const } },
-          ...(customerPhoneIdentity(search)?.phone !== search
-            ? [
-                {
-                  phone: {
-                    contains: customerPhoneIdentity(search)!.phone,
-                    mode: 'insensitive' as const,
-                  },
-                },
-              ]
-            : []),
-          { name: { contains: search, mode: 'insensitive' as const } },
-        ],
-      }),
-    };
+    const where = customerListWhere(storeId, query.search);
 
     // Total/high-risk counts span every matching customer, not just this
     // page — computed here rather than in SQL so the "is this customer at
@@ -217,27 +203,9 @@ export class CustomersService {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const settings = await this.risk.getSettings(storeId);
-    const trimmedSearch = query.search?.trim();
-    const searchFilter = trimmedSearch
-      ? {
-          OR: [
-            {
-              phone: { contains: trimmedSearch, mode: 'insensitive' as const },
-            },
-            ...(customerPhoneIdentity(trimmedSearch)?.phone !== trimmedSearch
-              ? [
-                  {
-                    phone: {
-                      contains: customerPhoneIdentity(trimmedSearch)!.phone,
-                      mode: 'insensitive' as const,
-                    },
-                  },
-                ]
-              : []),
-            { name: { contains: trimmedSearch, mode: 'insensitive' as const } },
-          ],
-        }
-      : {};
+    const searchFilter: Prisma.CustomerWhereInput = {
+      OR: customerListWhere(storeId, query.search).OR,
+    };
 
     // blacklistedCustomers is a real paginated list — page/limit apply to
     // it, and totalBlacklisted (unpaginated) is its true count.
@@ -251,8 +219,8 @@ export class CustomersService {
     // capped again to a sane display size. This matches the mockup itself,
     // which shows At Risk Customers as a short watchlist with no
     // pagination control, not a full paged table.
-    const [totalBlacklisted, blacklisted, atRiskCandidates] = await Promise.all(
-      [
+    const [totalBlacklisted, blacklisted, atRiskCandidates, orderCounts] =
+      await Promise.all([
         this.prisma.customer.count({
           where: { storeId, isBlacklisted: true, ...searchFilter },
         }),
@@ -267,8 +235,8 @@ export class CustomersService {
           orderBy: { updatedAt: 'desc' },
           take: AT_RISK_SCAN_LIMIT,
         }),
-      ],
-    );
+        this.protection.storeCounts(storeId),
+      ]);
 
     const atRiskCustomers: AtRiskCustomerDto[] = atRiskCandidates
       .map((c) => {
@@ -297,6 +265,8 @@ export class CustomersService {
 
     return {
       totalBlacklisted,
+      ...orderCounts,
+      protectionEnabled: settings.protectionEnabled,
       atRiskCustomers,
       blacklistedCustomers,
       page,
@@ -330,10 +300,34 @@ export class CustomersService {
   ): string {
     if (
       fallbackStatus === 'CANCELLED' ||
-      events.some((e) => e.type === OrderEventType.DUPLICATE_ORDER_CANCELLED)
+      events.some(
+        (e) =>
+          e.type === OrderEventType.DUPLICATE_ORDER_CANCELLED ||
+          e.type === OrderEventType.BLACKLIST_ORDER_CANCELLED,
+      )
     )
       return 'Cancelled';
     const derived = deriveCurrentStatus(events) ?? fallbackStatus;
     return STATUS_LABEL[derived] ?? derived;
   }
+}
+
+/** Customers list scope — shared by the list, the Blacklist screen and CSV export. */
+export function customerListWhere(
+  storeId: string,
+  rawSearch: string | undefined,
+): Prisma.CustomerWhereInput & { storeId: string } {
+  const search = rawSearch?.trim();
+  if (!search) return { storeId };
+  const normalized = customerPhoneIdentity(search)?.phone;
+  return {
+    storeId,
+    OR: [
+      { phone: { contains: search, mode: 'insensitive' } },
+      ...(normalized && normalized !== search
+        ? [{ phone: { contains: normalized, mode: 'insensitive' as const } }]
+        : []),
+      { name: { contains: search, mode: 'insensitive' } },
+    ],
+  };
 }

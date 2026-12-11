@@ -12,6 +12,7 @@ import {
   SalaryFrequency,
   SalaryPaymentMethod,
   SalaryPaymentStatus,
+  StaffStatus,
   type StaffSalaryProfile,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -135,7 +136,14 @@ export class StaffSalaryService {
       ...baseWhere,
       ...displayStatusWhere(query.status, now, query.timezone),
     };
-    const [payments, total] = await Promise.all([
+    const countFor = (status: SalaryPaymentDisplayStatus) =>
+      this.prisma.staffSalaryPayment.count({
+        where: {
+          ...baseWhere,
+          ...displayStatusWhere(status, now, query.timezone),
+        },
+      });
+    const [payments, total, paid, pending, overdue] = await Promise.all([
       this.prisma.staffSalaryPayment.findMany({
         where,
         orderBy: [{ paymentDate: 'desc' }, { id: 'asc' }],
@@ -144,12 +152,16 @@ export class StaffSalaryService {
         include: PAYMENT_INCLUDE,
       }),
       this.prisma.staffSalaryPayment.count({ where }),
+      countFor('PAID'),
+      countFor('PENDING'),
+      countFor('OVERDUE'),
     ]);
     return {
       payments: payments.map((p) => toPaymentResponse(p, now, query.timezone)),
       total,
       page,
       limit,
+      counts: { all: paid + pending + overdue, paid, pending, overdue },
     };
   }
 
@@ -483,7 +495,8 @@ export class StaffSalaryService {
       }[]
     >`SELECT p."staffMemberId", s."storeId"
       FROM "StaffSalaryProfile" p JOIN "StaffMember" s ON s.id = p."staffMemberId"
-      WHERE p."nextPaymentDate"::date <= (CURRENT_TIMESTAMP AT TIME ZONE p.timezone)::date
+      WHERE s.status = 'ACTIVE'
+        AND p."nextPaymentDate"::date <= (CURRENT_TIMESTAMP AT TIME ZONE p.timezone)::date
       ORDER BY p."nextPaymentDate", p."staffMemberId" LIMIT 500`;
     let processed = 0,
       skippedInactive = 0;
@@ -495,6 +508,10 @@ export class StaffSalaryService {
             where: { staffMemberId: candidate.staffMemberId },
             include: { staffMember: { select: { status: true } } },
           });
+          // Deactivated after selection: salary is paused while inactive.
+          // The cursor stays put; reactivation moves it past the pause.
+          if (profile?.staffMember.status === StaffStatus.INACTIVE)
+            return { processed: 0, skippedInactive: 1 };
           const today = calendarDay(new Date(), profile?.timezone ?? 'UTC');
           if (
             !profile?.nextPaymentDate ||
@@ -584,7 +601,7 @@ export class StaffSalaryService {
       to = new Date(Date.UTC(year + 1, 0, 1));
     const payoutFrom = dateInZone(`${year}-01-01`, timezone);
     const payoutTo = dateInZone(`${year + 1}-01-01`, timezone);
-    const [payments, profile] = await Promise.all([
+    const [payments, profile, staff] = await Promise.all([
       this.prisma.staffSalaryPayment.findMany({
         where: {
           staffMemberId: staffId,
@@ -596,6 +613,10 @@ export class StaffSalaryService {
       }),
       this.prisma.staffSalaryProfile.findUnique({
         where: { staffMemberId: staffId },
+      }),
+      this.prisma.staffMember.findUnique({
+        where: { id: staffId },
+        select: { status: true },
       }),
     ]);
     let paid = new Prisma.Decimal(0),
@@ -622,7 +643,9 @@ export class StaffSalaryService {
         count++;
       }
     }
-    if (profile?.nextPaymentDate) {
+    // Salary is paused while inactive, so there is nothing to forecast.
+    // Recorded and outstanding payments above still count.
+    if (profile?.nextPaymentDate && staff?.status !== StaffStatus.INACTIVE) {
       let date = salaryDay(profile.nextPaymentDate);
       // Skip to requested year without iterating decades of daily occurrences.
       if (date < from && profile.frequency !== SalaryFrequency.MONTHLY) {
@@ -671,6 +694,32 @@ export async function lockStaff(
     { id: string }[]
   >`SELECT "id" FROM "StaffMember" WHERE "id" = ${staffId} AND "storeId" = ${storeId} FOR UPDATE`;
   if (!rows.length) throw new NotFoundException('Staff member not found');
+}
+
+/**
+ * Salary is paused while a staff member is inactive. On reactivation, move a
+ * past-due schedule cursor to the first occurrence on or after today (in the
+ * profile's timezone) so the paused period is not backfilled. Call inside the
+ * transaction that holds the staff row lock.
+ */
+export async function resumeSalarySchedule(
+  tx: Prisma.TransactionClient,
+  staffMemberId: string,
+  now = new Date(),
+): Promise<void> {
+  const profile = await tx.staffSalaryProfile.findUnique({
+    where: { staffMemberId },
+  });
+  if (!profile?.nextPaymentDate) return;
+  const today = calendarDay(now, profile.timezone);
+  let date = salaryDay(profile.nextPaymentDate);
+  if (date >= today) return;
+  const anchorDay = profile.startDate.getUTCDate();
+  while (date < today) date = advance(date, profile.frequency, anchorDay);
+  await tx.staffSalaryProfile.update({
+    where: { id: profile.id },
+    data: { nextPaymentDate: date },
+  });
 }
 
 export function salaryProfileData(

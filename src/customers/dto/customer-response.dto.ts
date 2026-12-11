@@ -17,11 +17,11 @@ export class CustomerOrderHistoryItemDto {
   @ApiProperty({ example: '550e8400-e29b-41d4-a716-446655440000' })
   orderId!: string;
 
-  @ApiProperty({ example: '#12345', nullable: true, type: String })
+  @ApiProperty({ example: '#1001', nullable: true, type: String })
   orderName!: string | null;
 
   @ApiProperty({
-    example: 'Wireless Headphones',
+    example: 'Product name',
     nullable: true,
     type: String,
     description:
@@ -40,14 +40,14 @@ export class CustomerSummaryDto {
   @ApiProperty({ example: '550e8400-e29b-41d4-a716-446655440001' })
   id!: string;
 
-  @ApiProperty({ example: '+8801400715037' })
+  @ApiProperty({ example: '+212600000000' })
   phone!: string;
 
-  @ApiProperty({ example: 'Alex Sansioun', nullable: true, type: String })
+  @ApiProperty({ example: 'Customer name', nullable: true, type: String })
   name!: string | null;
 
   @ApiProperty({
-    example: '123 Main Street, Apt 4B, New York, NY 10001',
+    example: 'Street address, City',
     nullable: true,
     type: String,
   })
@@ -82,7 +82,7 @@ export class CustomerDetailResponseDto {
   @ApiProperty({ example: '01400715037' })
   phone!: string;
 
-  @ApiProperty({ example: 'Ahamed Rifat', nullable: true, type: String })
+  @ApiProperty({ example: 'Customer name', nullable: true, type: String })
   name!: string | null;
 
   @ApiProperty({

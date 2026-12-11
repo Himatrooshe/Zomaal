@@ -26,6 +26,7 @@ import { PermissionGuard } from '../src/access/permission.guard';
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { GLOBAL_VALIDATION_PIPE_OPTIONS } from '../src/common/validation-pipe.options';
 import { CustomerRiskService } from '../src/customers/customer-risk.service';
+import { BlacklistProtectionService } from '../src/customers/blacklist-protection.service';
 import { EcommerceService } from '../src/ecommerce/ecommerce.service';
 import { EcommerceOrderFinancialService } from '../src/ecommerce/ecommerce-order-financial.service';
 import { OrderStockService } from '../src/ecommerce/order-stock.service';
@@ -135,6 +136,10 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
         raise: jest.fn().mockResolvedValue(undefined),
       } as never,
       {} as never,
+      new BlacklistProtectionService(prisma, {
+        raise: jest.fn().mockResolvedValue(undefined),
+        resolve: jest.fn().mockResolvedValue(0),
+      } as never),
     );
     ecommerce = new EcommerceService(
       prisma,

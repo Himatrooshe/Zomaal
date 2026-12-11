@@ -18,6 +18,7 @@ import {
 } from '../access/store-access.service';
 import {
   lockStaff,
+  resumeSalarySchedule,
   salaryProfileData,
   toProfileResponse,
 } from './staff-salary.service';
@@ -220,6 +221,9 @@ export class StaffService {
     try {
       const updated = await this.prisma.$transaction(async (tx) => {
         await lockStaff(tx, storeId, staffId);
+        // Before reading the profile, so an unchanged start date keeps the
+        // resumed cursor rather than the paused one.
+        await resumeSalaryIfReactivated(tx, staffId, dto.status);
         const currentProfile = dto.salary
           ? await tx.staffSalaryProfile.findUnique({
               where: { staffMemberId: staffId },
@@ -274,6 +278,7 @@ export class StaffService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await lockStaff(tx, storeId, staffId);
+      await resumeSalaryIfReactivated(tx, staffId, status);
       return tx.staffMember.update({
         where: { id: staffId },
         data: { status },
@@ -344,4 +349,19 @@ function toStaffDetailResponse(staff: StaffWithDetail): StaffDetailResponseDto {
       ? toProfileResponse(staff.salaryProfile)
       : null,
   };
+}
+
+/** Inactive -> active: skip salary occurrences that fell due while paused. */
+async function resumeSalaryIfReactivated(
+  tx: Prisma.TransactionClient,
+  staffId: string,
+  next: StaffStatus | null | undefined,
+): Promise<void> {
+  if (next !== StaffStatus.ACTIVE) return;
+  const current = await tx.staffMember.findUnique({
+    where: { id: staffId },
+    select: { status: true },
+  });
+  if (current?.status === StaffStatus.INACTIVE)
+    await resumeSalarySchedule(tx, staffId);
 }

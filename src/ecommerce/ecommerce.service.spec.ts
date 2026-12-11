@@ -109,6 +109,7 @@ describe('EcommerceService', () => {
         update: jest.fn().mockResolvedValue({}),
       },
       $queryRaw: jest.fn().mockResolvedValue([]),
+      blacklistedOrder: { findUnique: jest.fn().mockResolvedValue(null) },
       ecommerceOrderDispatch: {
         create: jest.fn().mockResolvedValue({}),
         update: jest.fn().mockResolvedValue({ status: 'DISPATCHED' }),
@@ -162,7 +163,7 @@ describe('EcommerceService', () => {
       shipping as any,
       orderStock as any,
       {} as any,
-      {} as any,
+      { ensureBlacklistFlag: jest.fn().mockResolvedValue(undefined) } as any,
       {
         require: jest.fn(),
         requireOwner: jest.fn(),
