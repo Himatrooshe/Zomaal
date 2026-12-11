@@ -62,6 +62,9 @@ function build() {
   const storeAccess = {
     requireStore: jest.fn().mockResolvedValue({ id: 'store-1' }),
   };
+  const businesses = {
+    recordGrant: jest.fn().mockResolvedValue({ id: 'business-1' }),
+  };
   const service = new GoogleAdsAuthService(
     prisma as never,
     config as never,
@@ -69,8 +72,9 @@ function build() {
     encryption as never,
     connections as never,
     storeAccess as never,
+    businesses as never,
   );
-  return { service, prisma, googleApi, encryption, connections };
+  return { service, prisma, googleApi, encryption, connections, businesses };
 }
 
 function validState(ctx: ReturnType<typeof build>) {
@@ -145,7 +149,7 @@ describe('GoogleAdsAuthService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it('stores one encrypted connection per enabled advertiser, skipping managers', async () => {
+    it('records the grant with enabled advertisers grouped under the login, skipping managers', async () => {
       const ctx = build();
       validState(ctx);
       ctx.googleApi.listAccessibleCustomerIds.mockResolvedValue([
@@ -161,22 +165,28 @@ describe('GoogleAdsAuthService', () => {
             : advertiser(id),
       );
 
-      const { connections } = await ctx.service.complete({
+      const result = await ctx.service.complete({
         state: STATE,
         code: 'c',
       });
 
-      expect(connections.map((c) => c.externalAdvertiserId)).toEqual(['111']);
-      const upsert = ctx.prisma.adsConnection.upsert.mock.calls[0] as [
-        { create: Record<string, unknown> },
-      ];
-      expect(upsert[0].create).toMatchObject({
-        platform: 'GOOGLE',
-        status: AdsConnectionStatus.ACTIVE,
-        currency: 'MAD',
-        encryptedAccessToken: 'enc(at|ads:GOOGLE:111:access-token)',
-        encryptedRefreshToken: 'enc(rt|ads:GOOGLE:111:refresh-token)',
-      });
+      expect(result).toEqual({ businessAccount: { id: 'business-1' } });
+      // The Google login is one business holding its advertiser accounts;
+      // nothing is imported until the merchant picks ad accounts.
+      expect(ctx.prisma.adsConnection.upsert).not.toHaveBeenCalled();
+      const [storeId, platform, grant, businesses] = ctx.businesses.recordGrant
+        .mock.calls[0] as [string, string, Record<string, unknown>, unknown];
+      expect(storeId).toBe('store-1');
+      expect(platform).toBe('GOOGLE');
+      expect(grant).toMatchObject({ accessToken: 'at', refreshToken: 'rt' });
+      expect(businesses).toEqual([
+        {
+          id: 'LOGIN',
+          name: null,
+          kind: 'LOGIN',
+          adAccounts: [expect.objectContaining({ id: '111', currency: 'MAD' })],
+        },
+      ]);
     });
 
     it('explains when only manager accounts are accessible', async () => {

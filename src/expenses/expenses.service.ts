@@ -30,6 +30,7 @@ import {
   isUniqueConstraintError,
 } from '../common/prisma-errors.util';
 import { calculateTrend, lastNMonthKeys } from '../common/trend.util';
+import { compare, previousPeriod } from '../ecommerce/home-insights.util';
 import {
   CreateExpenseCategoryDto,
   ExpenseCategoryResponseDto,
@@ -355,8 +356,22 @@ export class ExpensesService {
     );
     totalAmount = totalAmount.plus(adSpend.spend).plus(shipping.total);
 
+    const previousRange = previousExpensePeriod(query);
+    const previousTotal = previousRange
+      ? await this.periodTotal(store, previousRange)
+      : null;
+
     return {
       currency: store.baseCurrency,
+      previousPeriod:
+        previousRange && previousTotal
+          ? {
+              dateFrom: previousRange.dateFrom,
+              dateTo: previousRange.dateTo,
+              totalAmount: previousTotal.toFixed(2),
+            }
+          : null,
+      change: previousTotal ? compare(totalAmount, previousTotal, false) : null,
       byCategory: [...categories.values()]
         .sort((a, b) => a.categoryId.localeCompare(b.categoryId))
         .map((category) => ({ ...category, total: category.total.toFixed(2) })),
@@ -368,6 +383,24 @@ export class ExpensesService {
       unconvertedAdSpend: toUnconvertedDto(adSpend.unconverted),
       unconvertedShippingCosts: toUnconvertedDto(shipping.unconverted),
     };
+  }
+
+  /** Same total as `summary.totalAmount`, for a comparison period. */
+  private async periodTotal(
+    store: Awaited<ReturnType<ExpensesService['requireStore']>>,
+    range: { dateFrom: string; dateTo: string; timezone?: string },
+  ): Promise<Prisma.Decimal> {
+    const [recorded, adSpend, shipping] = await Promise.all([
+      this.prisma.expense.aggregate({
+        where: { storeId: store.id, spentAt: expenseDateWhere(range) },
+        _sum: { amount: true },
+      }),
+      this.adsSpend.getTotals(store, toAdSpendRange(range)),
+      this.courierCosts.getTotals(store, range),
+    ]);
+    return new Prisma.Decimal(recorded._sum.amount ?? 0)
+      .plus(adSpend.spend)
+      .plus(shipping.total);
   }
 
   /** Ad spend breakdown by platform and account (the "Ad spend" category). */
@@ -735,6 +768,29 @@ function isSystemManagedGroup(group: ExpenseGroup): boolean {
 }
 
 // Ad spend is stored per day, so date-times are widened to whole days.
+/**
+ * The same number of calendar days right before `dateFrom` (Home's rule).
+ * Null for All time and for date-time bounds, which have no calendar length.
+ */
+function previousExpensePeriod(query: {
+  dateFrom?: string;
+  dateTo?: string;
+  timezone?: string;
+}): { dateFrom: string; dateTo: string; timezone: string } | null {
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (!query.dateFrom || !day.test(query.dateFrom)) return null;
+  if (query.dateTo && !day.test(query.dateTo)) return null;
+  const timezone = query.timezone ?? 'UTC';
+  const previous = previousPeriod({
+    from: query.dateFrom,
+    to: query.dateTo ?? null,
+    timezone,
+  });
+  return previous
+    ? { dateFrom: previous.from, dateTo: previous.to, timezone }
+    : null;
+}
+
 function toAdSpendRange(query: { dateFrom?: string; dateTo?: string }) {
   return {
     from: query.dateFrom ? query.dateFrom.slice(0, 10) : null,

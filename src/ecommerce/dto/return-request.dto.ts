@@ -55,7 +55,8 @@ export type ReturnListFilter = (typeof RETURN_LIST_FILTERS)[number];
 export class ReturnCourierStatusDto {
   @ApiProperty({
     example: 'SENDIT',
-    description: 'SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS or AMEEX.',
+    description:
+      'SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS, AMEEX, OLIVRAISON or CATHEDIS.',
   })
   courier: string;
 

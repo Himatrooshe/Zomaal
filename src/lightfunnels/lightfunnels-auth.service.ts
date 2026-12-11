@@ -20,6 +20,10 @@ import { LightfunnelsConnectionService } from './lightfunnels-connection.service
 import { lightfunnelsAccessTokenContext } from './lightfunnels-token-context';
 import { LightfunnelsTokenEncryptionService } from './lightfunnels-token-encryption.service';
 import { StoreAccessService } from '../access/store-access.service';
+import {
+  assertOneAccountPerPlatform,
+  platformConnectFailureReason,
+} from '../ecommerce/platform-account-rule';
 
 @Injectable()
 export class LightfunnelsAuthService {
@@ -163,6 +167,11 @@ export class LightfunnelsAuthService {
         const accountChanged =
           existingConnection !== null &&
           existingConnection.externalAccountId !== account.accountId;
+        assertOneAccountPerPlatform(
+          existingConnection,
+          account.accountId,
+          EcommercePlatform.LIGHTFUNNELS,
+        );
         if (accountChanged) {
           await transaction.ecommerceOrder.deleteMany({
             where: { connectionId: existingConnection.id },
@@ -255,8 +264,16 @@ export class LightfunnelsAuthService {
     );
   }
 
-  getFailureRedirectUrl(): string | null {
-    return this.redirectUrl('LIGHTFUNNELS_AUTH_FAILURE_REDIRECT_URL', 'failed');
+  getFailureRedirectUrl(error?: unknown): string | null {
+    const url = this.redirectUrl(
+      'LIGHTFUNNELS_AUTH_FAILURE_REDIRECT_URL',
+      'failed',
+    );
+    const reason = platformConnectFailureReason(error);
+    if (!url || !reason) return url;
+    const withReason = new URL(url);
+    withReason.searchParams.set('reason', reason);
+    return withReason.toString();
   }
 
   private redirectUrl(key: string, status: string): string | null {

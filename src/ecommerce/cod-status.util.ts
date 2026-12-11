@@ -89,6 +89,8 @@ export async function refreshCodStatus(
             select: { normalizedStatus: true, situation: true },
           },
           ozoneExpressShipment: { select: { normalizedStatus: true } },
+          olivraisonShipment: { select: { normalizedStatus: true } },
+          cathedisShipment: { select: { normalizedStatus: true } },
         },
       },
     },
@@ -104,6 +106,8 @@ export async function refreshCodStatus(
     dispatch?.quickLivraisonShipment ??
     dispatch?.forceLogShipment ??
     dispatch?.ozoneExpressShipment ??
+    dispatch?.olivraisonShipment ??
+    dispatch?.cathedisShipment ??
     null;
   const next = nextCodStatus({
     current: order.codStatus,

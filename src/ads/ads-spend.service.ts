@@ -66,9 +66,10 @@ interface MonthRow {
 }
 
 // Ad spend is read live from synced snapshots, never copied into Expense
-// rows: platforms revise recent days, and a copy would drift. Only tracked
-// (selected) campaigns count toward a store's spend. Disconnected accounts
-// keep their history, because that money was really spent. Spend in another
+// rows: platforms revise recent days, and a copy would drift. Only selected
+// campaigns are synced, so only they create snapshots. Removing a campaign
+// or disconnecting an account stops the sync but keeps the history already
+// synced, because that money was really spent. Spend in another
 // currency is converted at the rate of the day it was spent, so past totals
 // do not move with today's exchange rate.
 @Injectable()
@@ -105,7 +106,6 @@ export class AdsSpendService {
       INNER JOIN "AdsCampaign" cp ON cp."id" = s."campaignId"
       INNER JOIN "AdsConnection" c ON c."id" = cp."connectionId"
       WHERE c."storeId" = ${store.id}
-        AND cp."tracked" = true
         ${dateFilter(range)}
       GROUP BY c."id", c."platform", c."displayName", s."currency", "day"
       ORDER BY c."platform", c."displayName", s."currency", "day"
@@ -223,7 +223,6 @@ export class AdsSpendService {
       INNER JOIN "AdsCampaign" cp ON cp."id" = s."campaignId"
       INNER JOIN "AdsConnection" c ON c."id" = cp."connectionId"
       WHERE c."storeId" = ${store.id}
-        AND cp."tracked" = true
         AND s."date" >= ${calendarFrom ?? since.toISOString().slice(0, 10)}::date
       GROUP BY "month", "day", s."currency"
     `);

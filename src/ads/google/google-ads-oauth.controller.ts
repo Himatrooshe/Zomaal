@@ -18,7 +18,7 @@ import {
 } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ApiErrorDto } from '../../common/dto/api-error.dto';
-import { GoogleAdsAuthCompleteResponseDto } from '../dto/google-ads.dto';
+import { AdsAuthCompleteResponseDto } from '../dto/ads-business.dto';
 import { GoogleAdsAuthService } from './google-ads-auth.service';
 
 @ApiTags('Ads — Google OAuth')
@@ -33,7 +33,8 @@ export class GoogleAdsOAuthController {
     summary: 'Complete Google Ads OAuth authorization',
     description:
       'Public browser callback invoked by Google. Consumes the single-use state, exchanges the ' +
-      'code, and stores one AdsConnection per accessible advertiser account. Do not add a Zomaal bearer token.',
+      'code, and saves the grant on the store business account for this platform ' +
+      '(selected automatically when the login has one business). Do not add a Zomaal bearer token.',
   })
   @ApiQuery({ name: 'code', required: false, type: String })
   @ApiQuery({ name: 'state', required: true, type: String })
@@ -41,7 +42,7 @@ export class GoogleAdsOAuthController {
   @ApiOkResponse({
     description:
       'Connection result when no frontend success redirect is configured.',
-    type: GoogleAdsAuthCompleteResponseDto,
+    type: AdsAuthCompleteResponseDto,
   })
   @ApiFoundResponse({
     description:

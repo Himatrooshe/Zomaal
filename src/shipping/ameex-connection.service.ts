@@ -18,7 +18,7 @@ export class AmeexConnectionService {
     private readonly client: AmeexClient,
   ) {}
 
-  async connect(userId: string, payload: ConnectAmeexDto) {
+  async connect(storeId: string, payload: ConnectAmeexDto) {
     const credentials = {
       apiId: payload.apiId.trim(),
       apiKey: payload.apiKey.trim(),
@@ -28,9 +28,9 @@ export class AmeexConnectionService {
     }
     await this.client.checkConnection(credentials);
     const connection = await this.prisma.ameexConnection.upsert({
-      where: { userId },
+      where: { storeId },
       create: {
-        userId,
+        storeId,
         encryptedApiId: this.encrypt(credentials.apiId),
         encryptedApiKey: this.encrypt(credentials.apiKey),
       },
@@ -43,9 +43,9 @@ export class AmeexConnectionService {
     return this.toStatus(connection.connectedAt);
   }
 
-  async getStatus(userId: string) {
+  async getStatus(storeId: string) {
     const connection = await this.prisma.ameexConnection.findUnique({
-      where: { userId },
+      where: { storeId },
       select: { connectedAt: true, lastSyncedAt: true, lastSyncError: true },
     });
     if (!connection) {
@@ -64,8 +64,8 @@ export class AmeexConnectionService {
     };
   }
 
-  async disconnect(userId: string) {
-    await this.prisma.ameexConnection.deleteMany({ where: { userId } });
+  async disconnect(storeId: string) {
+    await this.prisma.ameexConnection.deleteMany({ where: { storeId } });
     return {
       connected: false,
       companyCode: 'ameex' as const,
@@ -75,9 +75,9 @@ export class AmeexConnectionService {
     };
   }
 
-  async getCredentials(userId: string): Promise<AmeexCredentials> {
+  async getCredentials(storeId: string): Promise<AmeexCredentials> {
     const value = await this.prisma.ameexConnection.findUnique({
-      where: { userId },
+      where: { storeId },
       select: { encryptedApiId: true, encryptedApiKey: true },
     });
     if (!value) {
@@ -91,9 +91,13 @@ export class AmeexConnectionService {
     };
   }
 
-  async updateSyncHealth(userId: string, syncedAt: Date, error: string | null) {
+  async updateSyncHealth(
+    storeId: string,
+    syncedAt: Date,
+    error: string | null,
+  ) {
     await this.prisma.ameexConnection.updateMany({
-      where: { userId },
+      where: { storeId },
       data: { lastSyncedAt: syncedAt, lastSyncError: error },
     });
   }

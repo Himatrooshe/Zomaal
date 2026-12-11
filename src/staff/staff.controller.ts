@@ -156,7 +156,7 @@ export class StaffController {
   @ApiOperation({
     summary: 'Deactivate or reactivate a staff member',
     description:
-      'Removal is deactivate-only — staff members are never deleted.',
+      'Removal is deactivate-only — staff members are never deleted. Inactive staff cannot sign in or access the store, and their scheduled salary is paused: no new salary records or expenses are created while inactive. Existing records and history stay. On reactivation the schedule resumes at the next due date on or after today; the inactive period is not backfilled.',
   })
   @ApiParam({ name: 'staffId', format: 'uuid' })
   @ApiOkResponse({ type: StaffDetailResponseDto })

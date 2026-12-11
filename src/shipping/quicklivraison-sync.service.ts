@@ -18,16 +18,16 @@ export class QuickLivraisonSyncService {
     private readonly configService: ConfigService,
   ) {}
 
-  async sync(userId: string) {
+  async sync(storeId: string) {
     try {
-      const apiKey = await this.connection.getApiKey(userId);
+      const apiKey = await this.connection.getApiKey(storeId);
       const response = await this.client.listDeliveries(apiKey);
       const result = await this.shipments.reconcileProviderDeliveries(
-        userId,
+        storeId,
         response,
       );
       const syncedAt = new Date();
-      await this.connection.updateSyncHealth(userId, syncedAt, null);
+      await this.connection.updateSyncHealth(storeId, syncedAt, null);
 
       return {
         success: true,
@@ -37,7 +37,7 @@ export class QuickLivraisonSyncService {
       };
     } catch (error) {
       await this.connection.updateSyncHealth(
-        userId,
+        storeId,
         null,
         safeErrorMessage(error),
       );
@@ -71,7 +71,7 @@ export class QuickLivraisonSyncService {
           { lastSyncError: { not: null } },
         ],
       },
-      select: { id: true, userId: true },
+      select: { id: true, storeId: true },
       orderBy: [{ lastSyncedAt: 'asc' }, { connectedAt: 'asc' }],
       take: maxConnections,
     });
@@ -88,7 +88,7 @@ export class QuickLivraisonSyncService {
         const connection = connections[nextIndex++];
         if (!connection) return;
         try {
-          const result = await this.sync(connection.userId);
+          const result = await this.sync(connection.storeId);
           succeededConnections += 1;
           processedShipments += result.processed;
         } catch (error) {

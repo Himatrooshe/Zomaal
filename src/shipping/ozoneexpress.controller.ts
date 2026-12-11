@@ -27,9 +27,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { ApiErrorDto } from '../common/dto/api-error.dto';
 import {
   ConnectOzoneExpressDto,
@@ -50,12 +48,19 @@ import {
 import { OzoneExpressOverviewQueryDto } from './dto/ozoneexpress-overview-query.dto';
 import { OzoneExpressOverviewResponseDto } from './dto/ozoneexpress-overview-response.dto';
 import { ShippingService } from './shipping.service';
+import { PermissionGuard } from '../access/permission.guard';
+import { RequirePermission } from '../access/require-permission.decorator';
+import { PERMISSIONS } from '../access/permissions';
+import { CurrentStoreAccess } from '../access/current-store-access.decorator';
+import type { StoreAccess } from '../access/store-access.service';
+import { assertCanManageCouriers } from './courier-access';
 
 @ApiTags('Shipping - OzoneExpress')
 @ApiBearerAuth()
 @ApiConsumes('application/json')
 @ApiProduces('application/json')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionGuard)
+@RequirePermission(PERMISSIONS.ORDERS_VIEW)
 @Controller('shipping/ozoneexpress')
 @ApiUnauthorizedResponse({
   description: 'Missing or invalid Zomaal bearer token.',
@@ -69,19 +74,20 @@ export class OzoneExpressController {
     summary: 'Check OzoneExpress account connection',
     operationId: 'getOzoneExpressConnectionStatus',
     description:
-      'Requires `Authorization: Bearer <accessToken>`. Returns whether the authenticated Zomaal user has stored OzoneExpress credentials. This status check does not call OzoneExpress and never returns the customer ID or API key.',
+      'Requires `Authorization: Bearer <accessToken>`. Returns whether the active Zomaal store has stored OzoneExpress credentials. This status check does not call OzoneExpress and never returns the customer ID or API key.',
   })
   @ApiOkResponse({
-    description: 'Current user OzoneExpress connection status.',
+    description: 'Current store OzoneExpress connection status.',
     type: OzoneExpressConnectionStatusDto,
   })
-  checkConnection(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.checkOzoneExpressConnection(user.userId);
+  checkConnection(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.checkOzoneExpressConnection(access.storeId);
   }
 
   @Post('connection')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
-    summary: "Connect or replace the current user's OzoneExpress account",
+    summary: "Connect or replace the active store's OzoneExpress account",
     operationId: 'connectOzoneExpressAccount',
     description:
       'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Validates the customer ID and API key using the read-only parcel-info endpoint, then encrypts and stores both values. Reconnecting replaces the previous credentials. Credentials are never returned.',
@@ -89,7 +95,7 @@ export class OzoneExpressController {
   @ApiBody({
     type: ConnectOzoneExpressDto,
     description:
-      'OzoneExpress customer identifier and API key to validate and store for the authenticated user.',
+      'OzoneExpress customer identifier and API key to validate and store for the active store.',
     examples: {
       accountCredentials: {
         summary: 'OzoneExpress account credentials',
@@ -122,33 +128,37 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   connect(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: ConnectOzoneExpressDto,
   ) {
-    return this.shippingService.connectOzoneExpress(user.userId, payload);
+    assertCanManageCouriers(access);
+    return this.shippingService.connectOzoneExpress(access.storeId, payload);
   }
 
   @Delete('connection')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
-    summary: "Disconnect the current user's OzoneExpress account",
+    summary: "Disconnect the active store's OzoneExpress account",
     operationId: 'disconnectOzoneExpressAccount',
     description:
-      'Requires `Authorization: Bearer <accessToken>`. Deletes the encrypted customer ID and API key stored for the authenticated user. This operation is idempotent: disconnecting an already disconnected account still succeeds.',
+      'Requires `Authorization: Bearer <accessToken>`. Deletes the encrypted customer ID and API key stored for the active store. This operation is idempotent: disconnecting an already disconnected account still succeeds.',
   })
   @ApiOkResponse({
     description: 'OzoneExpress account disconnected.',
     type: OzoneExpressConnectionStatusDto,
   })
-  disconnect(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.disconnectOzoneExpress(user.userId);
+  disconnect(@CurrentStoreAccess() access: StoreAccess) {
+    assertCanManageCouriers(access);
+    return this.shippingService.disconnectOzoneExpress(access.storeId);
   }
 
   @Post('parcels')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Add an OzoneExpress parcel',
     operationId: 'createOzoneExpressParcel',
     description:
-      'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. The authenticated user must connect OzoneExpress first. Zomaal maps this JSON payload to the provider field names and injects the stored credentials server-side.',
+      'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. The active store must connect OzoneExpress first. Zomaal maps this JSON payload to the provider field names and injects the stored credentials server-side.',
   })
   @ApiBody({
     type: OzoneExpressParcelDto,
@@ -214,7 +224,7 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   @ApiConflictResponse({
-    description: 'The current user has not connected an OzoneExpress account.',
+    description: 'The active store has not connected an OzoneExpress account.',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -228,10 +238,10 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   addParcel(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: OzoneExpressParcelDto,
   ) {
-    return this.shippingService.addOzoneExpressParcel(user.userId, payload);
+    return this.shippingService.addOzoneExpressParcel(access.storeId, payload);
   }
 
   @Get('shipments')
@@ -239,7 +249,7 @@ export class OzoneExpressController {
     summary: 'List locally stored OzoneExpress shipments',
     operationId: 'listStoredOzoneExpressShipments',
     description:
-      'Returns user-scoped local parcels with backend pagination, search, and normalized-status filtering.',
+      'Returns store-scoped local parcels with backend pagination, search, and normalized-status filtering.',
   })
   @ApiOkResponse({
     description: 'Paginated normalized OzoneExpress shipments.',
@@ -251,13 +261,17 @@ export class OzoneExpressController {
     },
   })
   listStoredShipments(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: OzoneExpressShipmentQueryDto,
   ) {
-    return this.shippingService.listOzoneExpressShipments(user.userId, query);
+    return this.shippingService.listOzoneExpressShipments(
+      access.storeId,
+      query,
+    );
   }
 
   @Post('shipments/sync')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Refresh locally known OzoneExpress shipments',
@@ -268,10 +282,13 @@ export class OzoneExpressController {
     schema: { type: 'object', additionalProperties: true },
   })
   syncShipments(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: OzoneExpressSyncQueryDto,
   ) {
-    return this.shippingService.syncOzoneExpressShipments(user.userId, query);
+    return this.shippingService.syncOzoneExpressShipments(
+      access.storeId,
+      query,
+    );
   }
 
   @Get('overview')
@@ -284,13 +301,14 @@ export class OzoneExpressController {
     type: OzoneExpressOverviewResponseDto,
   })
   getOverview(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: OzoneExpressOverviewQueryDto,
   ) {
-    return this.shippingService.getOzoneExpressOverview(user.userId, query);
+    return this.shippingService.getOzoneExpressOverview(access.storeId, query);
   }
 
   @Post('shipments/:trackingNumber/refresh')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Refresh or import one OzoneExpress shipment',
@@ -303,11 +321,11 @@ export class OzoneExpressController {
     schema: { type: 'object', additionalProperties: true },
   })
   refreshShipment(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('trackingNumber') trackingNumber: string,
   ) {
     return this.shippingService.refreshOzoneExpressShipment(
-      user.userId,
+      access.storeId,
       trackingNumber,
     );
   }
@@ -326,11 +344,11 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   getTimeline(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('trackingNumber') trackingNumber: string,
   ) {
     return this.shippingService.getOzoneExpressTimeline(
-      user.userId,
+      access.storeId,
       trackingNumber,
     );
   }
@@ -349,11 +367,11 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   getStoredShipment(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('trackingNumber') trackingNumber: string,
   ) {
     return this.shippingService.getOzoneExpressShipment(
-      user.userId,
+      access.storeId,
       trackingNumber,
     );
   }
@@ -396,7 +414,7 @@ export class OzoneExpressController {
     },
   })
   @ApiConflictResponse({
-    description: 'The current user has not connected an OzoneExpress account.',
+    description: 'The active store has not connected an OzoneExpress account.',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -410,11 +428,11 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   getParcelInfo(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('trackingNumber') trackingNumber: string,
   ) {
     return this.shippingService.getOzoneExpressParcelInfo(
-      user.userId,
+      access.storeId,
       trackingNumber,
     );
   }
@@ -424,7 +442,7 @@ export class OzoneExpressController {
     summary: 'Track one or more OzoneExpress parcels',
     operationId: 'trackOzoneExpressParcels',
     description:
-      'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Accepts either one provider tracking number or an array. The authenticated user must connect OzoneExpress first.',
+      'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Accepts either one provider tracking number or an array. The active store must connect OzoneExpress first.',
   })
   @ApiBody({
     type: OzoneExpressTrackingDto,
@@ -470,7 +488,7 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   @ApiConflictResponse({
-    description: 'The current user has not connected an OzoneExpress account.',
+    description: 'The active store has not connected an OzoneExpress account.',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -483,16 +501,17 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   track(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: OzoneExpressTrackingDto,
   ) {
     return this.shippingService.trackOzoneExpress(
-      user.userId,
+      access.storeId,
       payload.trackingNumber,
     );
   }
 
   @Post('delivery-notes')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Create an OzoneExpress delivery note',
     operationId: 'createOzoneExpressDeliveryNote',
@@ -519,7 +538,7 @@ export class OzoneExpressController {
     },
   })
   @ApiConflictResponse({
-    description: 'The current user has not connected an OzoneExpress account.',
+    description: 'The active store has not connected an OzoneExpress account.',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -531,11 +550,12 @@ export class OzoneExpressController {
       'OzoneExpress is unreachable or the stored credentials cannot be decrypted.',
     type: ApiErrorDto,
   })
-  createDeliveryNote(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.createOzoneExpressDeliveryNote(user.userId);
+  createDeliveryNote(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.createOzoneExpressDeliveryNote(access.storeId);
   }
 
   @Post('delivery-notes/parcels')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Add parcels to an OzoneExpress delivery note',
     operationId: 'addOzoneExpressParcelsToDeliveryNote',
@@ -581,7 +601,7 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   @ApiConflictResponse({
-    description: 'The current user has not connected an OzoneExpress account.',
+    description: 'The active store has not connected an OzoneExpress account.',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -595,16 +615,17 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   addParcelsToDeliveryNote(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: OzoneExpressDeliveryNoteParcelsDto,
   ) {
     return this.shippingService.addOzoneExpressParcelsToDeliveryNote(
-      user.userId,
+      access.storeId,
       payload,
     );
   }
 
   @Post('delivery-notes/save')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Save an OzoneExpress delivery note',
     operationId: 'saveOzoneExpressDeliveryNote',
@@ -646,7 +667,7 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   @ApiConflictResponse({
-    description: 'The current user has not connected an OzoneExpress account.',
+    description: 'The active store has not connected an OzoneExpress account.',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -660,11 +681,11 @@ export class OzoneExpressController {
     type: ApiErrorDto,
   })
   saveDeliveryNote(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: OzoneExpressDeliveryNoteRefDto,
   ) {
     return this.shippingService.saveOzoneExpressDeliveryNote(
-      user.userId,
+      access.storeId,
       payload.ref,
     );
   }

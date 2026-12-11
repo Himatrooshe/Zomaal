@@ -520,28 +520,31 @@ export class NotificationEvaluatorService {
   }
 
   async courierAlerts(store: StoreRef): Promise<RaiseNotificationInput[]> {
-    // Courier connections belong to the owner's user, not a store, so every
-    // store they own shows the alert.
-    const user = await this.prisma.user.findUnique({
-      where: { id: store.userId },
+    // Courier connections belong to the store.
+    const row = await this.prisma.store.findUnique({
+      where: { id: store.id },
       select: {
         quickLivraisonConnection: { select: { lastSyncError: true } },
         forceLogConnection: { select: { lastSyncError: true } },
         ozoneExpressConnection: { select: { lastSyncError: true } },
         ameexConnection: { select: { lastSyncError: true } },
+        olivraisonConnection: { select: { lastSyncError: true } },
+        cathedisConnection: { select: { lastSyncError: true } },
       },
     });
-    if (!user) return [];
+    if (!row) return [];
 
     const couriers: [
       string,
       string,
       { lastSyncError: string | null } | null,
     ][] = [
-      ['QUICKLIVRAISON', 'QuickLivraison', user.quickLivraisonConnection],
-      ['FORCELOG', 'ForceLog', user.forceLogConnection],
-      ['OZONEEXPRESS', 'OzoneExpress', user.ozoneExpressConnection],
-      ['AMEEX', 'Ameex', user.ameexConnection],
+      ['QUICKLIVRAISON', 'QuickLivraison', row.quickLivraisonConnection],
+      ['FORCELOG', 'ForceLog', row.forceLogConnection],
+      ['OZONEEXPRESS', 'OzoneExpress', row.ozoneExpressConnection],
+      ['AMEEX', 'Ameex', row.ameexConnection],
+      ['OLIVRAISON', 'Olivraison', row.olivraisonConnection],
+      ['CATHEDIS', 'Cathedis', row.cathedisConnection],
     ];
 
     return couriers

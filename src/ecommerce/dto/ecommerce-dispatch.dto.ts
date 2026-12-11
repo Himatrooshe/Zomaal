@@ -6,6 +6,8 @@ export enum ShippingProvider {
   QUICKLIVRAISON = 'QUICKLIVRAISON',
   FORCELOG = 'FORCELOG',
   OZONEEXPRESS = 'OZONEEXPRESS',
+  OLIVRAISON = 'OLIVRAISON',
+  CATHEDIS = 'CATHEDIS',
 }
 
 export class EcommerceDispatchDto {
@@ -18,7 +20,7 @@ export class EcommerceDispatchDto {
 
   @ApiPropertyOptional({
     description:
-      'Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog and OzoneExpress accept destinationCity when the source order city is not the provider city identifier. allowOpen and allowTry are optional booleans.',
+      'Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog, OzoneExpress, Olivraison and Cathedis accept destinationCity when the source order city is not the courier city name. Cathedis also accepts destinationSector (default Autre) and rangeWeight (Entre 1.2 Kg et 5 Kg, Entre 6Kg et 10Kg or Entre 11Kg et 29Kg). allowOpen, allowTry and fragile are optional booleans.',
     example: {
       pickupDistrictId: 1,
       destinationDistrictId: 58,

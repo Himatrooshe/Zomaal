@@ -42,11 +42,11 @@ describe('ShippingProviderService', () => {
   });
   const overview = () => ({
     getOverview: jest.fn().mockResolvedValue({
-      metrics: { totalShipments: 1, averageDeliveryDays: 2 },
+      period: { from: null, to: null, timezone: 'UTC' },
+      metrics: { totalShipments: 1 },
       statusBreakdown: [],
-      performance: [],
       topCities: [],
-      sync: { lastSyncedAt: null, lastSyncError: null },
+      dataUpdatedAt: null,
     }),
   });
 
@@ -83,6 +83,47 @@ describe('ShippingProviderService', () => {
   });
   const ameexOverview = overview();
 
+  // Olivraison and Cathedis share one shipment service and one overview.
+  const newShipments = {
+    list: jest.fn().mockResolvedValue({
+      data: [shipmentValue({ comment: 'Handle carefully' })],
+      pagination: { total: 1, page: 1, limit: 20, totalPages: 1 },
+    }),
+    detail: jest.fn().mockResolvedValue({ ...shipmentValue({}), events: [] }),
+    timeline: jest.fn().mockResolvedValue(timelineValue({})),
+  };
+  const newCourier = () => ({
+    ...connection(),
+    sync: jest.fn().mockResolvedValue({
+      success: true,
+      selected: 1,
+      refreshed: 1,
+      failed: 0,
+      syncedAt: '2026-08-15T02:00:00.000Z',
+    }),
+  });
+  const olivraison = newCourier();
+  const cathedis = newCourier();
+  const shipmentDelegate = () => ({
+    groupBy: jest.fn().mockImplementation((args: { by: string[] }) =>
+      Promise.resolve(
+        args.by.includes('city')
+          ? []
+          : [
+              {
+                normalizedStatus: ShippingShipmentStatus.IN_TRANSIT,
+                _count: { _all: 1 },
+              },
+            ],
+      ),
+    ),
+    findFirst: jest.fn().mockResolvedValue(null),
+  });
+  const prisma = {
+    olivraisonShipment: shipmentDelegate(),
+    cathedisShipment: shipmentDelegate(),
+  };
+
   const service = new ShippingProviderService(
     senditConnection as never,
     senditShipments as never,
@@ -101,14 +142,29 @@ describe('ShippingProviderService', () => {
     ameexConnection as never,
     ameexShipments as never,
     ameexOverview as never,
+    newShipments as never,
+    olivraison as never,
+    cathedis as never,
+    prisma as never,
   );
 
   beforeEach(() => jest.clearAllMocks());
 
+  it('routes Olivraison and Cathedis to their own store-scoped services', async () => {
+    await service.list('store-1', ShippingProvider.CATHEDIS, {});
+    await service.sync('store-1', ShippingProvider.OLIVRAISON, { limit: 10 });
+    await service.connection('store-1', ShippingProvider.CATHEDIS);
+
+    expect(newShipments.list).toHaveBeenCalledWith('cathedis', 'store-1', {});
+    expect(olivraison.sync).toHaveBeenCalledWith('store-1', 10);
+    expect(cathedis.getStatus).toHaveBeenCalledWith('store-1');
+    expect(olivraison.getStatus).not.toHaveBeenCalled();
+  });
+
   it.each(Object.values(ShippingProvider))(
     'returns the same shipment keys for %s',
     async (provider) => {
-      const result = await service.list('user-1', provider, {});
+      const result = await service.list('store-1', provider, {});
 
       expect(result.pagination).toEqual({
         total: 1,
@@ -152,11 +208,11 @@ describe('ShippingProviderService', () => {
     async (provider) => {
       const [connectionResult, detail, timeline, syncResult, overviewResult] =
         await Promise.all([
-          service.connection('user-1', provider),
-          service.detail('user-1', provider, 'TRACK-1'),
-          service.timeline('user-1', provider, 'TRACK-1'),
-          service.sync('user-1', provider, {}),
-          service.overview('user-1', provider, { days: 7 }),
+          service.connection('store-1', provider),
+          service.detail('store-1', provider, 'TRACK-1'),
+          service.timeline('store-1', provider, 'TRACK-1'),
+          service.sync('store-1', provider, {}),
+          service.overview('store-1', provider, { days: 7 }),
         ]);
 
       expect(connectionResult).toMatchObject({ provider, connected: true });
@@ -168,8 +224,9 @@ describe('ShippingProviderService', () => {
       );
       expect(overviewResult).toMatchObject({
         provider,
-        metrics: { totalShipments: 1, averageDeliveryDays: 2 },
+        metrics: { totalShipments: 1 },
       });
+      expect(overviewResult).not.toHaveProperty('performance');
     },
   );
 });

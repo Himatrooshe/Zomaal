@@ -7,7 +7,7 @@ describe('SenditConnectionService', () => {
   const encryptionKey = Buffer.alloc(32, 7).toString('base64');
   const connectedAt = new Date('2026-09-30T10:30:00.000Z');
   type StoredConnection = {
-    userId: string;
+    storeId: string;
     encryptedPublicKey: string;
     encryptedSecretKey: string;
     accountName: string | null;

@@ -25,9 +25,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { ApiErrorDto } from '../common/dto/api-error.dto';
 import {
   ConnectQuickLivraisonDto,
@@ -40,12 +38,19 @@ import { QuickLivraisonShipmentQueryDto } from './dto/quicklivraison-shipment-qu
 import { QuickLivraisonOverviewQueryDto } from './dto/quicklivraison-overview-query.dto';
 import { QuickLivraisonOverviewResponseDto } from './dto/quicklivraison-overview-response.dto';
 import { ShippingService } from './shipping.service';
+import { PermissionGuard } from '../access/permission.guard';
+import { RequirePermission } from '../access/require-permission.decorator';
+import { PERMISSIONS } from '../access/permissions';
+import { CurrentStoreAccess } from '../access/current-store-access.decorator';
+import type { StoreAccess } from '../access/store-access.service';
+import { assertCanManageCouriers } from './courier-access';
 
 @ApiTags('Shipping - QuickLivraison')
 @ApiBearerAuth()
 @ApiConsumes('application/json')
 @ApiProduces('application/json')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionGuard)
+@RequirePermission(PERMISSIONS.ORDERS_VIEW)
 @Controller('shipping/quicklivraison')
 @ApiUnauthorizedResponse({
   description: 'Missing or invalid Zomaal bearer token.',
@@ -59,22 +64,23 @@ export class QuickLivraisonController {
     summary: 'Check QuickLivraison account connection',
     operationId: 'getQuickLivraisonConnectionStatus',
     description:
-      'Requires `Authorization: Bearer <accessToken>`. Returns whether the authenticated Zomaal user has a stored QuickLivraison API key. This status check does not call QuickLivraison and never returns the stored key.',
+      'Requires `Authorization: Bearer <accessToken>`. Returns whether the active Zomaal store has a stored QuickLivraison API key. This status check does not call QuickLivraison and never returns the stored key.',
   })
   @ApiOkResponse({
-    description: 'Current user QuickLivraison connection status.',
+    description: 'Current store QuickLivraison connection status.',
     type: QuickLivraisonConnectionStatusDto,
   })
-  checkConnection(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.checkQuickLivraisonConnection(user.userId);
+  checkConnection(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.checkQuickLivraisonConnection(access.storeId);
   }
 
   @Post('connection')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
-    summary: "Connect or replace the current user's QuickLivraison account",
+    summary: "Connect or replace the active store's QuickLivraison account",
     operationId: 'connectQuickLivraisonAccount',
     description:
-      'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Validates a primary or subuser API key with QuickLivraison, then encrypts and stores it for the authenticated Zomaal user. Reconnecting replaces the previous credential. The API key is never returned.',
+      'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Validates a primary or subuser API key with QuickLivraison, then encrypts and stores it for the active Zomaal store. Reconnecting replaces the previous credential. The API key is never returned.',
   })
   @ApiCreatedResponse({
     description: 'API key verified and QuickLivraison account connected.',
@@ -97,7 +103,7 @@ export class QuickLivraisonController {
   @ApiBody({
     type: ConnectQuickLivraisonDto,
     description:
-      'QuickLivraison credential to validate and store for the authenticated user.',
+      'QuickLivraison credential to validate and store for the active store.',
     examples: {
       subuser: {
         summary: 'Subuser API key',
@@ -110,33 +116,37 @@ export class QuickLivraisonController {
     },
   })
   connect(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: ConnectQuickLivraisonDto,
   ) {
-    return this.shippingService.connectQuickLivraison(user.userId, payload);
+    assertCanManageCouriers(access);
+    return this.shippingService.connectQuickLivraison(access.storeId, payload);
   }
 
   @Delete('connection')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
-    summary: "Disconnect the current user's QuickLivraison account",
+    summary: "Disconnect the active store's QuickLivraison account",
     operationId: 'disconnectQuickLivraisonAccount',
     description:
-      'Requires `Authorization: Bearer <accessToken>`. Deletes the encrypted API key stored for the authenticated Zomaal user. This operation is idempotent: disconnecting an already disconnected account still succeeds.',
+      'Requires `Authorization: Bearer <accessToken>`. Deletes the encrypted API key stored for the active Zomaal store. This operation is idempotent: disconnecting an already disconnected account still succeeds.',
   })
   @ApiOkResponse({
     description: 'QuickLivraison account disconnected.',
     type: QuickLivraisonConnectionStatusDto,
   })
-  disconnect(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.disconnectQuickLivraison(user.userId);
+  disconnect(@CurrentStoreAccess() access: StoreAccess) {
+    assertCanManageCouriers(access);
+    return this.shippingService.disconnectQuickLivraison(access.storeId);
   }
 
   @Post('deliveries')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Create a QuickLivraison delivery',
     operationId: 'createQuickLivraisonDelivery',
     description:
-      'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. The authenticated user must connect QuickLivraison first. Zomaal injects the stored provider API key server-side; never include `api_key` in this payload. The successful body is passed through from QuickLivraison.',
+      'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. The active store must connect QuickLivraison first. Zomaal injects the stored provider API key server-side; never include `api_key` in this payload. The successful body is passed through from QuickLivraison.',
   })
   @ApiBody({
     type: QuickLivraisonDeliveryDto,
@@ -207,7 +217,7 @@ export class QuickLivraisonController {
     type: ApiErrorDto,
   })
   @ApiConflictResponse({
-    description: 'The current user has not connected a QuickLivraison account.',
+    description: 'The active store has not connected a QuickLivraison account.',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -221,21 +231,22 @@ export class QuickLivraisonController {
     type: ApiErrorDto,
   })
   createDelivery(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: QuickLivraisonDeliveryDto,
   ) {
     return this.shippingService.createQuickLivraisonDelivery(
-      user.userId,
+      access.storeId,
       payload,
     );
   }
 
   @Post('deliveries/bulk')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Create QuickLivraison deliveries in bulk',
     operationId: 'createQuickLivraisonDeliveriesBulk',
     description:
-      'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Submits one or more deliveries in a single provider request. The authenticated user must connect QuickLivraison first; Zomaal injects the stored API key server-side.',
+      'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Submits one or more deliveries in a single provider request. The active store must connect QuickLivraison first; Zomaal injects the stored API key server-side.',
   })
   @ApiBody({
     type: QuickLivraisonBulkDeliveryDto,
@@ -269,7 +280,7 @@ export class QuickLivraisonController {
     type: ApiErrorDto,
   })
   @ApiConflictResponse({
-    description: 'The current user has not connected a QuickLivraison account.',
+    description: 'The active store has not connected a QuickLivraison account.',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -283,11 +294,11 @@ export class QuickLivraisonController {
     type: ApiErrorDto,
   })
   createBulkDeliveries(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: QuickLivraisonBulkDeliveryDto,
   ) {
     return this.shippingService.createQuickLivraisonBulkDeliveries(
-      user.userId,
+      access.storeId,
       payload,
     );
   }
@@ -297,7 +308,7 @@ export class QuickLivraisonController {
     summary: 'List locally stored QuickLivraison shipments',
     operationId: 'listStoredQuickLivraisonShipments',
     description:
-      'Returns user-scoped local shipments with search, normalized-status filtering, and backend pagination. This endpoint does not call QuickLivraison.',
+      'Returns store-scoped local shipments with search, normalized-status filtering, and backend pagination. This endpoint does not call QuickLivraison.',
   })
   @ApiOkResponse({
     description: 'Paginated normalized QuickLivraison shipments.',
@@ -309,13 +320,17 @@ export class QuickLivraisonController {
     },
   })
   listStoredShipments(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: QuickLivraisonShipmentQueryDto,
   ) {
-    return this.shippingService.listQuickLivraisonShipments(user.userId, query);
+    return this.shippingService.listQuickLivraisonShipments(
+      access.storeId,
+      query,
+    );
   }
 
   @Post('shipments/sync')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Synchronize existing QuickLivraison shipments',
     operationId: 'syncQuickLivraisonShipments',
@@ -335,8 +350,8 @@ export class QuickLivraisonController {
       },
     },
   })
-  syncShipments(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.syncQuickLivraisonShipments(user.userId);
+  syncShipments(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.syncQuickLivraisonShipments(access.storeId);
   }
 
   @Get('overview')
@@ -351,10 +366,13 @@ export class QuickLivraisonController {
     type: QuickLivraisonOverviewResponseDto,
   })
   getOverview(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: QuickLivraisonOverviewQueryDto,
   ) {
-    return this.shippingService.getQuickLivraisonOverview(user.userId, query);
+    return this.shippingService.getQuickLivraisonOverview(
+      access.storeId,
+      query,
+    );
   }
 
   @Get('shipments/:trackingNumber')
@@ -362,7 +380,7 @@ export class QuickLivraisonController {
     summary: 'Get one locally stored QuickLivraison shipment',
     operationId: 'getStoredQuickLivraisonShipment',
     description:
-      'Returns the authenticated user’s normalized local shipment and tracking events. A successful single or bulk creation stores the parcel before its provider response is returned. This endpoint does not call QuickLivraison.',
+      'Returns the active store’s normalized local shipment and tracking events. A successful single or bulk creation stores the parcel before its provider response is returned. This endpoint does not call QuickLivraison.',
   })
   @ApiParam({
     name: 'trackingNumber',
@@ -401,15 +419,15 @@ export class QuickLivraisonController {
   })
   @ApiNotFoundResponse({
     description:
-      'No stored QuickLivraison shipment with this tracking number belongs to the authenticated user.',
+      'No stored QuickLivraison shipment with this tracking number belongs to the active store.',
     type: ApiErrorDto,
   })
   getStoredShipment(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('trackingNumber') trackingNumber: string,
   ) {
     return this.shippingService.getQuickLivraisonShipment(
-      user.userId,
+      access.storeId,
       trackingNumber,
     );
   }
@@ -434,11 +452,11 @@ export class QuickLivraisonController {
     type: ApiErrorDto,
   })
   getTimeline(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('trackingNumber') trackingNumber: string,
   ) {
     return this.shippingService.getQuickLivraisonTimeline(
-      user.userId,
+      access.storeId,
       trackingNumber,
     );
   }
@@ -475,7 +493,7 @@ export class QuickLivraisonController {
     },
   })
   @ApiConflictResponse({
-    description: 'The current user has not connected a QuickLivraison account.',
+    description: 'The active store has not connected a QuickLivraison account.',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -487,8 +505,8 @@ export class QuickLivraisonController {
       'QuickLivraison is unreachable or the stored credential cannot be decrypted.',
     type: ApiErrorDto,
   })
-  listDeliveries(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.listQuickLivraisonDeliveries(user.userId);
+  listDeliveries(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.listQuickLivraisonDeliveries(access.storeId);
   }
 
   @Get('deliveries/:trackingNumber')
@@ -563,7 +581,7 @@ export class QuickLivraisonController {
     },
   })
   @ApiConflictResponse({
-    description: 'The current user has not connected a QuickLivraison account.',
+    description: 'The active store has not connected a QuickLivraison account.',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -575,8 +593,8 @@ export class QuickLivraisonController {
       'QuickLivraison is unreachable or the stored credential cannot be decrypted.',
     type: ApiErrorDto,
   })
-  getProducts(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.getQuickLivraisonProducts(user.userId);
+  getProducts(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.getQuickLivraisonProducts(access.storeId);
   }
 
   @Get('cities')

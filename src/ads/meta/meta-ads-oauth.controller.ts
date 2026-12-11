@@ -18,7 +18,7 @@ import {
 } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ApiErrorDto } from '../../common/dto/api-error.dto';
-import { MetaAdsAuthCompleteResponseDto } from '../dto/meta-ads.dto';
+import { AdsAuthCompleteResponseDto } from '../dto/ads-business.dto';
 import { MetaAdsAuthService } from './meta-ads-auth.service';
 
 @ApiTags('Ads — Meta OAuth')
@@ -33,7 +33,8 @@ export class MetaAdsOAuthController {
     summary: 'Complete Meta Ads (Facebook Login) authorization',
     description:
       'Public browser callback invoked by Facebook. Consumes the single-use state, exchanges the ' +
-      'code for a long-lived token, and stores one AdsConnection per active ad account. Do not add a Zomaal bearer token.',
+      'code for a long-lived token, and saves the grant on the store business account for this platform ' +
+      '(selected automatically when the login has one business). Do not add a Zomaal bearer token.',
   })
   @ApiQuery({ name: 'code', required: false, type: String })
   @ApiQuery({ name: 'state', required: true, type: String })
@@ -41,7 +42,7 @@ export class MetaAdsOAuthController {
   @ApiOkResponse({
     description:
       'Connection result when no frontend success redirect is configured.',
-    type: MetaAdsAuthCompleteResponseDto,
+    type: AdsAuthCompleteResponseDto,
   })
   @ApiFoundResponse({
     description:

@@ -385,6 +385,8 @@ export class DuplicateOrdersService {
       connection: { storeId },
       status: { not: EcommerceOrderStatus.CANCELLED },
       duplicateReview: { is: null },
+      // Already cancelled from the Blacklisted Orders screen.
+      NOT: { blacklistFlag: { is: { status: 'CANCELLED' } } },
       providerCreatedAt: { gte: range.from, lt: range.to },
       customerId: range.customerIds ? { in: range.customerIds } : { not: null },
     };

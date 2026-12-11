@@ -16,10 +16,8 @@ import {
   AdsTokenEncryptionService,
   adsAccessTokenContext,
 } from '../ads-token-encryption.service';
-import {
-  AdsConnectionService,
-  toConnectionSummary,
-} from '../ads-connection.service';
+import { AdsConnectionService } from '../ads-connection.service';
+import { AdsBusinessService, groupByBusiness } from '../ads-business.service';
 import { StoreAccessService } from '../../access/store-access.service';
 import {
   META_ADS_READ_PERMISSION,
@@ -37,6 +35,7 @@ export class MetaAdsAuthService {
     private readonly tokenEncryption: AdsTokenEncryptionService,
     private readonly connections: AdsConnectionService,
     private readonly storeAccess: StoreAccessService,
+    private readonly businesses: AdsBusinessService,
   ) {}
 
   async begin(userId: string) {
@@ -131,43 +130,29 @@ export class MetaAdsAuthService {
       );
     }
 
-    const connections: ReturnType<typeof toConnectionSummary>[] = [];
-    for (const account of accounts) {
-      const id = account.accountId;
-      const data = {
-        status: AdsConnectionStatus.ACTIVE,
-        displayName: account.name,
-        currency: account.currency,
-        timezone: account.timezone,
-        encryptedAccessToken: this.tokenEncryption.encrypt(
-          tokens.accessToken,
-          adsAccessTokenContext(AdsPlatform.META, id),
-        ),
-        encryptedRefreshToken: null,
+    // Grouped by the Business Manager that owns each ad account (read from
+    // the ad account itself, so no business_management permission is needed).
+    const businessAccount = await this.businesses.recordGrant(
+      oauthState.storeId,
+      AdsPlatform.META,
+      {
+        accessToken: tokens.accessToken,
+        refreshToken: null,
         accessTokenExpiresAt: tokens.expiresAt,
-        grantedScopes: granted.join(','),
-        lastVerifiedAt: new Date(),
-      };
-      const connection = await this.prisma.adsConnection.upsert({
-        where: {
-          storeId_platform_externalAdvertiserId: {
-            storeId: oauthState.storeId,
-            platform: AdsPlatform.META,
-            externalAdvertiserId: id,
-          },
-        },
-        create: {
-          storeId: oauthState.storeId,
-          platform: AdsPlatform.META,
-          externalAdvertiserId: id,
-          ...data,
-        },
-        update: { ...data, disconnectedAt: null, lastSyncError: null },
-      });
-      connections.push(toConnectionSummary(connection));
-    }
-
-    return { connections };
+        grantedScopes: granted,
+      },
+      groupByBusiness(
+        accounts.map((account) => ({
+          id: account.accountId,
+          name: account.name,
+          currency: account.currency,
+          timezone: account.timezone,
+          businessId: account.businessId,
+          businessName: account.businessName,
+        })),
+      ),
+    );
+    return { businessAccount };
   }
 
   /**

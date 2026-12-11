@@ -57,6 +57,9 @@ function build() {
   const storeAccess = {
     requireStore: jest.fn().mockResolvedValue({ id: 'store-1' }),
   };
+  const businesses = {
+    recordGrant: jest.fn().mockResolvedValue({ id: 'business-1' }),
+  };
   const service = new MetaAdsAuthService(
     prisma as never,
     config as never,
@@ -64,8 +67,9 @@ function build() {
     encryption as never,
     connections as never,
     storeAccess as never,
+    businesses as never,
   );
-  return { service, prisma, metaApi, encryption, connections };
+  return { service, prisma, metaApi, encryption, connections, businesses };
 }
 
 function validState(ctx: ReturnType<typeof build>) {
@@ -92,17 +96,6 @@ const account = (id: string) => ({
   timezone: 'Africa/Casablanca',
 });
 
-function upsertCall(ctx: ReturnType<typeof build>, index: number) {
-  return (
-    ctx.prisma.adsConnection.upsert.mock.calls[index] as [
-      {
-        create: Record<string, unknown>;
-        update: Record<string, unknown>;
-      },
-    ]
-  )[0];
-}
-
 describe('MetaAdsAuthService', () => {
   it('begin stores a hashed single-use state and returns the Facebook URL', async () => {
     const ctx = build();
@@ -120,34 +113,39 @@ describe('MetaAdsAuthService', () => {
     expect(created.data.stateHash).not.toBe(raw);
   });
 
-  it('stores one encrypted connection per ad account', async () => {
+  it('records the grant with ad accounts grouped by Business Manager', async () => {
     const ctx = build();
     validState(ctx);
     ctx.metaApi.listAdAccounts.mockResolvedValue([
-      account('111'),
-      account('222'),
+      { ...account('111'), businessId: '900', businessName: 'Biz' },
+      { ...account('222'), businessId: '900', businessName: 'Biz' },
+      { ...account('333'), businessId: null, businessName: null },
     ]);
 
     const res = await ctx.service.complete({ state: STATE, code: 'code-1' });
 
-    expect(res.connections.map((c) => c.externalAdvertiserId)).toEqual([
-      '111',
-      '222',
+    expect(res).toEqual({ businessAccount: { id: 'business-1' } });
+    expect(ctx.prisma.adsConnection.upsert).not.toHaveBeenCalled();
+    const [storeId, platform, grant, businesses] = ctx.businesses.recordGrant
+      .mock.calls[0] as [
+      string,
+      string,
+      Record<string, unknown>,
+      { id: string; kind: string; adAccounts: { id: string }[] }[],
+    ];
+    expect(storeId).toBe('store-1');
+    expect(platform).toBe(AdsPlatform.META);
+    expect(grant).toMatchObject({
+      accessToken: 'long-token',
+      refreshToken: null,
+      grantedScopes: ['ads_read', 'ads_management'],
+    });
+    expect(
+      businesses.map((b) => [b.id, b.kind, b.adAccounts.map((a) => a.id)]),
+    ).toEqual([
+      ['900', 'BUSINESS', ['111', '222']],
+      ['LOGIN', 'LOGIN', ['333']],
     ]);
-    const first = upsertCall(ctx, 0);
-    expect(first.create).toMatchObject({
-      storeId: 'store-1',
-      platform: AdsPlatform.META,
-      status: AdsConnectionStatus.ACTIVE,
-      currency: 'MAD',
-      encryptedAccessToken: 'enc(long-token|ads:META:111:access-token)',
-      encryptedRefreshToken: null,
-      grantedScopes: 'ads_read,ads_management',
-    });
-    expect(first.update).toMatchObject({
-      disconnectedAt: null,
-      lastSyncError: null,
-    });
   });
 
   it('refuses when ads access was not granted', async () => {

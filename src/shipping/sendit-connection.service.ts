@@ -23,7 +23,7 @@ export class SenditConnectionService {
     private readonly senditClient: SenditClient,
   ) {}
 
-  async connect(userId: string, payload: ConnectSenditDto) {
+  async connect(storeId: string, payload: ConnectSenditDto) {
     const credentials = {
       publicKey: payload.public_key.trim(),
       secretKey: payload.secret_key.trim(),
@@ -35,9 +35,9 @@ export class SenditConnectionService {
     const accountName = login.data?.name ?? null;
 
     const connection = await this.prisma.senditConnection.upsert({
-      where: { userId },
+      where: { storeId },
       create: {
-        userId,
+        storeId,
         encryptedPublicKey: this.encrypt(credentials.publicKey),
         encryptedSecretKey: this.encrypt(credentials.secretKey),
         accountName,
@@ -50,13 +50,13 @@ export class SenditConnectionService {
       },
     });
 
-    this.senditClient.cacheLogin(userId, login);
+    this.senditClient.cacheLogin(storeId, login);
     return this.toStatus(connection.accountName, connection.connectedAt);
   }
 
-  async getStatus(userId: string) {
+  async getStatus(storeId: string) {
     const connection = await this.prisma.senditConnection.findUnique({
-      where: { userId },
+      where: { storeId },
       select: { accountName: true, connectedAt: true },
     });
 
@@ -74,9 +74,9 @@ export class SenditConnectionService {
     return this.toStatus(connection.accountName, connection.connectedAt);
   }
 
-  async disconnect(userId: string) {
-    await this.prisma.senditConnection.deleteMany({ where: { userId } });
-    this.senditClient.clearUserToken(userId);
+  async disconnect(storeId: string) {
+    await this.prisma.senditConnection.deleteMany({ where: { storeId } });
+    this.senditClient.clearUserToken(storeId);
     return {
       connected: false,
       companyCode: 'sendit' as const,
@@ -87,9 +87,9 @@ export class SenditConnectionService {
     };
   }
 
-  async getCredentials(userId: string): Promise<SenditCredentials> {
+  async getCredentials(storeId: string): Promise<SenditCredentials> {
     const connection = await this.prisma.senditConnection.findUnique({
-      where: { userId },
+      where: { storeId },
     });
     if (!connection) {
       throw new ConflictException(

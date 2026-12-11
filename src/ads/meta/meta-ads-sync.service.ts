@@ -1,7 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AdsConnectionStatus, AdsPlatform, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { AdsConnectionService } from '../ads-connection.service';
+import {
+  AdsConnectionService,
+  requireAccountCurrency,
+} from '../ads-connection.service';
 import { activeAccountWhere } from '../../billing/subscription-status.util';
 import {
   MetaAdsApiService,
@@ -88,6 +91,7 @@ export class MetaAdsSyncService {
       },
     });
     if (connection.campaigns.length === 0) return 0;
+    const currency = requireAccountCurrency(connection);
 
     const byExternalId = new Map(
       connection.campaigns.map((c) => [c.externalCampaignId, c]),
@@ -140,7 +144,7 @@ export class MetaAdsSyncService {
         create: {
           campaignId: campaign.id,
           date,
-          currency: connection.currency ?? connection.store.baseCurrency,
+          currency,
           ...values,
         },
         update: values,

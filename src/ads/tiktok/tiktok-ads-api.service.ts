@@ -38,6 +38,8 @@ export interface TikTokAdvertiserDetails {
   name: string | null;
   currency: string | null;
   timezone: string | null;
+  /** Business Center that owns the advertiser, when TikTok reports one. */
+  ownerBusinessCenterId: string | null;
 }
 
 export interface TikTokCampaign {
@@ -211,6 +213,9 @@ export class TikTokAdsApiService {
       name: asNonEmptyString(entry.name),
       currency: asNonEmptyString(entry.currency),
       timezone: asNonEmptyString(entry.timezone),
+      ownerBusinessCenterId:
+        asNonEmptyString(entry.owner_bc_id) ??
+        asNonEmptyString(entry.ownerBcId),
     }));
   }
 

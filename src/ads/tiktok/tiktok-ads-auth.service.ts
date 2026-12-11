@@ -5,11 +5,11 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AdsConnectionStatus, AdsPlatform } from '@prisma/client';
+import { AdsPlatform } from '@prisma/client';
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
-import { AdsTokenEncryptionService, adsAccessTokenContext } from '../ads-token-encryption.service';
-import { toConnectionSummary } from '../ads-connection.service';
+import { AdsTokenEncryptionService } from '../ads-token-encryption.service';
+import { AdsBusinessService, groupByBusiness } from '../ads-business.service';
 import { TikTokAdsApiService } from './tiktok-ads-api.service';
 import { StoreAccessService } from '../../access/store-access.service';
 
@@ -21,6 +21,7 @@ export class TikTokAdsAuthService {
     private readonly tiktokApi: TikTokAdsApiService,
     private readonly tokenEncryption: AdsTokenEncryptionService,
     private readonly storeAccess: StoreAccessService,
+    private readonly businesses: AdsBusinessService,
   ) {}
 
   async begin(userId: string) {
@@ -128,49 +129,33 @@ export class TikTokAdsAuthService {
       advertiserDetails.map((detail) => [detail.advertiserId, detail]),
     );
 
-    const connections: ReturnType<typeof toConnectionSummary>[] = [];
-    for (const advertiserId of advertiserIds) {
-      const details = detailsById.get(advertiserId);
-      const encryptedAccessToken = this.tokenEncryption.encrypt(
-        tokens.accessToken,
-        adsAccessTokenContext(AdsPlatform.TIKTOK, advertiserId),
-      );
-
-      const connection = await this.prisma.adsConnection.upsert({
-        where: {
-          storeId_platform_externalAdvertiserId: {
-            storeId: oauthState.storeId,
-            platform: AdsPlatform.TIKTOK,
-            externalAdvertiserId: advertiserId,
-          },
-        },
-        create: {
-          storeId: oauthState.storeId,
-          platform: AdsPlatform.TIKTOK,
-          status: AdsConnectionStatus.ACTIVE,
-          externalAdvertiserId: advertiserId,
-          displayName: details?.name ?? null,
-          currency: details?.currency ?? null,
-          timezone: details?.timezone ?? null,
-          encryptedAccessToken,
-          grantedScopes: tokens.scope.join(','),
-          lastVerifiedAt: new Date(),
-        },
-        update: {
-          status: AdsConnectionStatus.ACTIVE,
-          displayName: details?.name ?? null,
-          currency: details?.currency ?? null,
-          timezone: details?.timezone ?? null,
-          encryptedAccessToken,
-          grantedScopes: tokens.scope.join(','),
-          disconnectedAt: null,
-          lastVerifiedAt: new Date(),
-        },
-      });
-      connections.push(toConnectionSummary(connection));
-    }
-
-    return { connections };
+    // Grouped by the Business Center that owns each advertiser (owner_bc_id
+    // from advertiser/info). Advertisers outside a Business Center, or when
+    // TikTok omits the field, are grouped under the login itself.
+    const businessAccount = await this.businesses.recordGrant(
+      oauthState.storeId,
+      AdsPlatform.TIKTOK,
+      {
+        accessToken: tokens.accessToken,
+        refreshToken: null,
+        accessTokenExpiresAt: null,
+        grantedScopes: tokens.scope,
+      },
+      groupByBusiness(
+        advertiserIds.map((advertiserId) => {
+          const details = detailsById.get(advertiserId);
+          return {
+            id: advertiserId,
+            name: details?.name ?? null,
+            currency: details?.currency ?? null,
+            timezone: details?.timezone ?? null,
+            businessId: details?.ownerBusinessCenterId ?? null,
+            businessName: null,
+          };
+        }),
+      ),
+    );
+    return { businessAccount };
   }
 
   getSuccessRedirectUrl(): string | null {

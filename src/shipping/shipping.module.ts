@@ -40,6 +40,13 @@ import { ShippingProviderController } from './shipping-provider.controller';
 import { ShippingProviderService } from './shipping-provider.service';
 import { EcommerceFinancialModule } from '../ecommerce/ecommerce-financial.module';
 import { CustomersModule } from '../customers/customers.module';
+import { CathedisClient } from './cathedis.client';
+import { CathedisService } from './cathedis.service';
+import { CourierCredentialCipher } from './courier-credentials';
+import { NewCourierShipmentsService } from './new-courier-shipments.service';
+import { OlivraisonClient } from './olivraison.client';
+import { OlivraisonService } from './olivraison.service';
+import { OlivraisonWebhookController } from './olivraison-webhook.controller';
 
 @Module({
   imports: [EcommerceFinancialModule, CustomersModule],
@@ -53,6 +60,7 @@ import { CustomersModule } from '../customers/customers.module';
     OzoneExpressController,
     AmeexController,
     AmeexWebhookController,
+    OlivraisonWebhookController,
     ShippingIntegrationsController,
     ShippingDashboardController,
     ShippingProviderController,
@@ -82,6 +90,12 @@ import { CustomersModule } from '../customers/customers.module';
     AmeexConnectionService,
     AmeexShipmentService,
     AmeexOverviewService,
+    CourierCredentialCipher,
+    NewCourierShipmentsService,
+    OlivraisonClient,
+    OlivraisonService,
+    CathedisClient,
+    CathedisService,
     ShippingIntegrationsService,
     ShippingDashboardService,
     ShippingProviderService,
@@ -93,6 +107,8 @@ import { CustomersModule } from '../customers/customers.module';
     ForceLogClient,
     OzoneExpressClient,
     AmeexClient,
+    OlivraisonService,
+    CathedisService,
   ],
 })
 export class ShippingModule {}

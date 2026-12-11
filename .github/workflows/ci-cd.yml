@@ -160,6 +160,11 @@ jobs:
           SNAPCHAT_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: npm run test:e2e -- --runInBand snapchat-ads.postgres
 
+      - name: Verify ad business accounts, product links and ROAS in PostgreSQL
+        env:
+          ADS_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: npm run test:e2e -- --runInBand ads-business.postgres
+
       - name: Verify salary transactions in PostgreSQL
         env:
           STAFF_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
@@ -200,6 +205,11 @@ jobs:
           TRACKING_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: npm run test:e2e -- --runInBand tracking-pack-workflow.postgres
 
+      - name: Verify store-scoped Olivraison and Cathedis tracking in PostgreSQL
+        env:
+          COURIERS_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: npm run test:e2e -- --runInBand couriers-store-scope.postgres
+
       - name: Verify purchase concurrency, receipts and supplier snapshots in PostgreSQL
         env:
           PURCHASES_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
@@ -215,10 +225,10 @@ jobs:
           EXPENSES_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: npm run test:e2e -- --runInBand expenses-workflow.postgres
 
-      - name: Verify Customers phone identity, duplicate review and risk validation in PostgreSQL
+      - name: Verify Customers phone identity, duplicate review, risk, blacklist protection and export in PostgreSQL
         env:
           CUSTOMERS_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
-        run: npm run test:e2e -- --runInBand customers-risk.postgres
+        run: npm run test:e2e -- --runInBand "customers-(risk|blacklist).postgres"
 
       - name: Verify Shop accounting, stock contention and checkout in PostgreSQL
         env:

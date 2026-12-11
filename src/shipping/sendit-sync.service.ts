@@ -12,8 +12,8 @@ export class SenditSyncService {
     private readonly shipments: SenditShipmentService,
   ) {}
 
-  async sync(userId: string, query: SenditSyncQueryDto) {
-    const credentials = await this.connection.getCredentials(userId);
+  async sync(storeId: string, query: SenditSyncQueryDto) {
+    const credentials = await this.connection.getCredentials(storeId);
     const maxPages = query.maxPages ?? 5;
     let page = query.startPage ?? 1;
     let pagesSynced = 0;
@@ -24,11 +24,11 @@ export class SenditSyncService {
     let providerTotal: number | null = null;
 
     while (pagesSynced < maxPages) {
-      const response = await this.client.listDeliveries(userId, credentials, {
+      const response = await this.client.listDeliveries(storeId, credentials, {
         page,
       });
       const result = await this.shipments.reconcileProviderPage(
-        userId,
+        storeId,
         response,
       );
       pagesSynced += 1;

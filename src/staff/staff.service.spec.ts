@@ -16,6 +16,7 @@ function build() {
     staffMember: {
       findMany: jest.fn(),
       findFirst: jest.fn(),
+      findUnique: jest.fn(),
       count: jest.fn(),
       update: jest.fn(),
     },
@@ -195,5 +196,48 @@ describe('StaffService', () => {
     expect(prisma.staffMember.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: { status: StaffStatus.INACTIVE } }),
     );
+  });
+
+  it('reactivating resumes salary at the next due date without backfill', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-10T12:00:00Z'));
+    try {
+      const { service, prisma } = build();
+      prisma.staffMember.findFirst.mockResolvedValue(STAFF_ROW);
+      prisma.staffMember.findUnique.mockResolvedValue({
+        status: StaffStatus.INACTIVE,
+      });
+      prisma.staffSalaryProfile.findUnique.mockResolvedValue({
+        id: 'profile-1',
+        timezone: 'Asia/Dubai',
+        frequency: 'MONTHLY',
+        startDate: new Date('2026-01-15'),
+        nextPaymentDate: new Date('2026-09-15'),
+      });
+      prisma.staffMember.update.mockResolvedValue(STAFF_ROW);
+
+      await service.setStatus('owner-user', 'staff-1', StaffStatus.ACTIVE);
+
+      expect(prisma.staffSalaryProfile.update).toHaveBeenCalledWith({
+        where: { id: 'profile-1' },
+        data: { nextPaymentDate: new Date('2026-12-15') },
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not move the schedule when the staff member was already active', async () => {
+    const { service, prisma } = build();
+    prisma.staffMember.findFirst.mockResolvedValue(STAFF_ROW);
+    prisma.staffMember.findUnique.mockResolvedValue({
+      status: StaffStatus.ACTIVE,
+    });
+    prisma.staffMember.update.mockResolvedValue(STAFF_ROW);
+
+    await service.update('owner-user', 'staff-1', {
+      status: StaffStatus.ACTIVE,
+    });
+
+    expect(prisma.staffSalaryProfile.update).not.toHaveBeenCalled();
   });
 });

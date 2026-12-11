@@ -19,7 +19,7 @@ export class QuickLivraisonConnectionService {
     private readonly quickLivraisonClient: QuickLivraisonClient,
   ) {}
 
-  async connect(userId: string, payload: ConnectQuickLivraisonDto) {
+  async connect(storeId: string, payload: ConnectQuickLivraisonDto) {
     const apiKey = payload.apiKey.trim();
 
     await this.quickLivraisonClient.checkConnection(apiKey);
@@ -28,9 +28,9 @@ export class QuickLivraisonConnectionService {
       ? 'subuser'
       : 'primary';
     const connection = await this.prisma.quickLivraisonConnection.upsert({
-      where: { userId },
+      where: { storeId },
       create: {
-        userId,
+        storeId,
         encryptedApiKey: this.encrypt(apiKey),
         keyType,
       },
@@ -44,9 +44,9 @@ export class QuickLivraisonConnectionService {
     return this.toStatus(connection.keyType, connection.connectedAt);
   }
 
-  async getStatus(userId: string) {
+  async getStatus(storeId: string) {
     const connection = await this.prisma.quickLivraisonConnection.findUnique({
-      where: { userId },
+      where: { storeId },
       select: {
         keyType: true,
         connectedAt: true,
@@ -72,9 +72,9 @@ export class QuickLivraisonConnectionService {
     };
   }
 
-  async disconnect(userId: string) {
+  async disconnect(storeId: string) {
     await this.prisma.quickLivraisonConnection.deleteMany({
-      where: { userId },
+      where: { storeId },
     });
 
     return {
@@ -86,9 +86,9 @@ export class QuickLivraisonConnectionService {
     };
   }
 
-  async getApiKey(userId: string): Promise<string> {
+  async getApiKey(storeId: string): Promise<string> {
     const connection = await this.prisma.quickLivraisonConnection.findUnique({
-      where: { userId },
+      where: { storeId },
       select: { encryptedApiKey: true },
     });
 
@@ -102,12 +102,12 @@ export class QuickLivraisonConnectionService {
   }
 
   async updateSyncHealth(
-    userId: string,
+    storeId: string,
     lastSyncedAt: Date | null,
     lastSyncError: string | null,
   ) {
     await this.prisma.quickLivraisonConnection.updateMany({
-      where: { userId },
+      where: { storeId },
       data: {
         ...(lastSyncedAt ? { lastSyncedAt } : {}),
         lastSyncError,

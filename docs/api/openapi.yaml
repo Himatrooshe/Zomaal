@@ -25,7 +25,7 @@ paths:
         - Access
   /access/permissions:
     get:
-      description: Returns every permission key grouped by module. Managing staff/roles is intentionally absent — those are owner-only and not expressible as a role permission.
+      description: 'Returns every permission key grouped by module, in Staff Details order, with a label and a short note for each module and permission. Hidden modules are still granted and enforced; modules with `enforced: false` are not checked by any route yet. Managing staff/roles and billing are intentionally absent — those are owner-only and not expressible as a role permission.'
       operationId: Access_catalogue
       parameters: []
       responses:
@@ -1076,12 +1076,12 @@ paths:
       description: |-
         **Authorization header:** `Bearer <accessToken>`. Use the Zomaal access token returned by `/auth/login` or `/auth/verify-otp`; a refresh token is not accepted. In Swagger UI, click **Authorize** and paste the access token only.
 
-        Returns whether the authenticated Zomaal user has encrypted Sendit credentials stored. This status check reads Zomaal's database and does not call Sendit. A disconnected account is a successful `200` response with `connected: false`.
+        Returns whether the active Zomaal store has encrypted Sendit credentials stored. This status check reads Zomaal's database and does not call Sendit. A disconnected account is a successful `200` response with `connected: false`.
       operationId: getSenditConnectionStatus
       parameters: []
       responses:
         '200':
-          description: Current user Sendit connection status.
+          description: Current store Sendit connection status.
           content:
             application/json:
               schema:
@@ -1131,7 +1131,7 @@ paths:
       description: |-
         **Authorization header:** `Bearer <accessToken>`. Use the Zomaal access token returned by `/auth/login` or `/auth/verify-otp`; a refresh token is not accepted. In Swagger UI, click **Authorize** and paste the access token only.
 
-        **Content-Type header:** `application/json`. Validates the supplied public and secret API keys against Sendit, then encrypts and stores them for the authenticated Zomaal user. Calling this route again atomically replaces the previous credentials. Neither key is returned.
+        **Content-Type header:** `application/json`. Validates the supplied public and secret API keys against Sendit, then encrypts and stores them for the active Zomaal store. Calling this route again atomically replaces the previous credentials. Neither key is returned.
       operationId: connectSenditAccount
       parameters: []
       requestBody:
@@ -1198,14 +1198,14 @@ paths:
                 $ref: '#/components/schemas/SenditServiceUnavailableErrorDto'
       security:
         - bearer: []
-      summary: Connect or replace the current user's Sendit account
+      summary: Connect or replace the active store's Sendit account
       tags:
         - Shipping - Sendit
     delete:
       description: |-
         **Authorization header:** `Bearer <accessToken>`. Use the Zomaal access token returned by `/auth/login` or `/auth/verify-otp`; a refresh token is not accepted. In Swagger UI, click **Authorize** and paste the access token only.
 
-        Deletes the authenticated user's encrypted Sendit credentials and cached provider access token. This operation is idempotent: it returns the same disconnected state when no connection exists.
+        Deletes the active store's encrypted Sendit credentials and cached provider access token. This operation is idempotent: it returns the same disconnected state when no connection exists.
       operationId: disconnectSenditAccount
       parameters: []
       responses:
@@ -1242,7 +1242,7 @@ paths:
                     statusCode: 401
       security:
         - bearer: []
-      summary: Disconnect the current user's Sendit account
+      summary: Disconnect the active store's Sendit account
       tags:
         - Shipping - Sendit
   /shipping/sendit/deliveries:
@@ -1301,7 +1301,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -1370,7 +1370,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -1394,9 +1394,33 @@ paths:
         - Shipping - Sendit
   /shipping/sendit/shipments:
     get:
-      description: Returns the authenticated user’s local Sendit shipments for the frontend Orders tab. This endpoint does not call Sendit. Results are newest-status-first, paginated, searchable, and filterable by normalized status.
+      description: Returns the active store’s local Sendit shipments for the frontend Orders tab. This endpoint does not call Sendit. Results are newest-status-first, paginated, searchable, and filterable by normalized status.
       operationId: listStoredSenditShipments
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: search
           required: false
           in: query
@@ -1488,13 +1512,36 @@ paths:
       description: Returns all-time shipment KPIs, current normalized status distribution, top delivery cities, and a 7/30/90-day UTC performance trend from Zomaal’s local database. This endpoint does not call Sendit.
       operationId: getSenditOverview
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: days
           required: false
           in: query
-          description: Rolling UTC period used by the performance trend.
+          deprecated: true
+          description: Deprecated shortcut for the last N days. Ignored when `from` or `to` is sent.
           schema:
-            default: 7
-            example: 7
             type: number
             enum:
               - 7
@@ -1595,7 +1642,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -1656,7 +1703,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '404':
-          description: No locally stored Sendit shipment with this code belongs to the authenticated user.
+          description: No locally stored Sendit shipment with this code belongs to the active store.
       security:
         - bearer: []
       summary: Get a stored Sendit shipment timeline
@@ -1701,7 +1748,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '404':
-          description: No locally stored Sendit shipment with this code belongs to the authenticated user.
+          description: No locally stored Sendit shipment with this code belongs to the active store.
       security:
         - bearer: []
       summary: Get a Sendit shipment stored by Zomaal
@@ -1742,7 +1789,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -1812,7 +1859,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -1876,7 +1923,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -1952,7 +1999,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2015,7 +2062,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2100,7 +2147,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2157,7 +2204,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2227,7 +2274,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2305,7 +2352,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2374,7 +2421,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2438,7 +2485,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2514,7 +2561,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2577,7 +2624,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2655,7 +2702,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2724,7 +2771,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2788,7 +2835,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2864,7 +2911,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -2927,7 +2974,7 @@ paths:
                     error: Unauthorized
                     statusCode: 401
         '409':
-          description: The authenticated user has not connected a Sendit account yet.
+          description: The active store has not connected a Sendit account yet.
           content:
             application/json:
               schema:
@@ -3015,12 +3062,12 @@ paths:
         - Provider Webhooks
   /shipping/quicklivraison/connection:
     get:
-      description: 'Requires `Authorization: Bearer <accessToken>`. Returns whether the authenticated Zomaal user has a stored QuickLivraison API key. This status check does not call QuickLivraison and never returns the stored key.'
+      description: 'Requires `Authorization: Bearer <accessToken>`. Returns whether the active Zomaal store has a stored QuickLivraison API key. This status check does not call QuickLivraison and never returns the stored key.'
       operationId: getQuickLivraisonConnectionStatus
       parameters: []
       responses:
         '200':
-          description: Current user QuickLivraison connection status.
+          description: Current store QuickLivraison connection status.
           content:
             application/json:
               schema:
@@ -3037,12 +3084,12 @@ paths:
       tags:
         - Shipping - QuickLivraison
     post:
-      description: 'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Validates a primary or subuser API key with QuickLivraison, then encrypts and stores it for the authenticated Zomaal user. Reconnecting replaces the previous credential. The API key is never returned.'
+      description: 'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Validates a primary or subuser API key with QuickLivraison, then encrypts and stores it for the active Zomaal store. Reconnecting replaces the previous credential. The API key is never returned.'
       operationId: connectQuickLivraisonAccount
       parameters: []
       requestBody:
         required: true
-        description: QuickLivraison credential to validate and store for the authenticated user.
+        description: QuickLivraison credential to validate and store for the active store.
         content:
           application/json:
             schema:
@@ -3089,11 +3136,11 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Connect or replace the current user's QuickLivraison account
+      summary: Connect or replace the active store's QuickLivraison account
       tags:
         - Shipping - QuickLivraison
     delete:
-      description: 'Requires `Authorization: Bearer <accessToken>`. Deletes the encrypted API key stored for the authenticated Zomaal user. This operation is idempotent: disconnecting an already disconnected account still succeeds.'
+      description: 'Requires `Authorization: Bearer <accessToken>`. Deletes the encrypted API key stored for the active Zomaal store. This operation is idempotent: disconnecting an already disconnected account still succeeds.'
       operationId: disconnectQuickLivraisonAccount
       parameters: []
       responses:
@@ -3111,12 +3158,12 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Disconnect the current user's QuickLivraison account
+      summary: Disconnect the active store's QuickLivraison account
       tags:
         - Shipping - QuickLivraison
   /shipping/quicklivraison/deliveries:
     post:
-      description: 'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. The authenticated user must connect QuickLivraison first. Zomaal injects the stored provider API key server-side; never include `api_key` in this payload. The successful body is passed through from QuickLivraison.'
+      description: 'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. The active store must connect QuickLivraison first. Zomaal injects the stored provider API key server-side; never include `api_key` in this payload. The successful body is passed through from QuickLivraison.'
       operationId: createQuickLivraisonDelivery
       parameters: []
       requestBody:
@@ -3190,7 +3237,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The current user has not connected a QuickLivraison account.
+          description: The active store has not connected a QuickLivraison account.
           content:
             application/json:
               schema:
@@ -3244,7 +3291,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The current user has not connected a QuickLivraison account.
+          description: The active store has not connected a QuickLivraison account.
           content:
             application/json:
               schema:
@@ -3268,7 +3315,7 @@ paths:
         - Shipping - QuickLivraison
   /shipping/quicklivraison/deliveries/bulk:
     post:
-      description: 'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Submits one or more deliveries in a single provider request. The authenticated user must connect QuickLivraison first; Zomaal injects the stored API key server-side.'
+      description: 'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Submits one or more deliveries in a single provider request. The active store must connect QuickLivraison first; Zomaal injects the stored API key server-side.'
       operationId: createQuickLivraisonDeliveriesBulk
       parameters: []
       requestBody:
@@ -3306,7 +3353,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The current user has not connected a QuickLivraison account.
+          description: The active store has not connected a QuickLivraison account.
           content:
             application/json:
               schema:
@@ -3330,9 +3377,33 @@ paths:
         - Shipping - QuickLivraison
   /shipping/quicklivraison/shipments:
     get:
-      description: Returns user-scoped local shipments with search, normalized-status filtering, and backend pagination. This endpoint does not call QuickLivraison.
+      description: Returns store-scoped local shipments with search, normalized-status filtering, and backend pagination. This endpoint does not call QuickLivraison.
       operationId: listStoredQuickLivraisonShipments
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: search
           required: false
           in: query
@@ -3440,12 +3511,36 @@ paths:
       description: Returns local KPIs, status breakdown, daily performance, top cities, and synchronization health for the selected rolling period.
       operationId: getQuickLivraisonOverview
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: days
           required: false
           in: query
-          description: Rolling UTC period used by the performance trend.
+          deprecated: true
+          description: Deprecated shortcut for the last N days. Ignored when `from` or `to` is sent.
           schema:
-            default: 7
             type: number
             enum:
               - 7
@@ -3471,7 +3566,7 @@ paths:
         - Shipping - QuickLivraison
   /shipping/quicklivraison/shipments/{trackingNumber}:
     get:
-      description: Returns the authenticated user’s normalized local shipment and tracking events. A successful single or bulk creation stores the parcel before its provider response is returned. This endpoint does not call QuickLivraison.
+      description: Returns the active store’s normalized local shipment and tracking events. A successful single or bulk creation stores the parcel before its provider response is returned. This endpoint does not call QuickLivraison.
       operationId: getStoredQuickLivraisonShipment
       parameters:
         - name: trackingNumber
@@ -3515,7 +3610,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '404':
-          description: No stored QuickLivraison shipment with this tracking number belongs to the authenticated user.
+          description: No stored QuickLivraison shipment with this tracking number belongs to the active store.
           content:
             application/json:
               schema:
@@ -3641,7 +3736,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The current user has not connected a QuickLivraison account.
+          description: The active store has not connected a QuickLivraison account.
           content:
             application/json:
               schema:
@@ -3812,12 +3907,12 @@ paths:
         - Provider Webhooks
   /shipping/forcelog/connection:
     get:
-      description: 'Requires `Authorization: Bearer <accessToken>`. In Swagger UI, click **Authorize** and paste the Zomaal access token only. Returns whether the current user has an encrypted ForceLog API key stored. The key is never returned and this check does not call ForceLog.'
+      description: 'Requires `Authorization: Bearer <accessToken>`. In Swagger UI, click **Authorize** and paste the Zomaal access token only. Returns whether the active store has an encrypted ForceLog API key stored. The key is never returned and this check does not call ForceLog.'
       operationId: getForceLogConnectionStatus
       parameters: []
       responses:
         '200':
-          description: Current user ForceLog connection status.
+          description: Current store ForceLog connection status.
           content:
             application/json:
               schema:
@@ -3881,7 +3976,7 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Connect or replace the current user's ForceLog account
+      summary: Connect or replace the active store's ForceLog account
       tags:
         - Shipping - ForceLog
     delete:
@@ -3903,7 +3998,7 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Disconnect the current user's ForceLog account
+      summary: Disconnect the active store's ForceLog account
       tags:
         - Shipping - ForceLog
   /shipping/forcelog/parcels:
@@ -3942,7 +4037,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -3966,9 +4061,33 @@ paths:
         - Shipping - ForceLog
   /shipping/forcelog/shipments:
     get:
-      description: Returns user-scoped ForceLog parcels with backend pagination, search, and normalized-status filtering. This endpoint does not contact ForceLog.
+      description: Returns store-scoped ForceLog parcels with backend pagination, search, and normalized-status filtering. This endpoint does not contact ForceLog.
       operationId: listStoredForceLogShipments
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: search
           required: false
           in: query
@@ -4069,7 +4188,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4096,11 +4215,36 @@ paths:
       description: Returns local ForceLog KPIs, status breakdown, performance trend, top cities, and synchronization health.
       operationId: getForceLogOverview
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: days
           required: false
           in: query
+          deprecated: true
+          description: Deprecated shortcut for the last N days. Ignored when `from` or `to` is sent.
           schema:
-            default: 7
             type: number
             enum:
               - 7
@@ -4149,7 +4293,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4274,7 +4418,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4324,7 +4468,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4381,7 +4525,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4439,7 +4583,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4504,7 +4648,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4561,7 +4705,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4608,7 +4752,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4657,7 +4801,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4714,7 +4858,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4761,7 +4905,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4818,7 +4962,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The authenticated user has not connected a ForceLog account.
+          description: The active store has not connected a ForceLog account.
           content:
             application/json:
               schema:
@@ -4842,12 +4986,12 @@ paths:
         - Shipping - ForceLog
   /shipping/ozoneexpress/connection:
     get:
-      description: 'Requires `Authorization: Bearer <accessToken>`. Returns whether the authenticated Zomaal user has stored OzoneExpress credentials. This status check does not call OzoneExpress and never returns the customer ID or API key.'
+      description: 'Requires `Authorization: Bearer <accessToken>`. Returns whether the active Zomaal store has stored OzoneExpress credentials. This status check does not call OzoneExpress and never returns the customer ID or API key.'
       operationId: getOzoneExpressConnectionStatus
       parameters: []
       responses:
         '200':
-          description: Current user OzoneExpress connection status.
+          description: Current store OzoneExpress connection status.
           content:
             application/json:
               schema:
@@ -4869,7 +5013,7 @@ paths:
       parameters: []
       requestBody:
         required: true
-        description: OzoneExpress customer identifier and API key to validate and store for the authenticated user.
+        description: OzoneExpress customer identifier and API key to validate and store for the active store.
         content:
           application/json:
             schema:
@@ -4913,11 +5057,11 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Connect or replace the current user's OzoneExpress account
+      summary: Connect or replace the active store's OzoneExpress account
       tags:
         - Shipping - OzoneExpress
     delete:
-      description: 'Requires `Authorization: Bearer <accessToken>`. Deletes the encrypted customer ID and API key stored for the authenticated user. This operation is idempotent: disconnecting an already disconnected account still succeeds.'
+      description: 'Requires `Authorization: Bearer <accessToken>`. Deletes the encrypted customer ID and API key stored for the active store. This operation is idempotent: disconnecting an already disconnected account still succeeds.'
       operationId: disconnectOzoneExpressAccount
       parameters: []
       responses:
@@ -4935,12 +5079,12 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Disconnect the current user's OzoneExpress account
+      summary: Disconnect the active store's OzoneExpress account
       tags:
         - Shipping - OzoneExpress
   /shipping/ozoneexpress/parcels:
     post:
-      description: 'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. The authenticated user must connect OzoneExpress first. Zomaal maps this JSON payload to the provider field names and injects the stored credentials server-side.'
+      description: 'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. The active store must connect OzoneExpress first. Zomaal maps this JSON payload to the provider field names and injects the stored credentials server-side.'
       operationId: createOzoneExpressParcel
       parameters: []
       requestBody:
@@ -5010,7 +5154,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The current user has not connected an OzoneExpress account.
+          description: The active store has not connected an OzoneExpress account.
           content:
             application/json:
               schema:
@@ -5034,9 +5178,33 @@ paths:
         - Shipping - OzoneExpress
   /shipping/ozoneexpress/shipments:
     get:
-      description: Returns user-scoped local parcels with backend pagination, search, and normalized-status filtering.
+      description: Returns store-scoped local parcels with backend pagination, search, and normalized-status filtering.
       operationId: listStoredOzoneExpressShipments
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: search
           required: false
           in: query
@@ -5142,11 +5310,36 @@ paths:
     get:
       operationId: getOzoneExpressOverview
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: days
           required: false
           in: query
+          deprecated: true
+          description: Deprecated shortcut for the last N days. Ignored when `from` or `to` is sent.
           schema:
-            default: 7
             type: number
             enum:
               - 7
@@ -5306,7 +5499,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The current user has not connected an OzoneExpress account.
+          description: The active store has not connected an OzoneExpress account.
           content:
             application/json:
               schema:
@@ -5330,7 +5523,7 @@ paths:
         - Shipping - OzoneExpress
   /shipping/ozoneexpress/tracking:
     post:
-      description: 'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Accepts either one provider tracking number or an array. The authenticated user must connect OzoneExpress first.'
+      description: 'Requires `Authorization: Bearer <accessToken>` and `Content-Type: application/json`. Accepts either one provider tracking number or an array. The active store must connect OzoneExpress first.'
       operationId: trackOzoneExpressParcels
       parameters: []
       requestBody:
@@ -5381,7 +5574,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The current user has not connected an OzoneExpress account.
+          description: The active store has not connected an OzoneExpress account.
           content:
             application/json:
               schema:
@@ -5431,7 +5624,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The current user has not connected an OzoneExpress account.
+          description: The active store has not connected an OzoneExpress account.
           content:
             application/json:
               schema:
@@ -5505,7 +5698,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The current user has not connected an OzoneExpress account.
+          description: The active store has not connected an OzoneExpress account.
           content:
             application/json:
               schema:
@@ -5573,7 +5766,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The current user has not connected an OzoneExpress account.
+          description: The active store has not connected an OzoneExpress account.
           content:
             application/json:
               schema:
@@ -5792,6 +5985,30 @@ paths:
     get:
       operationId: Ameex_list
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: search
           required: false
           in: query
@@ -5849,11 +6066,36 @@ paths:
     get:
       operationId: Ameex_getOverview
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: days
           required: false
           in: query
+          deprecated: true
+          description: Deprecated shortcut for the last N days. Ignored when `from` or `to` is sent.
           schema:
-            default: 7
             type: number
             enum:
               - 7
@@ -5983,24 +6225,36 @@ paths:
       summary: Receive an Ameex parcel status webhook
       tags:
         - Provider Webhooks
+  /shipping/olivraison/webhook/{token}:
+    post:
+      description: 'Olivraison does not sign callbacks, so each store gets a secret URL (see `webhookUrl` on the Olivraison connection status) to paste in its Olivraison dashboard. Body: `{ "payload": { "order_id": "<tracking ID>", "status": "<status code>" } }`. Replays of the same update are stored once.'
+      operationId: OlivraisonWebhook_receive
+      parameters:
+        - name: token
+          required: true
+          in: path
+          description: Secret per-store webhook token.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                example:
+                  received: true
+                  applied: true
+        '401':
+          description: Unknown webhook token.
+      summary: Receive an Olivraison package status webhook
+      tags:
+        - Provider Webhooks
   /shipping/integrations:
     get:
-      description: Frontend bootstrap endpoint. Returns countries, available companies, the current user’s connection state, instructions, and the exact fields needed to build each credentials form. No credential values are ever returned. The frontend can navigate and search the returned catalog locally without additional API calls.
+      description: Frontend bootstrap endpoint. Returns one flat list of shipping companies (there is no country step; companies not offered yet are left out unless the store is already connected to them), the active store’s connection state, instructions, and the exact fields needed to build each credentials form. No credential values are ever returned. The frontend can navigate and search the returned catalog locally without additional API calls.
       operationId: ShippingIntegrations_list
       parameters:
-        - name: country
-          required: false
-          in: query
-          description: ISO 3166-1 alpha-2 country code.
-          schema:
-            example: MA
-            type: string
-            enum:
-              - MA
-              - DZ
-              - TN
-              - LY
-              - EG
         - name: search
           required: false
           in: query
@@ -6034,7 +6288,7 @@ paths:
         - Shipping Integrations
   /shipping/integrations/suggestions:
     post:
-      description: Stores a courier integration request for review. The authenticated user can submit a courier name, optional website, supported country, and notes. This operation does not contact the suggested courier.
+      description: Stores a courier integration request for review. The active store can submit a courier name, optional website, supported country, and notes. This operation does not contact the suggested courier.
       operationId: ShippingIntegrations_suggestCourier
       parameters: []
       requestBody:
@@ -6082,6 +6336,8 @@ paths:
               - forcelog
               - ozoneexpress
               - ameex
+              - olivraison
+              - cathedis
             type: string
       requestBody:
         required: true
@@ -6182,6 +6438,46 @@ paths:
                           type: string
                           writeOnly: true
                           example: your-ameex-api-key
+                - title: Olivraison credentials
+                  type: object
+                  required:
+                    - credentials
+                  additionalProperties: false
+                  properties:
+                    credentials:
+                      type: object
+                      required:
+                        - apiKey
+                        - secretKey
+                      additionalProperties: false
+                      properties:
+                        apiKey:
+                          type: string
+                          example: your-olivraison-api-key
+                        secretKey:
+                          type: string
+                          writeOnly: true
+                          example: your-olivraison-secret-key
+                - title: Cathedis credentials
+                  type: object
+                  required:
+                    - credentials
+                  additionalProperties: false
+                  properties:
+                    credentials:
+                      type: object
+                      required:
+                        - username
+                        - password
+                      additionalProperties: false
+                      properties:
+                        username:
+                          type: string
+                          example: your-cathedis-username
+                        password:
+                          type: string
+                          writeOnly: true
+                          example: your-cathedis-password
             examples:
               sendit:
                 summary: Sendit credentials
@@ -6211,6 +6507,18 @@ paths:
                   credentials:
                     apiId: '8024'
                     apiKey: your-ameex-api-key
+              olivraison:
+                summary: Olivraison credentials
+                value:
+                  credentials:
+                    apiKey: your-olivraison-api-key
+                    secretKey: your-olivraison-secret-key
+              cathedis:
+                summary: Cathedis credentials
+                value:
+                  credentials:
+                    username: your-cathedis-username
+                    password: your-cathedis-password
       responses:
         '201':
           description: Provider credentials verified and connection saved.
@@ -6230,8 +6538,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: 'Only the store owner can connect or disconnect a shipping company (`reason: OWNER_REQUIRED`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
         '404':
-          description: Unknown or unsupported shipping company code.
+          description: 'Unknown shipping company code, or a company not offered yet (`reason: COURIER_NOT_AVAILABLE`; Olivraison and Cathedis until switched on).'
           content:
             application/json:
               schema:
@@ -6254,7 +6568,7 @@ paths:
       tags:
         - Shipping Integrations
     delete:
-      description: Deletes the authenticated user’s encrypted credentials for the selected company. This operation is idempotent.
+      description: Deletes the active store’s encrypted credentials for the selected company. This operation is idempotent.
       operationId: ShippingIntegrations_disconnect
       parameters:
         - name: companyCode
@@ -6267,6 +6581,8 @@ paths:
               - forcelog
               - ozoneexpress
               - ameex
+              - olivraison
+              - cathedis
             type: string
       responses:
         '200':
@@ -6341,6 +6657,8 @@ paths:
               - forcelog
               - ozoneexpress
               - ameex
+              - olivraison
+              - cathedis
             type: string
       responses:
         '200':
@@ -6368,6 +6686,32 @@ paths:
               - forcelog
               - ozoneexpress
               - ameex
+              - olivraison
+              - cathedis
+            type: string
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
             type: string
         - name: search
           required: false
@@ -6441,6 +6785,8 @@ paths:
               - forcelog
               - ozoneexpress
               - ameex
+              - olivraison
+              - cathedis
             type: string
         - name: limit
           required: false
@@ -6508,12 +6854,39 @@ paths:
               - forcelog
               - ozoneexpress
               - ameex
+              - olivraison
+              - cathedis
+            type: string
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last calendar day in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone used for the day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
             type: string
         - name: days
           required: false
           in: query
+          deprecated: true
+          description: Deprecated shortcut for the last N days. Ignored when `from` or `to` is sent.
           schema:
-            default: 7
             type: number
             enum:
               - 7
@@ -6545,6 +6918,8 @@ paths:
               - forcelog
               - ozoneexpress
               - ameex
+              - olivraison
+              - cathedis
             type: string
         - name: code
           required: true
@@ -6577,6 +6952,8 @@ paths:
               - forcelog
               - ozoneexpress
               - ameex
+              - olivraison
+              - cathedis
             type: string
         - name: code
           required: true
@@ -6641,7 +7018,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The Shopify shop is already connected to a different Zomaal store.
+          description: 'The Shopify shop is already connected to a different Zomaal store, or this store already has a different Shopify account connected (`reason: PLATFORM_ACCOUNT_ALREADY_CONNECTED`; disconnect it first).'
           content:
             application/json:
               schema:
@@ -7351,7 +7728,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The Shopify store is already connected to another Zomaal store.
+          description: 'The Shopify store is already connected to another Zomaal store, or this store already has a different Shopify account connected (`reason: PLATFORM_ACCOUNT_ALREADY_CONNECTED`; disconnect it first). When a failure redirect URL is configured, the same reason is added as `reason` to the redirect.'
           content:
             application/json:
               schema:
@@ -8067,6 +8444,37 @@ paths:
       description: Returns orders synchronized from all connected platforms. Cancelled and refunded orders are excluded by default.
       operationId: Ecommerce_listOrders
       parameters:
+        - name: connectionId
+          required: false
+          in: query
+          description: 'Stores tab: only orders from this connected store account (an id from GET /ecommerce/connections).'
+          schema:
+            format: uuid
+            type: string
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first order day (processedAt) in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last order day (processedAt) in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone for the from/to day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: platform
           required: false
           in: query
@@ -8193,6 +8601,37 @@ paths:
       description: Exports every matching order using the same filters and defaults as GET /ecommerce/orders, without pagination. Maximum 10,000 rows; narrow filters if exceeded. Contains order and dispatch data but no customer contact information.
       operationId: Ecommerce_exportOrders
       parameters:
+        - name: connectionId
+          required: false
+          in: query
+          description: 'Stores tab: only orders from this connected store account (an id from GET /ecommerce/connections).'
+          schema:
+            format: uuid
+            type: string
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first order day (processedAt) in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last order day (processedAt) in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone for the from/to day boundaries.
+          schema:
+            maxLength: 64
+            default: UTC
+            type: string
         - name: platform
           required: false
           in: query
@@ -9622,7 +10061,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The YouCan store is already connected to another Zomaal store.
+          description: 'The YouCan store is already connected to another Zomaal store, or this store already has a different YouCan account connected (`reason: PLATFORM_ACCOUNT_ALREADY_CONNECTED`; disconnect it first). When a failure redirect URL is configured, the same reason is added as `reason` to the redirect.'
           content:
             application/json:
               schema:
@@ -10224,7 +10663,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '409':
-          description: The Lightfunnels account is already connected to another Zomaal store.
+          description: 'The Lightfunnels account is already connected to another Zomaal store, or this store already has a different Lightfunnels account connected (`reason: PLATFORM_ACCOUNT_ALREADY_CONNECTED`; disconnect it first). When a failure redirect URL is configured, the same reason is added as `reason` to the redirect.'
           content:
             application/json:
               schema:
@@ -13057,6 +13496,7 @@ paths:
         - Ads
   /ads/connections/{id}:
     delete:
+      description: Stops syncing, removes its selected campaigns and unlinks their products. Spend already synced is kept.
       operationId: Ads_disconnect
       parameters:
         - name: id
@@ -13086,14 +13526,39 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Disconnect an ad platform account
+      summary: Disconnect one ad account ("Disconnect Account")
       tags:
         - Ads
   /ads/campaigns:
     get:
-      description: Backs the Metrics tab campaign cards (Spent/Clicks/Results/Cost-R + expandable detail). available is false when the platform has no ACTIVE connection yet.
+      description: Backs the Metrics tab campaign cards (Spent/Clicks/Results/Cost-R/ROAS + expandable detail). Filter by ad account (connectionId), status and date range (from/to/timezone; omit for all time). ROAS = delivered revenue of the linked product, split by spend between campaigns sharing it, ÷ spend, both in the store currency. available is false when the platform has no ACTIVE connection yet.
       operationId: Ads_getCampaigns
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first date (YYYY-MM-DD) in `timezone`. Ad spend uses the provider daily snapshot dates; ROAS revenue uses the order date in `timezone`. Omit from and to for all time (MAX).
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last date (YYYY-MM-DD) in `timezone`.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-10'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone for the date boundaries and for "today".
+          schema:
+            maxLength: 64
+            default: UTC
+            example: Asia/Dubai
+            type: string
         - name: platform
           required: true
           in: query
@@ -13104,12 +13569,28 @@ paths:
               - META
               - GOOGLE
               - SNAPCHAT
+        - name: connectionId
+          required: false
+          in: query
+          description: 'Ad account dropdown: only this AdsConnection. Omit for every ad account of the platform.'
+          schema:
+            format: uuid
+            type: string
+        - name: status
+          required: false
+          in: query
+          schema:
+            default: all
+            type: string
+            enum:
+              - all
+              - active
+              - inactive
         - name: days
           required: false
           in: query
-          description: Rolling reporting window ending today. Use 1 for Today.
+          description: Legacy rolling window ending today in `timezone` (1 = Today). Do not combine with from/to. Without days, from and to, the range is all time.
           schema:
-            default: 1
             type: number
             enum:
               - 1
@@ -13148,19 +13629,47 @@ paths:
         - Ads
   /ads/statistics:
     get:
-      description: Backs the Statistic tab ring chart + per-platform legend for one selected metric. Platforms with no ACTIVE connection report available:false and a 0 share.
+      description: Backs the Statistic tab ring chart + per-platform legend for one selected metric. Money metrics are converted to the store currency at each day's rate; spend without a rate is listed in unconverted. Platforms with no ACTIVE connection report available:false and a 0 share.
       operationId: Ads_getStatistics
       parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first date (YYYY-MM-DD) in `timezone`. Ad spend uses the provider daily snapshot dates; ROAS revenue uses the order date in `timezone`. Omit from and to for all time (MAX).
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last date (YYYY-MM-DD) in `timezone`.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-10'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone for the date boundaries and for "today".
+          schema:
+            maxLength: 64
+            default: UTC
+            example: Asia/Dubai
+            type: string
         - name: period
           required: false
           in: query
+          description: Rolling window ending today in `timezone` (week = 7 days, month = 30, quarter = 90; max = all time). Ignored when from or to is given.
           schema:
             default: month
             type: string
             enum:
+              - today
               - week
               - month
               - quarter
+              - max
         - name: metric
           required: false
           in: query
@@ -13178,6 +13687,7 @@ paths:
               - reach
               - impressions
               - conversionRate
+              - roas
       responses:
         '200':
           headers:
@@ -13206,6 +13716,446 @@ paths:
       security:
         - bearer: []
       summary: Get the cross-platform metric breakdown ring chart
+      tags:
+        - Ads
+  /ads/business-accounts:
+    get:
+      description: One business account per platform (Meta Business Manager, TikTok Business Center, Snapchat organization, or the Google login). Platforms never connected are absent. After the OAuth redirect, status PENDING_SELECTION means the merchant must choose a business.
+      operationId: Ads_listBusinessAccounts
+      parameters:
+        - name: platform
+          required: false
+          in: query
+          schema:
+            enum:
+              - TIKTOK
+              - META
+              - GOOGLE
+              - SNAPCHAT
+            type: string
+      responses:
+        '200':
+          headers:
+            Cache-Control:
+              description: Ads data is private to the authenticated store and must not be cached.
+              schema:
+                type: string
+                example: private, no-store
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsBusinessAccountListDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: List the store business account per platform
+      tags:
+        - Ads
+  /ads/business-accounts/{id}/businesses:
+    get:
+      description: Read at the last authorization. Connect again to refresh the list.
+      operationId: Ads_listBusinesses
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          headers:
+            Cache-Control:
+              description: Ads data is private to the authenticated store and must not be cached.
+              schema:
+                type: string
+                example: private, no-store
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsBusinessOptionListDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Business account not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Businesses this login can connect ("Business Manager" screen)
+      tags:
+        - Ads
+  /ads/business-accounts/{id}/select:
+    post:
+      description: Allowed while no ad account is imported from the current business. Ad accounts of the chosen business that were connected before business accounts existed are adopted.
+      operationId: Ads_selectBusiness
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SelectAdsBusinessDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsBusinessAccountDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Business account or business not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: Ad accounts are already imported from another business, or the platform must be connected again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Choose the one business account for this platform
+      tags:
+        - Ads
+  /ads/business-accounts/{id}/ad-accounts:
+    get:
+      description: imported marks the ones already in Zomaal. Empty until a business is selected.
+      operationId: Ads_listBusinessAdAccounts
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          headers:
+            Cache-Control:
+              description: Ads data is private to the authenticated store and must not be cached.
+              schema:
+                type: string
+                example: private, no-store
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsBusinessAdAccountListDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Business account not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Ad accounts of the selected business ("Ad Accounts" / "Select ad account")
+      tags:
+        - Ads
+  /ads/business-accounts/{id}/ad-accounts/import:
+    post:
+      description: Adds the listed ad accounts; already imported ones stay. Then choose campaigns per ad account with POST /ads/{platform}/campaigns/{connectionId}/selection.
+      operationId: Ads_importAdAccounts
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportAdAccountsDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsConnectionListDto'
+        '400':
+          description: Invalid body, or the platform reported no currency for an ad account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Business account or ad account not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: No business selected yet, or the platform must be connected again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Import ad accounts from the selected business ("Import N accounts")
+      tags:
+        - Ads
+  /ads/business-accounts/{id}:
+    delete:
+      description: Stops syncing, removes the selected campaigns and unlinks their products. Nothing is deleted on the ad platform, and spend already synced stays in Home and Expenses.
+      operationId: Ads_disconnectBusiness
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsBusinessAccountDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Business account not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Disconnect the business account and all its ad accounts
+      tags:
+        - Ads
+  /ads/connections/{id}/campaigns:
+    get:
+      description: Backs the ad account Campaigns screen (search, All/Active/Inactive with counts, Link Product). Reads Zomaal data only; use the platform campaign list to add campaigns.
+      operationId: Ads_listImportedCampaigns
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: status
+          required: false
+          in: query
+          schema:
+            default: all
+            type: string
+            enum:
+              - all
+              - active
+              - inactive
+        - name: search
+          required: false
+          in: query
+          description: Case-insensitive campaign name search.
+          schema:
+            type: string
+      responses:
+        '200':
+          headers:
+            Cache-Control:
+              description: Ads data is private to the authenticated store and must not be cached.
+              schema:
+                type: string
+                example: private, no-store
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsImportedCampaignListDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Connection not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Imported campaigns of one ad account, with their linked product
+      tags:
+        - Ads
+  /ads/campaigns/{id}/product:
+    put:
+      description: One product per campaign; a product can have several campaigns. ROAS counts delivered sales of this product. Send productId null to unlink.
+      operationId: Ads_linkProduct
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: AdsCampaign id.
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkCampaignProductDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsImportedCampaignDto'
+        '400':
+          description: productId missing or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Campaign or product not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: The campaign is not imported, or the product is archived.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Link a product to a campaign, swap it, or unlink it
+      tags:
+        - Ads
+  /ads/campaigns/{id}:
+    delete:
+      description: Stops tracking and unlinks its product. Nothing changes on the ad platform; spend already synced is kept.
+      operationId: Ads_removeCampaign
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: AdsCampaign id.
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '204':
+          description: Removed.
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Campaign not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Remove a campaign from Zomaal ("Delete campaign?")
+      tags:
+        - Ads
+  /ads/products/{productId}/campaigns:
+    get:
+      description: Every platform. Empty list (200) when none are linked.
+      operationId: Ads_listProductCampaigns
+      parameters:
+        - name: productId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          headers:
+            Cache-Control:
+              description: Ads data is private to the authenticated store and must not be cached.
+              schema:
+                type: string
+                example: private, no-store
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsProductCampaignListDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: Product not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Campaigns linked to a product ("Linked Campaigns")
       tags:
         - Ads
   /ads/tiktok/auth/start:
@@ -13338,7 +14288,7 @@ paths:
         - Ads — TikTok
   /auth/tiktok/callback:
     get:
-      description: Public browser callback invoked by TikTok. Validates and consumes the single-use OAuth state, exchanges the auth code, and stores one AdsConnection per advertiser account TikTok granted access to. Do not add a Zomaal bearer token.
+      description: Public browser callback invoked by TikTok. Validates and consumes the single-use OAuth state, exchanges the auth code, and saves the grant on the store business account for this platform (selected automatically when the login has one business). Do not add a Zomaal bearer token.
       operationId: TikTokAdsOAuth_callback
       parameters:
         - name: error
@@ -13362,7 +14312,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TikTokAuthCompleteResponseDto'
+                $ref: '#/components/schemas/AdsAuthCompleteResponseDto'
         '302':
           description: Redirects to TIKTOK_ADS_AUTH_SUCCESS_REDIRECT_URL with tiktok_ads=connected.
         '400':
@@ -13575,7 +14525,7 @@ paths:
         - Ads — Google
   /auth/google-ads/callback:
     get:
-      description: Public browser callback invoked by Google. Consumes the single-use state, exchanges the code, and stores one AdsConnection per accessible advertiser account. Do not add a Zomaal bearer token.
+      description: Public browser callback invoked by Google. Consumes the single-use state, exchanges the code, and saves the grant on the store business account for this platform (selected automatically when the login has one business). Do not add a Zomaal bearer token.
       operationId: GoogleAdsOAuth_callback
       parameters:
         - name: error
@@ -13599,7 +14549,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GoogleAdsAuthCompleteResponseDto'
+                $ref: '#/components/schemas/AdsAuthCompleteResponseDto'
         '302':
           description: Redirects to GOOGLE_ADS_AUTH_SUCCESS_REDIRECT_URL with google_ads=connected (or the failure URL with google_ads=failed).
         '400':
@@ -13818,7 +14768,7 @@ paths:
         - Ads — Meta
   /auth/meta-ads/callback:
     get:
-      description: Public browser callback invoked by Facebook. Consumes the single-use state, exchanges the code for a long-lived token, and stores one AdsConnection per active ad account. Do not add a Zomaal bearer token.
+      description: Public browser callback invoked by Facebook. Consumes the single-use state, exchanges the code for a long-lived token, and saves the grant on the store business account for this platform (selected automatically when the login has one business). Do not add a Zomaal bearer token.
       operationId: MetaAdsOAuth_callback
       parameters:
         - name: error
@@ -13842,7 +14792,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MetaAdsAuthCompleteResponseDto'
+                $ref: '#/components/schemas/AdsAuthCompleteResponseDto'
         '302':
           description: Redirects to META_ADS_AUTH_SUCCESS_REDIRECT_URL with meta_ads=connected (or the failure URL with meta_ads=failed).
         '400':
@@ -13978,11 +14928,16 @@ paths:
         - Ads — Snapchat
   /auth/snapchat-ads/callback:
     get:
+      description: Saves the grant on the store business account for Snapchat, grouping ad accounts by organization. Redirects to SNAPCHAT_ADS_AUTH_SUCCESS_REDIRECT_URL when configured.
       operationId: SnapchatAdsOAuth_callback
       parameters: []
       responses:
         '200':
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdsAuthCompleteResponseDto'
       summary: Snapchat browser OAuth callback; consumes single-use state and stores encrypted credentials
       tags:
         - Ads — Snapchat OAuth
@@ -14386,7 +15341,7 @@ paths:
         - Staff
   /staff/{staffId}/status:
     patch:
-      description: Removal is deactivate-only — staff members are never deleted.
+      description: 'Removal is deactivate-only — staff members are never deleted. Inactive staff cannot sign in or access the store, and their scheduled salary is paused: no new salary records or expenses are created while inactive. Existing records and history stay. On reactivation the schedule resumes at the next due date on or after today; the inactive period is not backfilled.'
       operationId: Staff_setStatus
       parameters:
         - name: staffId
@@ -14461,6 +15416,8 @@ paths:
         - Staff Salary
   /staff/salary/trend:
     get:
+      deprecated: true
+      description: 'Deprecated: the salary breakdown chart was removed from the Staff Salary overview. Kept for older app versions.'
       operationId: StaffSalary_trend
       parameters:
         - name: months
@@ -14504,6 +15461,7 @@ paths:
         - Staff Salary
   /staff/salary/payments:
     get:
+      description: '`counts` gives the number for each filter tag regardless of the selected status.'
       operationId: StaffSalary_listStorePayments
       parameters:
         - name: timezone
@@ -15275,7 +16233,8 @@ paths:
         - Expenses
   /expenses/trend:
     get:
-      description: Monthly recorded expenses, tracked daily ad spend and courier ledger costs in the supplied phone timezone. Ad spend retains provider calendar dates. Missing exchange rates are reported separately.
+      deprecated: true
+      description: 'Deprecated: the Expenses overview tab that showed this chart was removed; the breakdown screen uses /expenses/summary. Kept for older app versions. Monthly recorded expenses, tracked daily ad spend and courier ledger costs in the supplied phone timezone. Ad spend retains provider calendar dates. Missing exchange rates are reported separately.'
       operationId: Expenses_trend
       parameters:
         - name: months
@@ -15792,6 +16751,64 @@ paths:
       summary: Customers list — search, totals, high-risk flag
       tags:
         - Customers
+  /customers/export:
+    get:
+      description: 'Every customer matching the same `search` as GET /customers (page/limit are ignored), newest first. Streamed, so there is no row limit. Columns: Phone, Name, Address, City, Total orders, Returns, Cancellations, Refusals, No answer, Total risk actions, High risk, Blacklisted, Blacklisted at (UTC), Blacklist reason, Customer since (UTC). UTF-8 with BOM; cells that would run as spreadsheet formulas are prefixed with an apostrophe.'
+      operationId: Customers_export
+      parameters:
+        - name: search
+          required: false
+          in: query
+          description: Matches name or phone number.
+          schema:
+            type: string
+        - name: page
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 1000000
+            default: 1
+            type: number
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+      responses:
+        '200':
+          description: CSV file, with the header row even when no customer matches.
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Invalid query.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: Missing customers.view permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Customers list — Export as CSV
+      tags:
+        - Customers
   /customers/blacklist/settings:
     get:
       operationId: Customers_getBlacklistSettings
@@ -15902,6 +16919,245 @@ paths:
       security:
         - bearer: []
       summary: Blacklist screen — total, At Risk Customers, Blacklisted Customers
+      tags:
+        - Customers
+    post:
+      description: 'Normalizes the phone (Morocco first) and reuses the store customer with that number, or creates one so their future orders are caught. Their open orders that have not gone to a courier are flagged on the Blacklisted Orders screen (held when Blacklist Protection is on). Already blacklisted: returned unchanged.'
+      operationId: Customers_addPhoneToBlacklist
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddPhoneToBlacklistDto'
+      responses:
+        '201':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerDetailResponseDto'
+        '400':
+          description: Missing or invalid phone number.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: Missing customers.blacklist permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: Several historical customer records use this phone; reconcile them first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Blacklist Customers — Add to blacklist by phone number
+      tags:
+        - Customers
+  /customers/blacklist/orders:
+    get:
+      description: Orders placed by blacklisted customers, newest first, with full order details. `from`/`to` filter on the order date in `timezone`; `counts` gives every filter tab for the same dates and search.
+      operationId: Customers_listBlacklistedOrders
+      parameters:
+        - name: from
+          required: false
+          in: query
+          description: Inclusive first order date (when the order was placed) in `timezone`. Omit both bounds for all time.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: Inclusive last order date in `timezone`.
+          schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            example: '2026-12-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: IANA timezone for the date bounds. Times are stored in UTC.
+          schema:
+            maxLength: 64
+            default: UTC
+            example: Asia/Dubai
+            type: string
+        - name: status
+          required: false
+          in: query
+          description: Filter tab. Omit for all. `counts` in the response always covers every tab for the same dates and search.
+          schema:
+            type: string
+            enum:
+              - PENDING
+              - SENT_ANYWAY
+              - CANCELLED
+              - WARNED
+        - name: search
+          required: false
+          in: query
+          description: Order number, customer phone or customer name.
+          schema:
+            maxLength: 100
+            type: string
+        - name: page
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 1000000
+            default: 1
+            type: number
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlacklistedOrdersResponseDto'
+        '400':
+          description: Invalid dates, timezone or filters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: Missing customers.blacklist permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Blacklisted Orders screen
+      tags:
+        - Customers
+  /customers/blacklist/orders/{orderId}:
+    get:
+      operationId: Customers_getBlacklistedOrder
+      parameters:
+        - name: orderId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlacklistedOrderDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: Missing customers.blacklist permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: The order is not flagged in this store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: One blacklisted order
+      tags:
+        - Customers
+  /customers/blacklist/orders/{orderId}/decision:
+    post:
+      description: Decides a PENDING or WARNED blacklisted order once; the decision is recorded on the order timeline. Needs customers.blacklist; CANCEL also needs orders.cancel. SEND_ANYWAY releases it for courier dispatch. CANCEL cancels manual orders; Shopify / YouCan / Lightfunnels orders are cancelled in Zomaal only (dispatch blocked, `platformCancelRequired`). Repeating the same action returns the same result.
+      operationId: Customers_decideBlacklistedOrder
+      parameters:
+        - name: orderId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlacklistDecisionDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlacklistedOrderDto'
+        '400':
+          description: Invalid action.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: Missing customers.blacklist, or orders.cancel for CANCEL (reason PERMISSION_DENIED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: The order is not flagged in this store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: The other action was already taken (reason BLACKLIST_DECISION_CONFLICT), or the order was already sent to a courier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Send anyway / Cancel shipment
       tags:
         - Customers
   /customers/{customerId}:
@@ -20213,6 +21469,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
         permissionsByModule:
           type: object
           description: Same permissions grouped by module for nav / Access Restricted screens.
@@ -20244,12 +21504,60 @@ components:
                 - analytics.export
                 - shop.view
                 - shop.purchase
+                - purchases.view
+                - purchases.manage
+                - integrations.view
+                - integrations.manage
       required:
         - storeId
         - baseCurrency
         - isOwner
         - effectivePermissions
         - permissionsByModule
+    PermissionDetailDto:
+      type: object
+      properties:
+        key:
+          type: string
+          enum:
+            - orders.view
+            - orders.edit
+            - orders.cancel
+            - orders.export
+            - returns.view
+            - returns.process
+            - returns.scan
+            - products.view
+            - products.add
+            - products.edit
+            - products.delete
+            - expenses.view
+            - expenses.add
+            - expenses.edit
+            - expenses.delete
+            - ads.view
+            - ads.manage
+            - customers.view
+            - customers.blacklist
+            - analytics.view
+            - analytics.export
+            - shop.view
+            - shop.purchase
+            - purchases.view
+            - purchases.manage
+            - integrations.view
+            - integrations.manage
+          description: Permission key.
+        label:
+          type: string
+          description: Short toggle label.
+        description:
+          type: string
+          description: One-line note explaining the permission.
+      required:
+        - key
+        - label
+        - description
     PermissionModuleDto:
       type: object
       properties:
@@ -20264,6 +21572,20 @@ components:
             - customers
             - analytics
             - shop
+            - purchases
+            - integrations
+        label:
+          type: string
+          description: Module name shown in Staff Details.
+        description:
+          type: string
+          description: One-line note explaining the module.
+        hidden:
+          type: boolean
+          description: True when the module is not shown as a toggle. Its keys are still granted and enforced (analytics gates Home).
+        enforced:
+          type: boolean
+          description: False while no route checks this module yet (integrations). Granting it is stored but has no effect until it is enforced.
         permissions:
           type: array
           items:
@@ -20292,9 +21614,23 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
+        permissionDetails:
+          description: Same keys as `permissions`, with a label and note each.
+          type: array
+          items:
+            $ref: '#/components/schemas/PermissionDetailDto'
       required:
         - module
+        - label
+        - description
+        - hidden
+        - enforced
         - permissions
+        - permissionDetails
     PermissionsCatalogueResponseDto:
       type: object
       properties:
@@ -21318,68 +22654,54 @@ components:
       required:
         - data
         - pagination
-    SenditOverviewPeriodDto:
+    CourierOverviewPeriodDto:
       type: object
       properties:
-        days:
-          type: number
-          enum:
-            - 7
-            - 30
-            - 90
-          example: 7
         from:
-          type: string
-          format: date-time
+          type: object
+          nullable: true
+          example: '2026-12-01'
         to:
-          type: string
-          format: date-time
+          type: object
+          nullable: true
+          example: '2026-12-31'
         timezone:
           type: string
-          enum:
-            - UTC
           example: UTC
       required:
-        - days
-        - from
-        - to
         - timezone
-    SenditOverviewMetricsDto:
+    CourierOverviewMetricsDto:
       type: object
       properties:
         totalShipments:
           type: number
-          example: 1842
+          description: Shipments created in the period.
         activeShipments:
           type: number
-          example: 120
+          description: Shipments not yet finished.
         deliveredShipments:
           type: number
-          example: 1510
         returnedShipments:
           type: number
-          example: 46
+          description: Refused or returned shipments.
+        resolvedShipments:
+          type: number
+          description: 'Finished shipments: delivered, cancelled, refused or returned.'
         deliveredRate:
           type: number
-          description: Delivered shipments divided by resolved shipments (delivered, cancelled, refused, or in a return state).
-          example: 94.38
+          description: 'Delivery Rate card: delivered ÷ finished shipments, as a percentage with 2 decimals. 0 when nothing has finished.'
         returnRate:
           type: number
-          description: Shipments currently in a normalized return state divided by all shipments.
-          example: 2.5
-        averageDeliveryDays:
-          type: object
-          nullable: true
-          description: Average elapsed days from provider creation to the first delivered timeline event.
-          example: 2.3
+          description: 'Return Rate card: refused or returned ÷ finished shipments, as a percentage with 2 decimals. 0 when nothing has finished.'
       required:
         - totalShipments
         - activeShipments
         - deliveredShipments
         - returnedShipments
+        - resolvedShipments
         - deliveredRate
         - returnRate
-    SenditStatusBreakdownItemDto:
+    CourierStatusCountDto:
       type: object
       properties:
         status:
@@ -21406,45 +22728,20 @@ components:
             - UNKNOWN
         count:
           type: number
-          example: 120
       required:
         - status
         - count
-    SenditPerformancePointDto:
-      type: object
-      properties:
-        date:
-          type: string
-          example: '2026-08-13'
-        shipmentCount:
-          type: number
-          example: 18
-        delivered:
-          type: number
-          example: 14
-        returned:
-          type: number
-          example: 2
-      required:
-        - date
-        - shipmentCount
-        - delivered
-        - returned
-    SenditTopCityDto:
+    CourierCityDto:
       type: object
       properties:
         city:
           type: string
-          example: Casablanca
         shipments:
           type: number
-          example: 420
         delivered:
           type: number
-          example: 398
         deliveryRate:
           type: number
-          example: 94.76
       required:
         - city
         - shipments
@@ -21454,30 +22751,24 @@ components:
       type: object
       properties:
         period:
-          $ref: '#/components/schemas/SenditOverviewPeriodDto'
+          $ref: '#/components/schemas/CourierOverviewPeriodDto'
         metrics:
-          $ref: '#/components/schemas/SenditOverviewMetricsDto'
+          $ref: '#/components/schemas/CourierOverviewMetricsDto'
         statusBreakdown:
           type: array
           items:
-            $ref: '#/components/schemas/SenditStatusBreakdownItemDto'
-        performance:
-          type: array
-          items:
-            $ref: '#/components/schemas/SenditPerformancePointDto'
+            $ref: '#/components/schemas/CourierStatusCountDto'
         topCities:
           type: array
           items:
-            $ref: '#/components/schemas/SenditTopCityDto'
+            $ref: '#/components/schemas/CourierCityDto'
         dataUpdatedAt:
           type: object
           nullable: true
-          format: date-time
       required:
         - period
         - metrics
         - statusBreakdown
-        - performance
         - topCities
     SenditShipmentSyncResponseDto:
       type: object
@@ -22419,160 +23710,29 @@ components:
             $ref: '#/components/schemas/QuickLivraisonDeliveryDto'
       required:
         - parcels
-    QuickLivraisonOverviewPeriodDto:
-      type: object
-      properties:
-        days:
-          type: number
-          enum:
-            - 7
-            - 30
-            - 90
-        from:
-          type: string
-          format: date-time
-        to:
-          type: string
-          format: date-time
-        timezone:
-          type: string
-          enum:
-            - UTC
-      required:
-        - days
-        - from
-        - to
-        - timezone
-    QuickLivraisonOverviewMetricsDto:
-      type: object
-      properties:
-        totalShipments:
-          type: number
-        activeShipments:
-          type: number
-        deliveredShipments:
-          type: number
-        returnedShipments:
-          type: number
-        deliveredRate:
-          type: number
-        returnRate:
-          type: number
-        averageDeliveryDays:
-          type: object
-          nullable: true
-      required:
-        - totalShipments
-        - activeShipments
-        - deliveredShipments
-        - returnedShipments
-        - deliveredRate
-        - returnRate
-    QuickLivraisonStatusBreakdownDto:
-      type: object
-      properties:
-        status:
-          type: string
-          enum:
-            - PENDING
-            - CONFIRMED
-            - PICKUP_PENDING
-            - PICKED_UP
-            - AT_WAREHOUSE
-            - IN_TRANSIT
-            - OUT_FOR_DELIVERY
-            - POSTPONED
-            - UNREACHABLE
-            - DELIVERED
-            - CANCELLED
-            - REFUSED
-            - RETURN_PENDING
-            - RETURN_IN_TRANSIT
-            - RETURNED_TO_WAREHOUSE
-            - RETURN_INSPECTION
-            - RETURNED_TO_STOCK
-            - RETURNED_TO_SELLER
-            - UNKNOWN
-        count:
-          type: number
-      required:
-        - status
-        - count
-    QuickLivraisonPerformancePointDto:
-      type: object
-      properties:
-        date:
-          type: string
-          example: '2026-08-13'
-        shipmentCount:
-          type: number
-        delivered:
-          type: number
-        returned:
-          type: number
-      required:
-        - date
-        - shipmentCount
-        - delivered
-        - returned
-    QuickLivraisonTopCityDto:
-      type: object
-      properties:
-        city:
-          type: string
-        shipments:
-          type: number
-        delivered:
-          type: number
-        deliveryRate:
-          type: number
-      required:
-        - city
-        - shipments
-        - delivered
-        - deliveryRate
-    QuickLivraisonSyncHealthDto:
-      type: object
-      properties:
-        lastSyncedAt:
-          type: object
-          nullable: true
-          format: date-time
-        lastSyncError:
-          type: object
-          nullable: true
     QuickLivraisonOverviewResponseDto:
       type: object
       properties:
         period:
-          $ref: '#/components/schemas/QuickLivraisonOverviewPeriodDto'
+          $ref: '#/components/schemas/CourierOverviewPeriodDto'
         metrics:
-          $ref: '#/components/schemas/QuickLivraisonOverviewMetricsDto'
+          $ref: '#/components/schemas/CourierOverviewMetricsDto'
         statusBreakdown:
           type: array
           items:
-            $ref: '#/components/schemas/QuickLivraisonStatusBreakdownDto'
-        performance:
-          type: array
-          items:
-            $ref: '#/components/schemas/QuickLivraisonPerformancePointDto'
+            $ref: '#/components/schemas/CourierStatusCountDto'
         topCities:
           type: array
           items:
-            $ref: '#/components/schemas/QuickLivraisonTopCityDto'
+            $ref: '#/components/schemas/CourierCityDto'
         dataUpdatedAt:
           type: object
           nullable: true
-          format: date-time
-        sync:
-          $ref: '#/components/schemas/QuickLivraisonSyncHealthDto'
       required:
         - period
         - metrics
         - statusBreakdown
-        - performance
         - topCities
-        - sync
     ForceLogConnectionStatusDto:
       type: object
       properties:
@@ -22686,160 +23846,29 @@ components:
         - PHONE
         - CITY
         - ADDRESS
-    ForceLogOverviewPeriodDto:
-      type: object
-      properties:
-        days:
-          type: number
-          enum:
-            - 7
-            - 30
-            - 90
-        from:
-          type: string
-          format: date-time
-        to:
-          type: string
-          format: date-time
-        timezone:
-          type: string
-          enum:
-            - UTC
-      required:
-        - days
-        - from
-        - to
-        - timezone
-    ForceLogOverviewMetricsDto:
-      type: object
-      properties:
-        totalShipments:
-          type: number
-        activeShipments:
-          type: number
-        deliveredShipments:
-          type: number
-        returnedShipments:
-          type: number
-        deliveredRate:
-          type: number
-        returnRate:
-          type: number
-        averageDeliveryDays:
-          type: object
-          nullable: true
-      required:
-        - totalShipments
-        - activeShipments
-        - deliveredShipments
-        - returnedShipments
-        - deliveredRate
-        - returnRate
-    ForceLogStatusBreakdownDto:
-      type: object
-      properties:
-        status:
-          type: string
-          enum:
-            - PENDING
-            - CONFIRMED
-            - PICKUP_PENDING
-            - PICKED_UP
-            - AT_WAREHOUSE
-            - IN_TRANSIT
-            - OUT_FOR_DELIVERY
-            - POSTPONED
-            - UNREACHABLE
-            - DELIVERED
-            - CANCELLED
-            - REFUSED
-            - RETURN_PENDING
-            - RETURN_IN_TRANSIT
-            - RETURNED_TO_WAREHOUSE
-            - RETURN_INSPECTION
-            - RETURNED_TO_STOCK
-            - RETURNED_TO_SELLER
-            - UNKNOWN
-        count:
-          type: number
-      required:
-        - status
-        - count
-    ForceLogPerformancePointDto:
-      type: object
-      properties:
-        date:
-          type: string
-          example: '2026-08-15'
-        shipmentCount:
-          type: number
-        delivered:
-          type: number
-        returned:
-          type: number
-      required:
-        - date
-        - shipmentCount
-        - delivered
-        - returned
-    ForceLogTopCityDto:
-      type: object
-      properties:
-        city:
-          type: string
-        shipments:
-          type: number
-        delivered:
-          type: number
-        deliveryRate:
-          type: number
-      required:
-        - city
-        - shipments
-        - delivered
-        - deliveryRate
-    ForceLogSyncHealthDto:
-      type: object
-      properties:
-        lastSyncedAt:
-          type: object
-          nullable: true
-          format: date-time
-        lastSyncError:
-          type: object
-          nullable: true
     ForceLogOverviewResponseDto:
       type: object
       properties:
         period:
-          $ref: '#/components/schemas/ForceLogOverviewPeriodDto'
+          $ref: '#/components/schemas/CourierOverviewPeriodDto'
         metrics:
-          $ref: '#/components/schemas/ForceLogOverviewMetricsDto'
+          $ref: '#/components/schemas/CourierOverviewMetricsDto'
         statusBreakdown:
           type: array
           items:
-            $ref: '#/components/schemas/ForceLogStatusBreakdownDto'
-        performance:
-          type: array
-          items:
-            $ref: '#/components/schemas/ForceLogPerformancePointDto'
+            $ref: '#/components/schemas/CourierStatusCountDto'
         topCities:
           type: array
           items:
-            $ref: '#/components/schemas/ForceLogTopCityDto'
+            $ref: '#/components/schemas/CourierCityDto'
         dataUpdatedAt:
           type: object
           nullable: true
-          format: date-time
-        sync:
-          $ref: '#/components/schemas/ForceLogSyncHealthDto'
       required:
         - period
         - metrics
         - statusBreakdown
-        - performance
         - topCities
-        - sync
     ForceLogRelaunchDto:
       type: object
       properties:
@@ -23222,160 +24251,29 @@ components:
         - address
         - price
         - stock
-    OzoneExpressOverviewPeriodDto:
-      type: object
-      properties:
-        days:
-          type: number
-          enum:
-            - 7
-            - 30
-            - 90
-        from:
-          type: string
-          format: date-time
-        to:
-          type: string
-          format: date-time
-        timezone:
-          type: string
-          enum:
-            - UTC
-      required:
-        - days
-        - from
-        - to
-        - timezone
-    OzoneExpressOverviewMetricsDto:
-      type: object
-      properties:
-        totalShipments:
-          type: number
-        activeShipments:
-          type: number
-        deliveredShipments:
-          type: number
-        returnedShipments:
-          type: number
-        deliveredRate:
-          type: number
-        returnRate:
-          type: number
-        averageDeliveryDays:
-          type: object
-          nullable: true
-      required:
-        - totalShipments
-        - activeShipments
-        - deliveredShipments
-        - returnedShipments
-        - deliveredRate
-        - returnRate
-    OzoneExpressStatusBreakdownDto:
-      type: object
-      properties:
-        status:
-          type: string
-          enum:
-            - PENDING
-            - CONFIRMED
-            - PICKUP_PENDING
-            - PICKED_UP
-            - AT_WAREHOUSE
-            - IN_TRANSIT
-            - OUT_FOR_DELIVERY
-            - POSTPONED
-            - UNREACHABLE
-            - DELIVERED
-            - CANCELLED
-            - REFUSED
-            - RETURN_PENDING
-            - RETURN_IN_TRANSIT
-            - RETURNED_TO_WAREHOUSE
-            - RETURN_INSPECTION
-            - RETURNED_TO_STOCK
-            - RETURNED_TO_SELLER
-            - UNKNOWN
-        count:
-          type: number
-      required:
-        - status
-        - count
-    OzoneExpressPerformancePointDto:
-      type: object
-      properties:
-        date:
-          type: string
-          example: '2026-08-15'
-        shipmentCount:
-          type: number
-        delivered:
-          type: number
-        returned:
-          type: number
-      required:
-        - date
-        - shipmentCount
-        - delivered
-        - returned
-    OzoneExpressTopCityDto:
-      type: object
-      properties:
-        city:
-          type: string
-        shipments:
-          type: number
-        delivered:
-          type: number
-        deliveryRate:
-          type: number
-      required:
-        - city
-        - shipments
-        - delivered
-        - deliveryRate
-    OzoneExpressSyncHealthDto:
-      type: object
-      properties:
-        lastSyncedAt:
-          type: object
-          nullable: true
-          format: date-time
-        lastSyncError:
-          type: object
-          nullable: true
     OzoneExpressOverviewResponseDto:
       type: object
       properties:
         period:
-          $ref: '#/components/schemas/OzoneExpressOverviewPeriodDto'
+          $ref: '#/components/schemas/CourierOverviewPeriodDto'
         metrics:
-          $ref: '#/components/schemas/OzoneExpressOverviewMetricsDto'
+          $ref: '#/components/schemas/CourierOverviewMetricsDto'
         statusBreakdown:
           type: array
           items:
-            $ref: '#/components/schemas/OzoneExpressStatusBreakdownDto'
-        performance:
-          type: array
-          items:
-            $ref: '#/components/schemas/OzoneExpressPerformancePointDto'
+            $ref: '#/components/schemas/CourierStatusCountDto'
         topCities:
           type: array
           items:
-            $ref: '#/components/schemas/OzoneExpressTopCityDto'
+            $ref: '#/components/schemas/CourierCityDto'
         dataUpdatedAt:
           type: object
           nullable: true
-          format: date-time
-        sync:
-          $ref: '#/components/schemas/OzoneExpressSyncHealthDto'
       required:
         - period
         - metrics
         - statusBreakdown
-        - performance
         - topCities
-        - sync
     OzoneExpressTrackingDto:
       type: object
       properties:
@@ -23634,6 +24532,8 @@ components:
             - forcelog
             - ozoneexpress
             - ameex
+            - olivraison
+            - cathedis
           example: forcelog
         name:
           type: string
@@ -23692,34 +24592,6 @@ components:
         - analyticsAvailable
         - totalShipments
         - activeShipments
-    ShippingCountryDto:
-      type: object
-      properties:
-        code:
-          type: string
-          example: MA
-        name:
-          type: string
-          example: Morocco
-        status:
-          type: string
-          enum:
-            - available
-            - coming_soon
-          example: available
-        availableCompanyCount:
-          type: number
-          example: 4
-        companies:
-          type: array
-          items:
-            $ref: '#/components/schemas/ShippingCompanyDto'
-      required:
-        - code
-        - name
-        - status
-        - availableCompanyCount
-        - companies
     ShippingIntegrationsResponseDto:
       type: object
       properties:
@@ -23729,13 +24601,14 @@ components:
             connectedCouriers: 2
             totalShipments: 1942
             activeShipments: 140
-        countries:
+        companies:
+          description: Every supported shipping company, as one list. There is no country step.
           type: array
           items:
-            $ref: '#/components/schemas/ShippingCountryDto'
+            $ref: '#/components/schemas/ShippingCompanyDto'
       required:
         - summary
-        - countries
+        - companies
     CreateShippingCourierSuggestionDto:
       type: object
       properties:
@@ -23806,6 +24679,8 @@ components:
             - forcelog
             - ozoneexpress
             - ameex
+            - olivraison
+            - cathedis
           example: forcelog
         connected:
           type: boolean
@@ -23954,6 +24829,8 @@ components:
             - forcelog
             - ozoneexpress
             - ameex
+            - olivraison
+            - cathedis
         connected:
           type: boolean
         connectedAt:
@@ -23988,6 +24865,8 @@ components:
             - forcelog
             - ozoneexpress
             - ameex
+            - olivraison
+            - cathedis
         providerCode:
           type: string
         providerStatus:
@@ -24114,6 +24993,8 @@ components:
             - forcelog
             - ozoneexpress
             - ameex
+            - olivraison
+            - cathedis
         success:
           type: boolean
         message:
@@ -24158,6 +25039,21 @@ components:
     SharedOverviewResponseDto:
       type: object
       properties:
+        period:
+          $ref: '#/components/schemas/CourierOverviewPeriodDto'
+        metrics:
+          $ref: '#/components/schemas/CourierOverviewMetricsDto'
+        statusBreakdown:
+          type: array
+          items:
+            $ref: '#/components/schemas/CourierStatusCountDto'
+        topCities:
+          type: array
+          items:
+            $ref: '#/components/schemas/CourierCityDto'
+        dataUpdatedAt:
+          type: object
+          nullable: true
         provider:
           type: string
           enum:
@@ -24166,38 +25062,14 @@ components:
             - forcelog
             - ozoneexpress
             - ameex
-        period:
-          type: object
-          additionalProperties: true
-        metrics:
-          type: object
-          additionalProperties: true
-        statusBreakdown:
-          type: array
-          items:
-            type: object
-        performance:
-          type: array
-          items:
-            type: object
-        topCities:
-          type: array
-          items:
-            type: object
-        dataUpdatedAt:
-          type: object
-          nullable: true
-        sync:
-          type: object
-          additionalProperties: true
+            - olivraison
+            - cathedis
       required:
-        - provider
         - period
         - metrics
         - statusBreakdown
-        - performance
         - topCities
-        - sync
+        - provider
     SharedTrackingEventDto:
       type: object
       properties:
@@ -24211,6 +25083,8 @@ components:
             - forcelog
             - ozoneexpress
             - ameex
+            - olivraison
+            - cathedis
         eventType:
           type: string
         providerStatus:
@@ -24279,6 +25153,8 @@ components:
             - forcelog
             - ozoneexpress
             - ameex
+            - olivraison
+            - cathedis
         providerCode:
           type: string
         providerStatus:
@@ -24334,6 +25210,8 @@ components:
             - forcelog
             - ozoneexpress
             - ameex
+            - olivraison
+            - cathedis
         providerCode:
           type: string
         providerStatus:
@@ -26031,7 +26909,7 @@ components:
         courier:
           type: string
           example: SENDIT
-          description: SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS or AMEEX.
+          description: SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS, AMEEX, OLIVRAISON or CATHEDIS.
       required:
         - collected
         - deliveryFees
@@ -26211,6 +27089,10 @@ components:
           nullable: true
           description: Last safe synchronization error message.
           example: null
+        orderCount:
+          type: number
+          description: Orders synced from this account and stored in Zomaal (all statuses, all time). Used on the Stores tab.
+          example: 0
         productCount:
           type: number
           nullable: true
@@ -26244,6 +27126,7 @@ components:
         - status
         - includeInRevenue
         - syncPending
+        - orderCount
     EcommerceOrderDispatchDto:
       type: object
       properties:
@@ -26254,6 +27137,8 @@ components:
             - QUICKLIVRAISON
             - FORCELOG
             - OZONEEXPRESS
+            - OLIVRAISON
+            - CATHEDIS
         merchantTracking:
           type: string
           example: ORD-A1B2C3D4
@@ -26980,7 +27865,7 @@ components:
         provider:
           type: string
           example: SENDIT
-          description: One of SENDIT/QUICKLIVRAISON/FORCELOG/OZONEEXPRESS/AMEEX for source=ZOMAAL_COURIER, or the carrier name as reported by the platform (e.g. "FedEx", "DHL") for source=PLATFORM_TRACKING — open-ended, not a fixed enum.
+          description: One of SENDIT/QUICKLIVRAISON/FORCELOG/OZONEEXPRESS/AMEEX/OLIVRAISON/CATHEDIS for source=ZOMAAL_COURIER, or the carrier name as reported by the platform (e.g. "FedEx", "DHL") for source=PLATFORM_TRACKING — open-ended, not a fixed enum.
         trackingNumber:
           type: string
           example: SH92831
@@ -27426,10 +28311,12 @@ components:
             - QUICKLIVRAISON
             - FORCELOG
             - OZONEEXPRESS
+            - OLIVRAISON
+            - CATHEDIS
           description: Courier to dispatch to
         options:
           type: object
-          description: Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog and OzoneExpress accept destinationCity when the source order city is not the provider city identifier. allowOpen and allowTry are optional booleans.
+          description: Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog, OzoneExpress, Olivraison and Cathedis accept destinationCity when the source order city is not the courier city name. Cathedis also accepts destinationSector (default Autre) and rangeWeight (Entre 1.2 Kg et 5 Kg, Entre 6Kg et 10Kg or Entre 11Kg et 29Kg). allowOpen, allowTry and fragile are optional booleans.
           example:
             pickupDistrictId: 1
             destinationDistrictId: 58
@@ -27454,6 +28341,8 @@ components:
             - QUICKLIVRAISON
             - FORCELOG
             - OZONEEXPRESS
+            - OLIVRAISON
+            - CATHEDIS
         merchantTracking:
           type: string
           description: Stable Zomaal merchant parcel reference
@@ -27642,7 +28531,7 @@ components:
         courier:
           type: string
           example: SENDIT
-          description: SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS or AMEEX.
+          description: SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS, AMEEX, OLIVRAISON or CATHEDIS.
         status:
           type: string
           example: REFUSED
@@ -31809,6 +32698,14 @@ components:
         lastSyncError:
           type: object
           nullable: true
+        businessAccountId:
+          type: object
+          nullable: true
+          format: uuid
+          description: Business account this ad account was imported from. Null for ad accounts connected before business accounts existed; they keep syncing and are adopted when the merchant connects again.
+        trackedCampaignCount:
+          type: number
+          description: Imported (tracked) campaigns. Returned by GET /ads/connections; use it in the ad account dropdown.
       required:
         - id
         - platform
@@ -31867,6 +32764,21 @@ components:
           type: object
           example: '60.0000'
           nullable: true
+        spentInStoreCurrency:
+          type: object
+          example: '820.00'
+          nullable: true
+          description: Spend converted to the store currency at each day's rate. Null when a day has no exchange rate.
+        revenue:
+          type: object
+          example: '2460.00'
+          nullable: true
+          description: Delivered revenue of the linked product attributed to this campaign, in the store currency. When several campaigns share a product, its revenue is split by spend. Null without a linked product or exchange rate.
+        roas:
+          type: object
+          example: '3.00'
+          nullable: true
+          description: Return on ad spend = revenue ÷ spentInStoreCurrency (3.00 means 3x). Null without spend, linked product or exchange rate.
       required:
         - spent
         - clicks
@@ -31898,6 +32810,13 @@ components:
           type: string
           example: MAD
           description: The ad account's currency for this campaign's money.
+        linkedProduct:
+          type: object
+          nullable: true
+          description: Product linked to this campaign (ROAS source).
+          example:
+            id: <product-id>
+            name: <product-name>
         metrics:
           $ref: '#/components/schemas/AdsCampaignMetricsDto'
       required:
@@ -31925,12 +32844,18 @@ components:
           type: string
           example: MAD
           description: First account's currency. With several accounts, use each campaign's currency.
+        storeCurrency:
+          type: string
+          example: MAD
+          description: Store currency for revenue, ROAS and spentInStoreCurrency.
         period:
           type: object
+          description: Resolved calendar range. from/to are null for all time; days is set only for the legacy days filter.
           example:
-            days: 1
-            from: '2026-08-30T00:00:00.000Z'
-            to: '2026-08-30T23:59:59.999Z'
+            days: null
+            from: '2026-12-01'
+            to: '2026-12-10'
+            timezone: UTC
         campaigns:
           type: array
           items:
@@ -31943,6 +32868,7 @@ components:
         - platform
         - available
         - currency
+        - storeCurrency
         - period
         - campaigns
         - dataUpdatedAt
@@ -31962,6 +32888,7 @@ components:
         sharePercentage:
           type: number
           example: 25
+          description: 'Share of the total. For roas: the platform''s share of attributed revenue.'
         available:
           type: boolean
           description: False when there is no ACTIVE connection for this platform.
@@ -31976,9 +32903,19 @@ components:
         period:
           type: string
           enum:
+            - today
             - week
             - month
             - quarter
+            - max
+          nullable: true
+          description: Null when from/to were given.
+        range:
+          type: object
+          example:
+            from: '2026-11-11'
+            to: '2026-12-10'
+            timezone: UTC
         metric:
           type: string
           enum:
@@ -31992,9 +32929,23 @@ components:
             - reach
             - impressions
             - conversionRate
+            - roas
+        currency:
+          type: string
+          example: MAD
+          description: Store currency. Money metrics (spent, costPerResult, cpm) are converted to it at each day's rate.
         total:
           type: number
           example: 100
+          description: Sum over platforms. For roas it is the blended ROAS (all attributed revenue ÷ all spend).
+        unconverted:
+          example:
+            - currency: <ISO-4217>
+              amount: '0.00'
+          description: Spend with no exchange rate for its day, left out of money metrics.
+          type: array
+          items:
+            type: object
         byPlatform:
           type: array
           items:
@@ -32004,11 +32955,319 @@ components:
           nullable: true
           format: date-time
       required:
-        - period
+        - range
         - metric
+        - currency
         - total
+        - unconverted
         - byPlatform
         - dataUpdatedAt
+    AdsBusinessAccountDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        platform:
+          type: string
+          enum:
+            - TIKTOK
+            - META
+            - GOOGLE
+            - SNAPCHAT
+        status:
+          type: string
+          enum:
+            - PENDING_SELECTION
+            - ACTIVE
+            - REAUTHORIZATION_REQUIRED
+            - DISCONNECTED
+          description: 'PENDING_SELECTION: authorized, the merchant must pick a business ("Business Manager" screen). REAUTHORIZATION_REQUIRED: connect again. DISCONNECTED: show the Connect button.'
+        externalBusinessId:
+          type: object
+          nullable: true
+          description: Provider business id. Null until a business is selected.
+        name:
+          type: object
+          nullable: true
+          description: Business name from the provider. Null for LOGIN businesses and when the provider gives no name.
+        kind:
+          type: string
+          enum:
+            - BUSINESS
+            - LOGIN
+          nullable: true
+          description: 'BUSINESS: Meta Business Manager, TikTok Business Center or Snapchat organization. LOGIN: the ad accounts the signed-in login reaches directly (Google, and ad accounts outside any business).'
+        adAccountCount:
+          type: number
+          description: Ad accounts in the selected business at the last authorization.
+        importedAdAccountCount:
+          type: number
+          description: Ad accounts imported into Zomaal.
+        availableBusinessCount:
+          type: number
+          description: Businesses this login can choose from.
+        connectedAt:
+          type: string
+          format: date-time
+        directoryFetchedAt:
+          type: object
+          nullable: true
+          format: date-time
+          description: When the business and ad account list was read from the provider. Connect again to refresh it.
+      required:
+        - id
+        - platform
+        - status
+        - adAccountCount
+        - importedAdAccountCount
+        - availableBusinessCount
+        - connectedAt
+    AdsBusinessAccountListDto:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdsBusinessAccountDto'
+      required:
+        - data
+    AdsBusinessOptionDto:
+      type: object
+      properties:
+        externalBusinessId:
+          type: string
+        name:
+          type: object
+          nullable: true
+        kind:
+          type: string
+          enum:
+            - BUSINESS
+            - LOGIN
+        adAccountCount:
+          type: number
+        selected:
+          type: boolean
+      required:
+        - externalBusinessId
+        - kind
+        - adAccountCount
+        - selected
+    AdsBusinessOptionListDto:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdsBusinessOptionDto'
+      required:
+        - data
+    SelectAdsBusinessDto:
+      type: object
+      properties:
+        externalBusinessId:
+          type: string
+          description: externalBusinessId from GET /ads/business-accounts/{id}/businesses.
+          example: <business-id>
+      required:
+        - externalBusinessId
+    AdsBusinessAdAccountDto:
+      type: object
+      properties:
+        externalAdAccountId:
+          type: string
+          description: Provider ad account id.
+        name:
+          type: object
+          nullable: true
+        currency:
+          type: object
+          nullable: true
+          example: MAD
+        timezone:
+          type: object
+          nullable: true
+        imported:
+          type: boolean
+          description: Imported into Zomaal and not disconnected.
+        connectionId:
+          type: object
+          nullable: true
+          format: uuid
+          description: AdsConnection id once imported; use it for campaigns.
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - DISCONNECTED
+            - REAUTHORIZATION_REQUIRED
+          nullable: true
+        trackedCampaignCount:
+          type: number
+          description: Imported campaigns on this ad account.
+      required:
+        - externalAdAccountId
+        - imported
+        - trackedCampaignCount
+    AdsBusinessAdAccountListDto:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdsBusinessAdAccountDto'
+      required:
+        - data
+    ImportAdAccountsDto:
+      type: object
+      properties:
+        externalAdAccountIds:
+          description: externalAdAccountId values to import. Already imported ones are kept; nothing is removed.
+          example:
+            - <ad-account-id>
+          type: array
+          items:
+            type: string
+      required:
+        - externalAdAccountIds
+    AdsImportedCampaignCountsDto:
+      type: object
+      properties:
+        all:
+          type: number
+        active:
+          type: number
+        inactive:
+          type: number
+      required:
+        - all
+        - active
+        - inactive
+    AdsLinkedProductDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+        - id
+        - name
+    AdsImportedCampaignDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        externalCampaignId:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          description: Raw platform status.
+        active:
+          type: boolean
+        startDate:
+          type: object
+          nullable: true
+          format: date-time
+        endDate:
+          type: object
+          nullable: true
+          format: date-time
+        linkedProduct:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/AdsLinkedProductDto'
+      required:
+        - id
+        - externalCampaignId
+        - name
+        - status
+        - active
+    AdsImportedCampaignListDto:
+      type: object
+      properties:
+        connectionId:
+          type: string
+          format: uuid
+        accountName:
+          type: object
+          nullable: true
+        counts:
+          $ref: '#/components/schemas/AdsImportedCampaignCountsDto'
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdsImportedCampaignDto'
+      required:
+        - connectionId
+        - counts
+        - data
+    LinkCampaignProductDto:
+      type: object
+      properties:
+        productId:
+          type: object
+          format: uuid
+          nullable: true
+          description: Warehouse product to link. null unlinks the campaign.
+    AdsProductCampaignDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        platform:
+          type: string
+          enum:
+            - TIKTOK
+            - META
+            - GOOGLE
+            - SNAPCHAT
+        status:
+          type: string
+        active:
+          type: boolean
+        connectionId:
+          type: string
+          format: uuid
+        accountName:
+          type: object
+          nullable: true
+        currency:
+          type: object
+          nullable: true
+        linkedAt:
+          type: object
+          nullable: true
+          format: date-time
+      required:
+        - id
+        - name
+        - platform
+        - status
+        - active
+        - connectionId
+    AdsProductCampaignListDto:
+      type: object
+      properties:
+        productId:
+          type: string
+          format: uuid
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdsProductCampaignDto'
+      required:
+        - productId
+        - data
     TikTokAuthStartResponseDto:
       type: object
       properties:
@@ -32081,15 +33340,15 @@ components:
             type: string
       required:
         - externalCampaignIds
-    TikTokAuthCompleteResponseDto:
+    AdsAuthCompleteResponseDto:
       type: object
       properties:
-        connections:
-          type: array
-          items:
-            $ref: '#/components/schemas/AdsConnectionDto'
+        businessAccount:
+          description: The store's business account for this platform. With one business it is selected automatically; otherwise status is PENDING_SELECTION.
+          allOf:
+            - $ref: '#/components/schemas/AdsBusinessAccountDto'
       required:
-        - connections
+        - businessAccount
     GoogleAdsAuthStartResponseDto:
       type: object
       properties:
@@ -32176,16 +33435,6 @@ components:
           description: PAUSED stops the ads immediately.
       required:
         - status
-    GoogleAdsAuthCompleteResponseDto:
-      type: object
-      properties:
-        connections:
-          description: One connection per Google Ads advertiser account the user can access.
-          type: array
-          items:
-            $ref: '#/components/schemas/AdsConnectionDto'
-      required:
-        - connections
     MetaAdsAuthStartResponseDto:
       type: object
       properties:
@@ -32272,16 +33521,6 @@ components:
           description: PAUSED stops the ads immediately. ACTIVE resumes them.
       required:
         - status
-    MetaAdsAuthCompleteResponseDto:
-      type: object
-      properties:
-        connections:
-          description: One connection per active Meta ad account the Facebook user can access.
-          type: array
-          items:
-            $ref: '#/components/schemas/AdsConnectionDto'
-      required:
-        - connections
     SnapchatCampaignSelectionDto:
       type: object
       properties:
@@ -32330,6 +33569,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
         isSystem:
           type: boolean
         staffCount:
@@ -32398,6 +33641,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
       required:
         - name
         - permissions
@@ -32443,6 +33690,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
     StaffRoleSummaryDto:
       type: object
       properties:
@@ -32645,6 +33896,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
         salaryProfile:
           nullable: true
           type: object
@@ -32679,6 +33934,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
         hasOverrides:
           type: boolean
           description: True when permissionOverrides is non-empty (this person deviates from their role).
@@ -32793,6 +34052,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
       required:
         - name
         - phone
@@ -32859,6 +34122,10 @@ components:
               - analytics.export
               - shop.view
               - shop.purchase
+              - purchases.view
+              - purchases.manage
+              - integrations.view
+              - integrations.manage
     UpdateStaffStatusDto:
       type: object
       properties:
@@ -33007,6 +34274,26 @@ components:
         - displayStatus
         - expenseHandling
         - expenseRecorded
+    SalaryPaymentStatusCountsDto:
+      type: object
+      properties:
+        all:
+          type: number
+          description: All payments in scope (sum of the others).
+        paid:
+          type: number
+          description: displayStatus PAID.
+        pending:
+          type: number
+          description: displayStatus PENDING (due today or later).
+        overdue:
+          type: number
+          description: displayStatus OVERDUE (unpaid, due before today).
+      required:
+        - all
+        - paid
+        - pending
+        - overdue
     SalaryPaymentListResponseDto:
       type: object
       properties:
@@ -33016,15 +34303,21 @@ components:
             $ref: '#/components/schemas/SalaryPaymentResponseDto'
         total:
           type: number
+          description: Matches for the selected status filter.
         page:
           type: number
         limit:
           type: number
+        counts:
+          description: Count per filter tag (All / Paid / Pending / Overdue), ignoring the selected status filter. "Today" uses the timezone parameter.
+          allOf:
+            - $ref: '#/components/schemas/SalaryPaymentStatusCountsDto'
       required:
         - payments
         - total
         - page
         - limit
+        - counts
     CreateSalaryPaymentDto:
       type: object
       properties:
@@ -33257,6 +34550,25 @@ components:
         - contentType
         - sizeBytes
         - previewPath
+    ExpensePreviousPeriodDto:
+      type: object
+      properties:
+        dateFrom:
+          type: string
+          example: '2026-11-24'
+          description: Inclusive start day.
+        dateTo:
+          type: string
+          example: '2026-11-30'
+          description: Inclusive end day.
+        totalAmount:
+          type: string
+          example: '0.00'
+          description: Same scope as totalAmount (recorded expenses, tracked ad spend and courier costs) for the previous period, in store currency.
+      required:
+        - dateFrom
+        - dateTo
+        - totalAmount
     ExpenseCategoryTotalDto:
       type: object
       properties:
@@ -33304,6 +34616,18 @@ components:
           type: string
           example: MAD
           description: Store base currency for all totals.
+        previousPeriod:
+          nullable: true
+          description: The same number of days right before dateFrom, in the same timezone. Null for All time (no dateFrom) or when dates include a time.
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/ExpensePreviousPeriodDto'
+        change:
+          nullable: true
+          description: totalAmount compared with previousPeriod.totalAmount ("+1.76% last period"). A rise in expenses is not positive. Null when previousPeriod is null.
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/InsightChangeDto'
         byCategory:
           description: Recorded expense totals by category ID. Use the Packaging category within OTHER to separate packaging from other operational expenses. Categories without expenses are omitted. Tracked ad spend and courier ledger fees are included only in byGroup and totalAmount.
           type: array
@@ -33399,7 +34723,7 @@ components:
         spend:
           type: string
           example: '0.00'
-          description: Spend of tracked campaigns in the period, converted to the store currency.
+          description: Synced spend of selected campaigns in the period (history is kept after a campaign is removed), converted to the store currency.
         results:
           type: number
           example: 0
@@ -33835,14 +35159,14 @@ components:
           example: 550e8400-e29b-41d4-a716-446655440001
         phone:
           type: string
-          example: '+8801400715037'
+          example: '+212600000000'
         name:
           type: string
-          example: Alex Sansioun
+          example: Customer name
           nullable: true
         address:
           type: string
-          example: 123 Main Street, Apt 4B, New York, NY 10001
+          example: Street address, City
           nullable: true
         totalOrders:
           type: number
@@ -33914,6 +35238,18 @@ components:
           type: boolean
           example: true
           description: Show a warning when a blacklisted customer places a new order.
+        protectionEnabled:
+          type: boolean
+          example: false
+          description: 'Blacklist Protection ("Auto-cancel blacklisted orders"). Off: new orders from blacklisted customers are only flagged (WARNED).'
+        protectionMode:
+          type: string
+          enum:
+            - AUTO_CANCEL
+            - ASK_FIRST
+            - WARN_ONLY
+          example: ASK_FIRST
+          description: 'Used when protectionEnabled is true. AUTO_CANCEL = "Cancel automatically", ASK_FIRST = "Ask me first" (held until Send anyway / Cancel shipment), WARN_ONLY = "Manual cancellation" (flagged only). Cancelling is Zomaal-side: platform orders must also be cancelled on the platform.'
       required:
         - returnsLimit
         - cancellationsLimit
@@ -33922,6 +35258,8 @@ components:
         - useCombinedLimit
         - combinedLimit
         - warnOnNewOrder
+        - protectionEnabled
+        - protectionMode
     UpdateBlacklistSettingsDto:
       type: object
       properties:
@@ -33949,6 +35287,14 @@ components:
           maximum: 100000
         warnOnNewOrder:
           type: boolean
+        protectionEnabled:
+          type: boolean
+        protectionMode:
+          type: string
+          enum:
+            - AUTO_CANCEL
+            - ASK_FIRST
+            - WARN_ONLY
     RiskProximityDto:
       type: object
       properties:
@@ -33984,10 +35330,10 @@ components:
           example: 550e8400-e29b-41d4-a716-446655440001
         phone:
           type: string
-          example: '+8801400715037'
+          example: '+212600000000'
         name:
           type: string
-          example: Ahamed Rifat
+          example: Customer name
           nullable: true
         riskProximity:
           $ref: '#/components/schemas/RiskProximityDto'
@@ -34004,10 +35350,10 @@ components:
           example: 550e8400-e29b-41d4-a716-446655440001
         phone:
           type: string
-          example: '+8801400715037'
+          example: '+212600000000'
         name:
           type: string
-          example: Ahamed Rifat
+          example: Customer name
           nullable: true
         returnsCount:
           type: number
@@ -34040,6 +35386,15 @@ components:
         totalBlacklisted:
           type: number
           example: 24
+        blacklistedOrdersCount:
+          type: number
+          description: 'Blacklisted Orders card: every order flagged as placed by a blacklisted customer (all time, ignores search).'
+        pendingOrdersCount:
+          type: number
+          description: Flagged orders waiting for Send anyway / Cancel shipment (all time, ignores search).
+        protectionEnabled:
+          type: boolean
+          description: Blacklist Protection toggle, for the first-screen card.
         atRiskCustomers:
           description: A bounded watchlist, not an offset-paginated list — see the endpoint description.
           type: array
@@ -34058,10 +35413,31 @@ components:
           example: 20
       required:
         - totalBlacklisted
+        - blacklistedOrdersCount
+        - pendingOrdersCount
+        - protectionEnabled
         - atRiskCustomers
         - blacklistedCustomers
         - page
         - limit
+    AddPhoneToBlacklistDto:
+      type: object
+      properties:
+        phone:
+          type: string
+          description: Customer phone. Local Moroccan numbers (06…, 07…, 05…) and international formats are accepted and normalized to E.164. An existing customer with the same number is reused; otherwise a new customer is created.
+          example: '+212600000000'
+          maxLength: 32
+        name:
+          type: string
+          description: Only used when the customer does not exist yet.
+          maxLength: 120
+        reason:
+          type: string
+          description: Shown on the customer. Auto-filled from the risk score breakdown when omitted.
+          maxLength: 500
+      required:
+        - phone
     RiskScoreDto:
       type: object
       properties:
@@ -34095,11 +35471,11 @@ components:
           example: 550e8400-e29b-41d4-a716-446655440000
         orderName:
           type: string
-          example: '#12345'
+          example: '#1001'
           nullable: true
         productSummary:
           type: string
-          example: Wireless Headphones
+          example: Product name
           nullable: true
           description: First line item name, for the single-line summary shown on the Order History row.
         status:
@@ -34126,7 +35502,7 @@ components:
           example: '01400715037'
         name:
           type: string
-          example: Ahamed Rifat
+          example: Customer name
           nullable: true
         address:
           type: string
@@ -34171,6 +35547,238 @@ components:
         - blacklistedAt
         - riskProximity
         - orders
+    BlacklistedOrderLineDto:
+      type: object
+      properties:
+        name:
+          type: string
+        sku:
+          type: string
+          nullable: true
+        quantity:
+          type: number
+        unitPrice:
+          type: string
+          example: '0.00'
+        totalPrice:
+          type: string
+          example: '0.00'
+      required:
+        - name
+        - sku
+        - quantity
+        - unitPrice
+        - totalPrice
+    BlacklistedOrderCustomerDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        phone:
+          type: string
+          example: '+212600000000'
+          description: E.164.
+        name:
+          type: string
+          nullable: true
+        address:
+          type: string
+          nullable: true
+        city:
+          type: string
+          nullable: true
+        isBlacklisted:
+          type: boolean
+          description: Current blacklist state of the customer.
+      required:
+        - id
+        - phone
+        - name
+        - address
+        - city
+        - isBlacklisted
+    BlacklistedOrderDispatchDto:
+      type: object
+      properties:
+        provider:
+          type: string
+          example: SENDIT
+        status:
+          type: string
+          description: PENDING / DISPATCHED / FAILED.
+        trackingNumber:
+          type: string
+          nullable: true
+      required:
+        - provider
+        - status
+        - trackingNumber
+    BlacklistedOrderDto:
+      type: object
+      properties:
+        orderId:
+          type: string
+          format: uuid
+          description: Order id.
+        orderName:
+          type: string
+          nullable: true
+        externalOrderId:
+          type: string
+        platform:
+          type: string
+          enum:
+            - SHOPIFY
+            - YOUCAN
+            - LIGHTFUNNELS
+            - MANUAL
+        orderStatus:
+          type: string
+          enum:
+            - OPEN
+            - CLOSED
+            - CANCELLED
+            - UNKNOWN
+        fulfillmentStatus:
+          type: string
+          nullable: true
+        placedAt:
+          type: string
+          format: date-time
+          description: When the order was placed.
+        currency:
+          type: string
+        totalCollected:
+          type: string
+          example: '0.00'
+        codAmount:
+          type: string
+          nullable: true
+          example: '0.00'
+        itemCount:
+          type: number
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlacklistedOrderLineDto'
+        shippingCity:
+          type: string
+          nullable: true
+        shippingAddress:
+          type: string
+          nullable: true
+          description: Entered shipping address (manual orders only).
+        customer:
+          $ref: '#/components/schemas/BlacklistedOrderCustomerDto'
+        dispatch:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/BlacklistedOrderDispatchDto'
+        status:
+          type: string
+          enum:
+            - PENDING
+            - SENT_ANYWAY
+            - CANCELLED
+            - WARNED
+          description: PENDING = held, waiting for Send anyway / Cancel shipment (dispatch blocked). SENT_ANYWAY / CANCELLED = decided (flagged). WARNED = flagged only.
+        automatic:
+          type: boolean
+          description: True when Blacklist Protection cancelled it without asking.
+        flaggedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          nullable: true
+        canDecide:
+          type: boolean
+          description: Send anyway / Cancel shipment are available (PENDING or WARNED, and not handed to a courier for Cancel).
+        platformCancelRequired:
+          type: boolean
+          description: 'Cancelled in Zomaal only: the merchant must also cancel it on Shopify / YouCan / Lightfunnels.'
+      required:
+        - orderId
+        - orderName
+        - externalOrderId
+        - platform
+        - orderStatus
+        - fulfillmentStatus
+        - placedAt
+        - currency
+        - totalCollected
+        - codAmount
+        - itemCount
+        - lines
+        - shippingCity
+        - shippingAddress
+        - customer
+        - dispatch
+        - status
+        - automatic
+        - flaggedAt
+        - decidedAt
+        - canDecide
+        - platformCancelRequired
+    BlacklistedOrderCountsDto:
+      type: object
+      properties:
+        all:
+          type: number
+        pending:
+          type: number
+        sentAnyway:
+          type: number
+          description: SENT_ANYWAY ("Approved" tab).
+        cancelled:
+          type: number
+        warned:
+          type: number
+      required:
+        - all
+        - pending
+        - sentAnyway
+        - cancelled
+        - warned
+    BlacklistedOrdersResponseDto:
+      type: object
+      properties:
+        orders:
+          description: Newest first.
+          type: array
+          items:
+            $ref: '#/components/schemas/BlacklistedOrderDto'
+        counts:
+          description: Per-tab counts for the same date range and search, ignoring `status`.
+          allOf:
+            - $ref: '#/components/schemas/BlacklistedOrderCountsDto'
+        total:
+          type: number
+          description: Rows matching every filter, including status.
+        page:
+          type: number
+        limit:
+          type: number
+      required:
+        - orders
+        - counts
+        - total
+        - page
+        - limit
+    BlacklistDecisionDto:
+      type: object
+      properties:
+        action:
+          type: string
+          enum:
+            - SEND_ANYWAY
+            - CANCEL
+          description: '`SEND_ANYWAY` releases the order for courier dispatch. `CANCEL` cancels it in Zomaal (manual orders become CANCELLED; platform orders stay open on the platform but can no longer be dispatched).'
+      required:
+        - action
     AddToBlacklistDto:
       type: object
       properties:

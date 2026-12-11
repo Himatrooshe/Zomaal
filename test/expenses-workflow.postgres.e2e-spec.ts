@@ -880,7 +880,7 @@ postgres('Expenses production regressions with PostgreSQL', () => {
     },
   );
 
-  it('keeps tracked daily ad spend in its provider calendar month and exposes missing rates', async () => {
+  it('keeps synced daily ad spend (including removed campaigns) in its provider calendar month and exposes missing rates', async () => {
     const now = new Date(),
       month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
     const connection = await db.adsConnection.create({
@@ -921,7 +921,8 @@ postgres('Expenses production regressions with PostgreSQL', () => {
       points: { total: string }[];
       unconvertedAdSpend: { currency: string; amount: string }[];
     };
-    expect(trend.points[0].total).toBe('20.00');
+    // A removed (untracked) campaign keeps the spend already synced for it.
+    expect(trend.points[0].total).toBe('120.00');
     expect(trend.unconvertedAdSpend).toEqual([
       { currency: 'XYZ', amount: '7.00' },
     ]);

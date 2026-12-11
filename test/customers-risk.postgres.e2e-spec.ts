@@ -15,6 +15,8 @@ import { DuplicateOrdersController } from '../src/customers/duplicate-orders.con
 import { CustomersService } from '../src/customers/customers.service';
 import { CustomerRiskService } from '../src/customers/customer-risk.service';
 import { DuplicateOrdersService } from '../src/customers/duplicate-orders.service';
+import { BlacklistProtectionService } from '../src/customers/blacklist-protection.service';
+import { CustomerExportService } from '../src/customers/customer-export.service';
 import { lockDuplicateReviewStore } from '../src/customers/duplicate-review-lock.util';
 import { NotificationsService } from '../src/notifications/notifications.service';
 import { StoreAccessService } from '../src/access/store-access.service';
@@ -50,13 +52,19 @@ postgres('Customers Risk Center production regressions with PostgreSQL', () => {
       db as PrismaService,
       notifications as unknown as NotificationsService,
     );
+    const protection = new BlacklistProtectionService(
+      db as PrismaService,
+      notifications as unknown as NotificationsService,
+    );
     risk = new CustomerRiskService(
       db as PrismaService,
       access,
       notifications as unknown as NotificationsService,
       duplicates,
+      protection,
     );
-    customers = new CustomersService(db as PrismaService, risk);
+    customers = new CustomersService(db as PrismaService, risk, protection);
+    const exporter = new CustomerExportService(db as PrismaService, risk);
     const module = await Test.createTestingModule({
       controllers: [DuplicateOrdersController, CustomersController],
       providers: [
@@ -65,6 +73,8 @@ postgres('Customers Risk Center production regressions with PostgreSQL', () => {
         { provide: CustomersService, useValue: customers },
         { provide: CustomerRiskService, useValue: risk },
         { provide: DuplicateOrdersService, useValue: duplicates },
+        { provide: BlacklistProtectionService, useValue: protection },
+        { provide: CustomerExportService, useValue: exporter },
       ],
     })
       .overrideGuard(JwtAuthGuard)

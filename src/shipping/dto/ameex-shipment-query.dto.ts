@@ -2,8 +2,9 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { ShippingShipmentStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { CourierDateRangeQueryDto } from './courier-range.dto';
 
-export class AmeexShipmentQueryDto {
+export class AmeexShipmentQueryDto extends CourierDateRangeQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() search?: string;
   @ApiPropertyOptional({ enum: ShippingShipmentStatus })
   @IsOptional()

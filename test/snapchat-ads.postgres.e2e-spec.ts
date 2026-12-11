@@ -21,6 +21,10 @@ import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { AdsController } from '../src/ads/ads.controller';
 import { AdsConnectionService } from '../src/ads/ads-connection.service';
 import { AdsDashboardService } from '../src/ads/ads-dashboard.service';
+import { AdsBusinessService } from '../src/ads/ads-business.service';
+import { AdsCampaignLinkService } from '../src/ads/ads-campaign-link.service';
+import { AdsRoasService } from '../src/ads/ads-roas.service';
+import { CurrencyService } from '../src/currency/currency.service';
 import { AdsTokenEncryptionService } from '../src/ads/ads-token-encryption.service';
 import {
   SnapchatAdsController,
@@ -76,6 +80,8 @@ postgres('Snapchat OAuth, reporting and permissions with PostgreSQL', () => {
         name: 'Snap QA',
         currency: 'USD',
         timezone: 'America/New_York',
+        organizationId: 'org-qa',
+        organizationName: 'Snap QA organization',
       },
     ]),
     campaigns: jest.fn().mockResolvedValue(
@@ -195,6 +201,10 @@ postgres('Snapchat OAuth, reporting and permissions with PostgreSQL', () => {
       providers: [
         AdsConnectionService,
         AdsDashboardService,
+        AdsBusinessService,
+        AdsCampaignLinkService,
+        AdsRoasService,
+        { provide: CurrencyService, useValue: { convertOrNull: () => null } },
         AdsTokenEncryptionService,
         SnapchatAdsAuthService,
         SnapchatAdsService,
@@ -295,10 +305,24 @@ postgres('Snapchat OAuth, reporting and permissions with PostgreSQL', () => {
       .get('/auth/snapchat-ads/callback')
       .query({ state: raw, code: 'fake-code' })
       .expect(200);
-    const body = r.body as { connections: { id: string }[] };
-    connectionId = body.connections[0].id;
+    const body = r.body as {
+      businessAccount: { id: string; status: string; name: string };
+    };
+    // One organization: selected automatically, nothing imported yet.
+    expect(body.businessAccount).toMatchObject({
+      status: 'ACTIVE',
+      name: 'Snap QA organization',
+    });
     expect(JSON.stringify(body)).not.toContain('fake-access');
     expect(JSON.stringify(body)).not.toContain('fake-refresh');
+    const imported = await request(server)
+      .post(
+        `/ads/business-accounts/${body.businessAccount.id}/ad-accounts/import`,
+      )
+      .send({ externalAdAccountIds: [ACCOUNT] })
+      .expect(200);
+    connectionId = (imported.body as { data: { id: string }[] }).data[0].id;
+    expect(JSON.stringify(imported.body)).not.toContain('fake-access');
     const row = await db.adsConnection.findUniqueOrThrow({
       where: { id: connectionId },
     });

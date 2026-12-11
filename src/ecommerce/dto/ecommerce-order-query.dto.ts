@@ -7,9 +7,14 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
+  Matches,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
+
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 function queryBoolean(value: unknown): unknown {
   if (value === 'true') return true;
@@ -26,6 +31,45 @@ function queryInteger(value: unknown): unknown {
 }
 
 export class EcommerceOrderQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'Stores tab: only orders from this connected store account (an id from GET /ecommerce/connections).',
+    format: 'uuid',
+  })
+  @IsOptional()
+  @IsUUID()
+  connectionId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Inclusive first order day (processedAt) in `timezone`. Omit both bounds for all time.',
+    example: '2026-12-01',
+    pattern: DATE_PATTERN.source,
+  })
+  @IsOptional()
+  @Matches(DATE_PATTERN)
+  from?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Inclusive last order day (processedAt) in `timezone`. Omit both bounds for all time.',
+    example: '2026-12-31',
+    pattern: DATE_PATTERN.source,
+  })
+  @IsOptional()
+  @Matches(DATE_PATTERN)
+  to?: string;
+
+  @ApiPropertyOptional({
+    description: 'IANA timezone for the from/to day boundaries.',
+    default: 'UTC',
+    maxLength: 64,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timezone?: string;
+
   @ApiPropertyOptional({ enum: EcommercePlatform })
   @IsOptional()
   @IsEnum(EcommercePlatform)

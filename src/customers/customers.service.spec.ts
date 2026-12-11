@@ -26,13 +26,22 @@ function build() {
   const risk = {
     getSettings: jest.fn().mockResolvedValue(SETTINGS),
   };
-  const service = new CustomersService(prisma as never, risk as never);
-  return { service, prisma, risk };
+  const protection = {
+    storeCounts: jest
+      .fn()
+      .mockResolvedValue({ blacklistedOrdersCount: 0, pendingOrdersCount: 0 }),
+  };
+  const service = new CustomersService(
+    prisma as never,
+    risk as never,
+    protection as never,
+  );
+  return { service, prisma, risk, protection };
 }
 
 const CUSTOMER_ROW = {
   id: 'customer-1',
-  phone: '+8801400715037',
+  phone: '+212600000000',
   name: 'Alex Sansioun',
   address: '123 Main Street',
   city: 'New York',
@@ -84,7 +93,7 @@ describe('CustomersService', () => {
       expect(result.customers).toEqual([
         expect.objectContaining({
           id: 'customer-1',
-          phone: '+8801400715037',
+          phone: '+212600000000',
           address: '123 Main Street, New York',
           isHighRisk: true, // 2/3 returns
           isBlacklisted: false,

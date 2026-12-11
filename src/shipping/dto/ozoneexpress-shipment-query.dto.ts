@@ -10,8 +10,9 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { CourierDateRangeQueryDto } from './courier-range.dto';
 
-export class OzoneExpressShipmentQueryDto {
+export class OzoneExpressShipmentQueryDto extends CourierDateRangeQueryDto {
   @ApiPropertyOptional({ maxLength: 100 })
   @IsOptional()
   @IsString()

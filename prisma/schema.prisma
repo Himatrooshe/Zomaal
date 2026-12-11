@@ -33,11 +33,11 @@ model User {
   stores                     Store[]                     @relation("OwnedStores")
   activeStoreId              String?
   activeStore                Store?                      @relation("ActiveStore", fields: [activeStoreId], references: [id], onDelete: SetNull)
-  senditConnection           SenditConnection?
-  quickLivraisonConnection   QuickLivraisonConnection?
-  forceLogConnection         ForceLogConnection?
-  ozoneExpressConnection     OzoneExpressConnection?
-  ameexConnection            AmeexConnection?
+  senditConnections          SenditConnection[]
+  quickLivraisonConnections  QuickLivraisonConnection[]
+  forceLogConnections        ForceLogConnection[]
+  ozoneExpressConnections    OzoneExpressConnection[]
+  ameexConnections           AmeexConnection[]
   shopifyOAuthStates         ShopifyOAuthState[]
   youCanOAuthStates          YouCanOAuthState[]
   lightfunnelsOAuthStates    LightfunnelsOAuthState[]
@@ -479,10 +479,15 @@ model QuickLivraisonConnection {
   lastSyncError   String?
   updatedAt       DateTime  @updatedAt
 
-  userId String @unique
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Who connected it. Kept for history; the store owns the connection.
+  userId  String?
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  storeId String  @unique
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
   shipments QuickLivraisonShipment[]
+
+  @@index([userId])
 }
 
 model ForceLogConnection {
@@ -493,10 +498,15 @@ model ForceLogConnection {
   lastSyncError   String?
   updatedAt       DateTime  @updatedAt
 
-  userId String @unique
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Who connected it. Kept for history; the store owns the connection.
+  userId  String?
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  storeId String  @unique
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
   shipments ForceLogShipment[]
+
+  @@index([userId])
 }
 
 model OzoneExpressConnection {
@@ -508,10 +518,15 @@ model OzoneExpressConnection {
   lastSyncError       String?
   updatedAt           DateTime  @updatedAt
 
-  userId String @unique
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Who connected it. Kept for history; the store owns the connection.
+  userId  String?
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  storeId String  @unique
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
   shipments OzoneExpressShipment[]
+
+  @@index([userId])
 }
 
 model AmeexConnection {
@@ -523,10 +538,15 @@ model AmeexConnection {
   lastSyncError   String?
   updatedAt       DateTime  @updatedAt
 
-  userId String @unique
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Who connected it. Kept for history; the store owns the connection.
+  userId  String?
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  storeId String  @unique
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
   shipments AmeexShipment[]
+
+  @@index([userId])
 }
 
 model SenditConnection {
@@ -537,10 +557,15 @@ model SenditConnection {
   connectedAt        DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
-  userId String @unique
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Who connected it. Kept for history; the store owns the connection.
+  userId  String?
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  storeId String  @unique
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
   shipments SenditShipment[]
+
+  @@index([userId])
 }
 
 enum ShippingShipmentStatus {
@@ -587,16 +612,20 @@ model SenditShipment {
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
 
-  userId       String
-  user         User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Legacy owner link; new rows are scoped by storeId only.
+  userId       String?
+  user         User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  storeId      String
+  store        Store                   @relation(fields: [storeId], references: [id], onDelete: Cascade)
   connectionId String?
   connection   SenditConnection?       @relation(fields: [connectionId], references: [id], onDelete: SetNull)
   dispatchId   String?                 @unique
   dispatch     EcommerceOrderDispatch? @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
   events       SenditTrackingEvent[]
 
-  @@unique([userId, providerCode])
-  @@index([userId, normalizedStatus, updatedAt])
+  @@unique([storeId, providerCode])
+  @@index([storeId, normalizedStatus, updatedAt])
+  @@index([userId])
   @@index([connectionId, updatedAt])
   @@index([reference])
 }
@@ -646,16 +675,20 @@ model QuickLivraisonShipment {
   createdAt               DateTime               @default(now())
   updatedAt               DateTime               @updatedAt
 
-  userId       String
-  user         User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Legacy owner link; new rows are scoped by storeId only.
+  userId       String?
+  user         User?                         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  storeId      String
+  store        Store                         @relation(fields: [storeId], references: [id], onDelete: Cascade)
   connectionId String?
   connection   QuickLivraisonConnection?     @relation(fields: [connectionId], references: [id], onDelete: SetNull)
   dispatchId   String?                       @unique
   dispatch     EcommerceOrderDispatch?       @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
   events       QuickLivraisonTrackingEvent[]
 
-  @@unique([userId, providerCode])
-  @@index([userId, normalizedStatus, updatedAt])
+  @@unique([storeId, providerCode])
+  @@index([storeId, normalizedStatus, updatedAt])
+  @@index([userId])
   @@index([connectionId, updatedAt])
   @@index([reference])
 }
@@ -703,16 +736,20 @@ model ForceLogShipment {
   createdAt         DateTime               @default(now())
   updatedAt         DateTime               @updatedAt
 
-  userId       String
-  user         User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Legacy owner link; new rows are scoped by storeId only.
+  userId       String?
+  user         User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  storeId      String
+  store        Store                   @relation(fields: [storeId], references: [id], onDelete: Cascade)
   connectionId String?
   connection   ForceLogConnection?     @relation(fields: [connectionId], references: [id], onDelete: SetNull)
   dispatchId   String?                 @unique
   dispatch     EcommerceOrderDispatch? @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
   events       ForceLogTrackingEvent[]
 
-  @@unique([userId, providerCode])
-  @@index([userId, normalizedStatus, updatedAt])
+  @@unique([storeId, providerCode])
+  @@index([storeId, normalizedStatus, updatedAt])
+  @@index([userId])
   @@index([connectionId, updatedAt])
   @@index([reference])
 }
@@ -765,16 +802,20 @@ model OzoneExpressShipment {
   createdAt         DateTime               @default(now())
   updatedAt         DateTime               @updatedAt
 
-  userId       String
-  user         User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Legacy owner link; new rows are scoped by storeId only.
+  userId       String?
+  user         User?                       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  storeId      String
+  store        Store                       @relation(fields: [storeId], references: [id], onDelete: Cascade)
   connectionId String?
   connection   OzoneExpressConnection?     @relation(fields: [connectionId], references: [id], onDelete: SetNull)
   dispatchId   String?                     @unique
   dispatch     EcommerceOrderDispatch?     @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
   events       OzoneExpressTrackingEvent[]
 
-  @@unique([userId, providerCode])
-  @@index([userId, normalizedStatus, updatedAt])
+  @@unique([storeId, providerCode])
+  @@index([storeId, normalizedStatus, updatedAt])
+  @@index([userId])
   @@index([connectionId, updatedAt])
   @@index([reference])
 }
@@ -821,15 +862,19 @@ model AmeexShipment {
   createdAt         DateTime               @default(now())
   updatedAt         DateTime               @updatedAt
 
-  userId       String
-  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Legacy owner link; new rows are scoped by storeId only.
+  userId       String?
+  user         User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  storeId      String
+  store        Store                @relation(fields: [storeId], references: [id], onDelete: Cascade)
   connectionId String?
   connection   AmeexConnection?     @relation(fields: [connectionId], references: [id], onDelete: SetNull)
   events       AmeexTrackingEvent[]
 
-  @@unique([userId, providerCode])
+  @@unique([storeId, providerCode])
   @@index([providerCode])
-  @@index([userId, normalizedStatus, updatedAt])
+  @@index([storeId, normalizedStatus, updatedAt])
+  @@index([userId])
   @@index([connectionId, updatedAt])
   @@index([reference])
 }
@@ -849,6 +894,150 @@ model AmeexTrackingEvent {
 
   shipmentId String
   shipment   AmeexShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@unique([shipmentId, providerEventKey])
+  @@index([shipmentId, eventAt])
+}
+
+model OlivraisonConnection {
+  id                 String    @id @default(uuid())
+  encryptedApiKey    String
+  encryptedSecretKey String
+  connectedAt        DateTime  @default(now())
+  lastSyncedAt       DateTime?
+  lastSyncError      String?
+  updatedAt          DateTime  @updatedAt
+  // Random token in the webhook URL; Olivraison does not sign its callbacks.
+  webhookTokenHash   String    @unique
+
+  // Who connected it; the store owns the connection.
+  connectedByUserId String?
+  storeId           String  @unique
+  store             Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  shipments OlivraisonShipment[]
+}
+
+model OlivraisonShipment {
+  id                String                 @id @default(uuid())
+  providerCode      String
+  providerId        String?
+  providerStatus    String
+  normalizedStatus  ShippingShipmentStatus
+  reference         String?
+  recipientName     String?
+  recipientPhone    String?
+  address           String?
+  city              String?
+  codAmount         Decimal?               @db.Decimal(20, 4)
+  fee               Decimal?               @db.Decimal(20, 4)
+  currency          String                 @default("MAD")
+  comment           String?
+  lastActionAt      DateTime?
+  providerCreatedAt DateTime?
+  providerUpdatedAt DateTime?
+  rawPayload        Json?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  storeId      String
+  store        Store                     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  connectionId String?
+  connection   OlivraisonConnection?     @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  dispatchId   String?                   @unique
+  dispatch     EcommerceOrderDispatch?   @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
+  events       OlivraisonTrackingEvent[]
+
+  @@unique([storeId, providerCode])
+  @@index([storeId, normalizedStatus, updatedAt])
+  @@index([connectionId, updatedAt])
+  @@index([reference])
+}
+
+model OlivraisonTrackingEvent {
+  id               String                 @id @default(uuid())
+  providerEventKey String
+  providerStatus   String
+  normalizedStatus ShippingShipmentStatus
+  message          String?
+  actor            String?
+  eventAt          DateTime
+  rawPayload       Json?
+  createdAt        DateTime               @default(now())
+
+  shipmentId String
+  shipment   OlivraisonShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@unique([shipmentId, providerEventKey])
+  @@index([shipmentId, eventAt])
+}
+
+model CathedisConnection {
+  id                String    @id @default(uuid())
+  encryptedUsername String
+  encryptedPassword String
+  connectedAt       DateTime  @default(now())
+  lastSyncedAt      DateTime?
+  lastSyncError     String?
+  updatedAt         DateTime  @updatedAt
+
+  // Who connected it; the store owns the connection.
+  connectedByUserId String?
+  storeId           String  @unique
+  store             Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  shipments CathedisShipment[]
+}
+
+model CathedisShipment {
+  id                String                 @id @default(uuid())
+  providerCode      String
+  providerId        String?
+  providerStatus    String
+  normalizedStatus  ShippingShipmentStatus
+  reference         String?
+  recipientName     String?
+  recipientPhone    String?
+  address           String?
+  city              String?
+  codAmount         Decimal?               @db.Decimal(20, 4)
+  fee               Decimal?               @db.Decimal(20, 4)
+  currency          String                 @default("MAD")
+  comment           String?
+  lastActionAt      DateTime?
+  providerCreatedAt DateTime?
+  providerUpdatedAt DateTime?
+  rawPayload        Json?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  storeId      String
+  store        Store                   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  connectionId String?
+  connection   CathedisConnection?     @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  dispatchId   String?                 @unique
+  dispatch     EcommerceOrderDispatch? @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
+  events       CathedisTrackingEvent[]
+
+  @@unique([storeId, providerCode])
+  @@index([storeId, normalizedStatus, updatedAt])
+  @@index([connectionId, updatedAt])
+  @@index([reference])
+}
+
+model CathedisTrackingEvent {
+  id               String                 @id @default(uuid())
+  providerEventKey String
+  providerStatus   String
+  normalizedStatus ShippingShipmentStatus
+  message          String?
+  actor            String?
+  eventAt          DateTime
+  rawPayload       Json?
+  createdAt        DateTime               @default(now())
+
+  shipmentId String
+  shipment   CathedisShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
 
   @@unique([shipmentId, providerEventKey])
   @@index([shipmentId, eventAt])
@@ -912,6 +1101,7 @@ model Store {
   mediaAssets             MediaAsset[]
   packagingMaterials      PackagingMaterial[]
   adsConnections          AdsConnection[]
+  adsBusinessAccounts     AdsBusinessAccount[]
   roles                   Role[]
   staffMembers            StaffMember[]
   expenseCategories       ExpenseCategory[]
@@ -919,6 +1109,7 @@ model Store {
   customers               Customer[]
   blacklistSettings       BlacklistSettings?
   duplicateOrderReviews   DuplicateOrderReview[]
+  blacklistedOrders       BlacklistedOrder[]
   shopFavorites           ShopFavorite[]
   shopCartItems           ShopCartItem[]
   shopAddresses           ShopAddress[]
@@ -930,6 +1121,22 @@ model Store {
   whatsAppStatusSettings  WhatsAppStatusSetting[]
   whatsAppMessages        WhatsAppMessage[]
   whatsAppBalanceEntries  WhatsAppBalanceEntry[]
+
+  // Courier accounts and parcels belong to the store, not the owner account.
+  senditConnection         SenditConnection?
+  quickLivraisonConnection QuickLivraisonConnection?
+  forceLogConnection       ForceLogConnection?
+  ozoneExpressConnection   OzoneExpressConnection?
+  ameexConnection          AmeexConnection?
+  olivraisonConnection     OlivraisonConnection?
+  cathedisConnection       CathedisConnection?
+  senditShipments          SenditShipment[]
+  quickLivraisonShipments  QuickLivraisonShipment[]
+  forceLogShipments        ForceLogShipment[]
+  ozoneExpressShipments    OzoneExpressShipment[]
+  ameexShipments           AmeexShipment[]
+  olivraisonShipments      OlivraisonShipment[]
+  cathedisShipments        CathedisShipment[]
 
   @@index([userId])
 }
@@ -1060,6 +1267,7 @@ model EcommerceOrder {
   returnRequests   ReturnRequest[]
   whatsAppMessages WhatsAppMessage[]
   duplicateReview  DuplicateOrderReview?
+  blacklistFlag    BlacklistedOrder?
 
   // Nullable: set at sync/creation time once the customer is resolved by
   // phone. Null for orders synced before this field existed, until a
@@ -1270,6 +1478,8 @@ model EcommerceOrderDispatch {
   quickLivraisonShipment QuickLivraisonShipment?
   forceLogShipment       ForceLogShipment?
   ozoneExpressShipment   OzoneExpressShipment?
+  olivraisonShipment     OlivraisonShipment?
+  cathedisShipment       CathedisShipment?
 
   @@index([provider, status])
   @@index([providerTracking])
@@ -1310,7 +1520,8 @@ model Customer {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  orders EcommerceOrder[]
+  orders            EcommerceOrder[]
+  blacklistedOrders BlacklistedOrder[]
 
   @@unique([storeId, phone])
   @@index([storeId, isBlacklisted])
@@ -1340,8 +1551,54 @@ model BlacklistSettings {
   // not a separate notification system.
   warnOnNewOrder Boolean @default(true)
 
+  // Blacklist Protection screen. Off by default: orders from blacklisted
+  // customers are only flagged (WARNED). When on, protectionMode decides
+  // what happens to a new order from a blacklisted customer.
+  protectionEnabled Boolean                 @default(false)
+  protectionMode    BlacklistProtectionMode @default(ASK_FIRST)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+enum BlacklistProtectionMode {
+  AUTO_CANCEL // "Cancel automatically"
+  ASK_FIRST // "Ask me first": held until Send anyway / Cancel shipment
+  WARN_ONLY // "Manual cancellation": flagged only, the merchant cancels
+}
+
+enum BlacklistedOrderStatus {
+  PENDING // held: courier dispatch blocked until the merchant decides
+  SENT_ANYWAY // merchant chose "Send anyway"
+  CANCELLED // "Cancel shipment" or auto-cancel; Zomaal-side only for platform orders
+  WARNED // flagged only (protection off or WARN_ONLY)
+}
+
+// One row per order placed by (or open when the customer became) a
+// blacklisted customer: the Blacklisted Orders screen. A snapshot taken when
+// the order is flagged, so lifting the blacklist later never rewrites it.
+// The unique orderId makes intake idempotent and serializes decisions.
+model BlacklistedOrder {
+  id              String                 @id @default(uuid())
+  status          BlacklistedOrderStatus
+  // True when protection cancelled the order without asking.
+  automatic       Boolean                @default(false)
+  decidedAt       DateTime?
+  decidedByUserId String?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  orderId String         @unique
+  order   EcommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([storeId, status])
+  @@index([customerId])
 }
 
 // Duplicate orders (Risk Center). Groups are computed at read time from
@@ -1654,6 +1911,7 @@ model WarehouseProduct {
   packagingRequirements ProductPackagingRequirement[]
   bundleComponents      ProductBundleComponent[]      @relation("BundleProduct")
   purchases             MerchantPurchase[]
+  adsCampaigns          AdsCampaign[]
 
   @@unique([storeId, idempotencyKey])
   @@index([storeId, status, createdAt])
@@ -1973,6 +2231,44 @@ enum AdsConnectionStatus {
   REAUTHORIZATION_REQUIRED
 }
 
+enum AdsBusinessAccountStatus {
+  PENDING_SELECTION // authorized, but the merchant has not picked a business yet
+  ACTIVE
+  REAUTHORIZATION_REQUIRED
+  DISCONNECTED
+}
+
+// The one business account a store connects per platform: a Meta Business
+// Manager, a TikTok Business Center, a Snapchat organization, or (Google, or
+// ad accounts that belong to no business) the signed-in login itself. Holds
+// the OAuth grant; each imported ad account (AdsConnection) gets its own
+// encrypted copy so per-account sync code is unchanged. directory is the
+// provider's business -> ad account list from the last authorization.
+model AdsBusinessAccount {
+  id                    String                   @id @default(uuid())
+  platform              AdsPlatform
+  status                AdsBusinessAccountStatus @default(PENDING_SELECTION)
+  externalBusinessId    String?
+  name                  String?
+  encryptedAccessToken  String?
+  encryptedRefreshToken String?
+  accessTokenExpiresAt  DateTime?
+  grantedScopes         String?
+  directory             Json?
+  directoryFetchedAt    DateTime?
+  connectedAt           DateTime                 @default(now())
+  disconnectedAt        DateTime?
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  adAccounts AdsConnection[]
+
+  @@unique([storeId, platform])
+}
+
 // One authorized ad account (TikTok "advertiser", Meta "ad account", etc.)
 // linked to a Zomaal store. A store can connect multiple accounts on the
 // same platform (e.g. two TikTok advertiser IDs) — externalAdvertiserId
@@ -2001,9 +2297,14 @@ model AdsConnection {
   storeId String
   store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
+  // Null for ad accounts connected before business accounts existed.
+  businessAccountId String?
+  businessAccount   AdsBusinessAccount? @relation(fields: [businessAccountId], references: [id], onDelete: SetNull)
+
   campaigns AdsCampaign[]
 
   @@unique([storeId, platform, externalAdvertiserId])
+  @@index([businessAccountId])
   @@index([storeId, platform])
   @@index([platform, status])
 }
@@ -2044,10 +2345,17 @@ model AdsCampaign {
   connectionId String
   connection   AdsConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
 
+  // The product this campaign advertises (one per campaign). ROAS counts
+  // delivered sales of this product. Cleared when the campaign is untracked.
+  productId       String?
+  product         WarehouseProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productLinkedAt DateTime?
+
   metrics AdsMetricSnapshot[]
 
   @@unique([connectionId, externalCampaignId])
   @@index([connectionId, tracked])
+  @@index([productId])
 }
 
 // One day of performance for one tracked campaign. Upserted idempotently on

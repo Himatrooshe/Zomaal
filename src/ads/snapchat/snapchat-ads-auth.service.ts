@@ -20,7 +20,8 @@ import {
   adsAccessTokenContext,
   adsRefreshTokenContext,
 } from '../ads-token-encryption.service';
-import { toConnectionSummary } from '../ads-connection.service';
+import { markGrantRevoked } from '../ads-connection.service';
+import { AdsBusinessService, groupByBusiness } from '../ads-business.service';
 import {
   SNAPCHAT_SCOPE,
   SnapchatAdsApiService,
@@ -35,6 +36,7 @@ export class SnapchatAdsAuthService {
     private readonly api: SnapchatAdsApiService,
     private readonly encryption: AdsTokenEncryptionService,
     private readonly access: StoreAccessService,
+    private readonly businesses: AdsBusinessService,
   ) {}
 
   async begin(userId: string) {
@@ -131,46 +133,27 @@ export class SnapchatAdsAuthService {
       throw new BadRequestException(
         'No active Snapchat ad accounts are accessible to this Snapchat user',
       );
-    const connections = await this.prisma.$transaction(
-      accounts.map((account) => {
-        const data = {
-          status: AdsConnectionStatus.ACTIVE,
-          displayName: account.name,
+    const businessAccount = await this.businesses.recordGrant(
+      state.storeId,
+      PLATFORM,
+      {
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        accessTokenExpiresAt: tokens.expiresAt,
+        grantedScopes: tokens.scopes,
+      },
+      groupByBusiness(
+        accounts.map((account) => ({
+          id: account.id,
+          name: account.name,
           currency: account.currency,
           timezone: account.timezone,
-          encryptedAccessToken: this.encryption.encrypt(
-            tokens.accessToken,
-            adsAccessTokenContext(PLATFORM, account.id),
-          ),
-          encryptedRefreshToken: this.encryption.encrypt(
-            tokens.refreshToken!,
-            adsRefreshTokenContext(PLATFORM, account.id),
-          ),
-          accessTokenExpiresAt: tokens.expiresAt,
-          grantedScopes: tokens.scopes.join(','),
-          lastVerifiedAt: new Date(),
-          disconnectedAt: null,
-          lastSyncError: null,
-        };
-        return this.prisma.adsConnection.upsert({
-          where: {
-            storeId_platform_externalAdvertiserId: {
-              storeId: state.storeId,
-              platform: PLATFORM,
-              externalAdvertiserId: account.id,
-            },
-          },
-          create: {
-            storeId: state.storeId,
-            platform: PLATFORM,
-            externalAdvertiserId: account.id,
-            ...data,
-          },
-          update: data,
-        });
-      }),
+          businessId: account.organizationId,
+          businessName: account.organizationName,
+        })),
+      ),
     );
-    return { connections: connections.map(toConnectionSummary) };
+    return { businessAccount };
   }
 
   /** Row lock serializes refresh-token rotation across requests and instances. */
@@ -232,18 +215,23 @@ export class SnapchatAdsAuthService {
               accessTokenExpiresAt: refreshed.expiresAt,
             },
           });
+          // Sibling ad accounts share this grant; give them the rotated token.
+          if (current.businessAccountId)
+            await this.businesses.shareRefreshedTokens(
+              tx,
+              current.businessAccountId,
+              PLATFORM,
+              {
+                accessToken: refreshed.accessToken,
+                refreshToken: refreshed.refreshToken ?? null,
+                accessTokenExpiresAt: refreshed.expiresAt,
+              },
+              current.id,
+            );
           return refreshed.accessToken;
         } catch (error) {
           if (!(error instanceof UnauthorizedException)) throw error;
-          await tx.adsConnection.update({
-            where: { id: current.id },
-            data: {
-              status: AdsConnectionStatus.REAUTHORIZATION_REQUIRED,
-              encryptedAccessToken: null,
-              encryptedRefreshToken: null,
-              accessTokenExpiresAt: null,
-            },
-          });
+          await markGrantRevoked(tx, current.id);
           return null; // Commit revocation before returning the HTTP conflict.
         }
       },

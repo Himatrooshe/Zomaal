@@ -52,7 +52,7 @@ function build() {
       findFirst: jest.fn(),
       findUniqueOrThrow: jest.fn(),
       count: jest.fn(),
-      aggregate: jest.fn(),
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
       create: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
@@ -395,6 +395,71 @@ describe('ExpensesService', () => {
         },
       }),
     );
+  });
+
+  it('compares the total with the same number of days before dateFrom', async () => {
+    const { service, prisma, adsSpend } = build();
+    prisma.expense.findMany.mockResolvedValue([
+      { amount: new Prisma.Decimal('120.00'), category: CATEGORY },
+    ]);
+    prisma.expense.aggregate.mockResolvedValue({
+      _sum: { amount: new Prisma.Decimal('80.00') },
+    });
+    adsSpend.getTotals
+      .mockResolvedValueOnce({
+        currency: 'MAD',
+        spend: new Prisma.Decimal('0'),
+        unconverted: [],
+      })
+      .mockResolvedValueOnce({
+        currency: 'MAD',
+        spend: new Prisma.Decimal('20.00'),
+        unconverted: [],
+      });
+    const result = await service.summary('store-1', {
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-07',
+      timezone: 'Asia/Dubai',
+    });
+    expect(result.previousPeriod).toEqual({
+      dateFrom: '2026-11-24',
+      dateTo: '2026-11-30',
+      totalAmount: '100.00',
+    });
+    expect(result.change).toEqual({
+      percent: 20,
+      trend: 'UP',
+      positive: false,
+    });
+    // Previous window: Nov 24 00:00 to Dec 1 00:00 in Dubai (UTC+4).
+    expect(prisma.expense.aggregate).toHaveBeenCalledWith({
+      where: {
+        storeId: 'store-1',
+        spentAt: {
+          gte: new Date('2026-11-23T20:00:00.000Z'),
+          lt: new Date('2026-11-30T20:00:00.000Z'),
+        },
+      },
+      _sum: { amount: true },
+    });
+    expect(adsSpend.getTotals).toHaveBeenLastCalledWith(expect.anything(), {
+      from: '2026-11-24',
+      to: '2026-11-30',
+    });
+  });
+
+  it('has no comparison for All time or date-time bounds', async () => {
+    const { service, prisma } = build();
+    prisma.expense.findMany.mockResolvedValue([]);
+    const allTime = await service.summary('store-1', {});
+    expect(allTime.previousPeriod).toBeNull();
+    expect(allTime.change).toBeNull();
+    const withTime = await service.summary('store-1', {
+      dateFrom: '2026-12-01T00:00:00Z',
+      dateTo: '2026-12-07T23:59:59Z',
+    });
+    expect(withTime.previousPeriod).toBeNull();
+    expect(prisma.expense.aggregate).not.toHaveBeenCalled();
   });
 
   it('returns store currency and empty categories when there are no expenses', async () => {

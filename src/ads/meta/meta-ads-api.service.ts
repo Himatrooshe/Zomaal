@@ -50,6 +50,9 @@ export interface MetaAdAccount {
   name: string | null;
   currency: string | null;
   timezone: string | null;
+  /** Owning Business Manager; null for personal ad accounts. */
+  businessId: string | null;
+  businessName: string | null;
 }
 
 export interface MetaCampaign {
@@ -219,7 +222,7 @@ export class MetaAdsApiService {
   /** Ad accounts the user can reach that can still spend. */
   async listAdAccounts(accessToken: string): Promise<MetaAdAccount[]> {
     const rows = await this.paginate(accessToken, '/me/adaccounts', {
-      fields: 'account_id,name,currency,timezone_name,account_status',
+      fields: 'account_id,name,currency,timezone_name,account_status,business',
       limit: '100',
     });
     const accounts: MetaAdAccount[] = [];
@@ -228,11 +231,15 @@ export class MetaAdsApiService {
       const status = asNumber(row.account_status);
       if (!accountId || !/^\d+$/.test(accountId)) continue;
       if (status === null || !USABLE_ACCOUNT_STATUSES.has(status)) continue;
+      const business = isRecord(row.business) ? row.business : null;
+      const businessId = asString(business?.id);
       accounts.push({
         accountId,
         name: asString(row.name),
         currency: asString(row.currency),
         timezone: asString(row.timezone_name),
+        businessId: businessId && /^\d+$/.test(businessId) ? businessId : null,
+        businessName: businessId ? asString(business?.name) : null,
       });
     }
     return accounts;

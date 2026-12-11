@@ -11,7 +11,7 @@ import {
 } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ApiErrorDto } from '../../common/dto/api-error.dto';
-import { TikTokAuthCompleteResponseDto } from '../dto/ads-connection.dto';
+import { AdsAuthCompleteResponseDto } from '../dto/ads-business.dto';
 import { TikTokAdsAuthService } from './tiktok-ads-auth.service';
 
 @ApiTags('Ads — TikTok OAuth')
@@ -26,15 +26,16 @@ export class TikTokAdsOAuthController {
     summary: 'Complete TikTok Ads OAuth authorization',
     description:
       'Public browser callback invoked by TikTok. Validates and consumes the single-use ' +
-      'OAuth state, exchanges the auth code, and stores one AdsConnection per advertiser ' +
-      'account TikTok granted access to. Do not add a Zomaal bearer token.',
+      'OAuth state, exchanges the auth code, and saves the grant on the store business account ' +
+      'for this platform (selected automatically when the login has one business). ' +
+      'Do not add a Zomaal bearer token.',
   })
   @ApiQuery({ name: 'auth_code', required: false, type: String })
   @ApiQuery({ name: 'state', required: true, type: String })
   @ApiQuery({ name: 'error', required: false, type: String })
   @ApiOkResponse({
     description: 'Connection result when no frontend success redirect is configured.',
-    type: TikTokAuthCompleteResponseDto,
+    type: AdsAuthCompleteResponseDto,
   })
   @ApiFoundResponse({
     description: 'Redirects to TIKTOK_ADS_AUTH_SUCCESS_REDIRECT_URL with tiktok_ads=connected.',

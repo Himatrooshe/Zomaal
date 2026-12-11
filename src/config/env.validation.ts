@@ -105,6 +105,11 @@ export function validateEnvironment(
     );
   }
 
+  for (const flag of ['OLIVRAISON_ENABLED', 'CATHEDIS_ENABLED']) {
+    if (!['', 'true', 'false'].includes(asString(config[flag])))
+      errors.push(`${flag} must be true or false`);
+  }
+
   const staffSalarySchedulerEnabled =
     asString(config.STAFF_SALARY_SCHEDULER_ENABLED) || 'false';
   const staffSalarySchedulerSecret = asString(
