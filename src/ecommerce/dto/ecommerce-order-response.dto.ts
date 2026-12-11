@@ -269,7 +269,14 @@ export class EcommerceOrderDto {
 
 export class EcommerceOrderDispatchDto {
   @ApiProperty({
-    enum: ['SENDIT', 'QUICKLIVRAISON', 'FORCELOG', 'OZONEEXPRESS'],
+    enum: [
+      'SENDIT',
+      'QUICKLIVRAISON',
+      'FORCELOG',
+      'OZONEEXPRESS',
+      'OLIVRAISON',
+      'CATHEDIS',
+    ],
   })
   provider: string;
 
@@ -360,7 +367,7 @@ export class ScannedShipmentResponseDto {
   @ApiProperty({
     example: 'SENDIT',
     description:
-      'One of SENDIT/QUICKLIVRAISON/FORCELOG/OZONEEXPRESS/AMEEX for source=ZOMAAL_COURIER, ' +
+      'One of SENDIT/QUICKLIVRAISON/FORCELOG/OZONEEXPRESS/AMEEX/OLIVRAISON/CATHEDIS for source=ZOMAAL_COURIER, ' +
       'or the carrier name as reported by the platform (e.g. "FedEx", "DHL") for ' +
       'source=PLATFORM_TRACKING — open-ended, not a fixed enum.',
   })

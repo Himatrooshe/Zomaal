@@ -6,9 +6,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { PermissionGuard } from '../access/permission.guard';
 import { RequirePermission } from '../access/require-permission.decorator';
 import { PERMISSIONS } from '../access/permissions';
@@ -18,6 +16,8 @@ import {
   ShippingHomeResponseDto,
 } from './dto/shipping-home.dto';
 import { ShippingDashboardService } from './shipping-dashboard.service';
+import { CurrentStoreAccess } from '../access/current-store-access.decorator';
+import type { StoreAccess } from '../access/store-access.service';
 
 @ApiTags('Shipping Overview')
 @ApiBearerAuth()
@@ -42,9 +42,9 @@ export class ShippingDashboardController {
     type: ApiErrorDto,
   })
   getHome(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: ShippingHomeQueryDto,
   ) {
-    return this.dashboard.getHome(user.userId, query);
+    return this.dashboard.getHome(access.storeId, query);
   }
 }

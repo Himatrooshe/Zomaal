@@ -28,6 +28,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { DuplicateOrderDecision, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -92,6 +93,8 @@ import {
   deriveTerminalOutcome,
 } from './order-status.util';
 import { EcommerceOrderFinancialService } from './ecommerce-order-financial.service';
+import { CathedisService } from '../shipping/cathedis.service';
+import { OlivraisonService } from '../shipping/olivraison.service';
 
 // Q2.1: an order counts as revenue once delivered. The financial ledger
 // records delivery from the courier (or the platform timeline for plugin
@@ -317,6 +320,9 @@ export class EcommerceService {
     private readonly storeAccess: StoreAccessService,
     private readonly adsSpend: AdsSpendService,
     private readonly courierCosts: CourierCostsService,
+    // Last so existing positional constructions (tests, scripts) keep working.
+    @Optional() private readonly olivraison?: OlivraisonService,
+    @Optional() private readonly cathedis?: CathedisService,
   ) {}
 
   async listConnections(userId: string): Promise<EcommerceConnectionListDto> {
@@ -330,6 +336,17 @@ export class EcommerceService {
       },
       orderBy: [{ platform: 'asc' }, { createdAt: 'asc' }],
     });
+    const orderCounts = new Map(
+      connections.length === 0
+        ? []
+        : (
+            await this.prisma.ecommerceOrder.groupBy({
+              by: ['connectionId'],
+              where: { connectionId: { in: connections.map((c) => c.id) } },
+              _count: { _all: true },
+            })
+          ).map((row) => [row.connectionId, row._count._all]),
+    );
 
     return {
       data: connections.map((connection) => ({
@@ -339,6 +356,7 @@ export class EcommerceService {
         displayName: connection.displayName,
         status: connection.status,
         includeInRevenue: connection.includeInRevenue,
+        orderCount: orderCounts.get(connection.id) ?? 0,
         lastSyncedAt: connection.lastSyncedAt?.toISOString() ?? null,
         syncPending: connection.syncStartedAt !== null,
         lastSyncError: connection.lastSyncError,
@@ -419,11 +437,21 @@ export class EcommerceService {
         }),
       ]),
       Promise.all([
-        this.prisma.senditConnection.findUnique({ where: { userId } }),
-        this.prisma.quickLivraisonConnection.findUnique({ where: { userId } }),
-        this.prisma.forceLogConnection.findUnique({ where: { userId } }),
-        this.prisma.ozoneExpressConnection.findUnique({ where: { userId } }),
-        this.prisma.ameexConnection.findUnique({ where: { userId } }),
+        this.prisma.senditConnection.findUnique({
+          where: { storeId: store.id },
+        }),
+        this.prisma.quickLivraisonConnection.findUnique({
+          where: { storeId: store.id },
+        }),
+        this.prisma.forceLogConnection.findUnique({
+          where: { storeId: store.id },
+        }),
+        this.prisma.ozoneExpressConnection.findUnique({
+          where: { storeId: store.id },
+        }),
+        this.prisma.ameexConnection.findUnique({
+          where: { storeId: store.id },
+        }),
       ]),
       this.getOrderStatusBuckets(store, range),
       this.getHomeFinancials(store, range),
@@ -1090,7 +1118,7 @@ export class EcommerceService {
         ).toFixed(2),
       );
       const providerResponse = await this.createProviderShipment(
-        userId,
+        store.id,
         payload.provider,
         payload.options,
         preview,
@@ -1175,10 +1203,6 @@ export class EcommerceService {
     if (!trackingNumber)
       throw new BadRequestException('Tracking number must not be blank');
     const store = await this.requireStore(userId);
-    const owner = await this.prisma.store.findUnique({
-      where: { id: store.id },
-      select: { userId: true },
-    });
     const [dispatches, events, ameex] = await Promise.all([
       this.prisma.ecommerceOrderDispatch.findMany({
         where: {
@@ -1200,6 +1224,8 @@ export class EcommerceService {
           quickLivraisonShipment: { select: { normalizedStatus: true } },
           forceLogShipment: { select: { normalizedStatus: true } },
           ozoneExpressShipment: { select: { normalizedStatus: true } },
+          olivraisonShipment: { select: { normalizedStatus: true } },
+          cathedisShipment: { select: { normalizedStatus: true } },
         },
       }),
       this.prisma.ecommerceOrderEvent.findMany({
@@ -1225,16 +1251,14 @@ export class EcommerceService {
           },
         },
       }),
-      owner
-        ? this.prisma.ameexShipment.findFirst({
-            where: { providerCode: trackingNumber, userId: owner.userId },
-          })
-        : Promise.resolve(null),
+      this.prisma.ameexShipment.findFirst({
+        where: { providerCode: trackingNumber, storeId: store.id },
+      }),
     ]);
     const ameexCandidates = ameex?.reference
       ? await this.prisma.ecommerceOrder.findMany({
           where: {
-            connection: { store: { userId: owner!.userId } },
+            connection: { storeId: store.id },
             OR: [{ id: ameex.reference }, { orderName: ameex.reference }],
           },
           take: 2,
@@ -1270,7 +1294,9 @@ export class EcommerceService {
           d.senditShipment ??
           d.quickLivraisonShipment ??
           d.forceLogShipment ??
-          d.ozoneExpressShipment;
+          d.ozoneExpressShipment ??
+          d.olivraisonShipment ??
+          d.cathedisShipment;
       return {
         orderId: d.order.id,
         orderName: d.order.orderName,
@@ -1552,8 +1578,14 @@ export class EcommerceService {
     return { type: 'ORDER' as const, orderId: orderRef, trackingNumber, items };
   }
 
+  private requireCourier<T>(service: T | undefined): T {
+    if (!service)
+      throw new BadRequestException('Unsupported shipping provider');
+    return service;
+  }
+
   private createProviderShipment(
-    userId: string,
+    storeId: string,
     provider: EcommerceDispatchDto['provider'],
     options: Record<string, unknown>,
     preview: EcommerceFulfillmentPreviewDto,
@@ -1570,7 +1602,7 @@ export class EcommerceService {
 
     switch (provider) {
       case ShippingProvider.SENDIT:
-        return this.shippingService.createSenditDelivery(userId, {
+        return this.shippingService.createSenditDelivery(storeId, {
           pickup_district_id: integerOption(options, 'pickupDistrictId'),
           district_id: integerOption(options, 'destinationDistrictId'),
           name: preview.recipientName!,
@@ -1585,7 +1617,7 @@ export class EcommerceService {
           products: contents || preview.orderReference,
         });
       case ShippingProvider.QUICKLIVRAISON:
-        return this.shippingService.createQuickLivraisonDelivery(userId, {
+        return this.shippingService.createQuickLivraisonDelivery(storeId, {
           district_id: integerOption(options, 'destinationDistrictId'),
           name: preview.recipientName!,
           amount: codAmount,
@@ -1603,7 +1635,7 @@ export class EcommerceService {
           ),
         });
       case ShippingProvider.FORCELOG:
-        return this.shippingService.addForceLogParcel(userId, {
+        return this.shippingService.addForceLogParcel(storeId, {
           ORDER_NUM: merchantTracking.slice(0, 20),
           RECEIVE: preview.recipientName!.slice(0, 50),
           PHONE: preview.recipientPhone!.slice(0, 14),
@@ -1619,7 +1651,7 @@ export class EcommerceService {
           FRAGILE: booleanOption(options, 'fragile', false),
         });
       case ShippingProvider.OZONEEXPRESS:
-        return this.shippingService.addOzoneExpressParcel(userId, {
+        return this.shippingService.addOzoneExpressParcel(storeId, {
           trackingNumber: merchantTracking,
           receiver: preview.recipientName!,
           phone: preview.recipientPhone!,
@@ -1632,6 +1664,36 @@ export class EcommerceService {
           open: allowOpen ? 1 : 2,
           fragile: booleanOption(options, 'fragile', false) ? 1 : 0,
           replace: 0,
+        });
+      case ShippingProvider.OLIVRAISON:
+        return this.requireCourier(this.olivraison).createParcel(storeId, {
+          merchantTracking,
+          recipientName: preview.recipientName!,
+          recipientPhone: preview.recipientPhone!,
+          city: stringOption(options, 'destinationCity', preview.city!),
+          address: preview.address!,
+          codAmount,
+          contents: contents || preview.orderReference,
+          note: preview.notes,
+        });
+      case ShippingProvider.CATHEDIS:
+        return this.requireCourier(this.cathedis).createParcel(storeId, {
+          merchantTracking,
+          recipientName: preview.recipientName!,
+          recipientPhone: preview.recipientPhone!,
+          city: stringOption(options, 'destinationCity', preview.city!),
+          sector: stringOption(options, 'destinationSector', 'Autre'),
+          address: preview.address!,
+          codAmount,
+          contents: contents || preview.orderReference,
+          note: preview.notes,
+          allowOpen,
+          fragile: booleanOption(options, 'fragile', false),
+          rangeWeight: stringOption(
+            options,
+            'rangeWeight',
+            'Entre 1.2 Kg et 5 Kg',
+          ),
         });
       default:
         throw new BadRequestException('Unsupported shipping provider');

@@ -289,7 +289,10 @@ export class CustomerRiskService {
    * store or no phone — a courier webhook must never 500 over this.
    */
   async recordShipmentOutcome(params: {
-    userId: string;
+    /** The shipment's store. Courier shipments are store-scoped. */
+    storeId?: string;
+    /** Legacy callers: resolves the user's active store instead. */
+    userId?: string;
     phone: string | null | undefined;
     name?: string | null;
     outcome: Extract<RiskCategory, 'REFUSALS' | 'NO_ANSWER'>;
@@ -297,9 +300,15 @@ export class CustomerRiskService {
     // Must never throw — courier webhooks call this. Soft-fail when the user
     // has no active store yet.
     let store: { id: string };
-    try {
-      store = await this.storeAccess.requireStore(params.userId);
-    } catch {
+    if (params.storeId) {
+      store = { id: params.storeId };
+    } else if (params.userId) {
+      try {
+        store = await this.storeAccess.requireStore(params.userId);
+      } catch {
+        return;
+      }
+    } else {
       return;
     }
 

@@ -220,7 +220,8 @@ export class CourierBillingTotalsDto {
 export class CourierBillingByCourierDto extends CourierBillingTotalsDto {
   @ApiProperty({
     example: 'SENDIT',
-    description: 'SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS or AMEEX.',
+    description:
+      'SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS, AMEEX, OLIVRAISON or CATHEDIS.',
   })
   courier!: string;
 }

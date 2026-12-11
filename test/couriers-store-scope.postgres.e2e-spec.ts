@@ -1,0 +1,501 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { Server } from 'node:http';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { EcommercePlatform, PrismaClient } from '@prisma/client';
+import { Pool } from 'pg';
+import request from 'supertest';
+import { GLOBAL_VALIDATION_PIPE_OPTIONS } from '../src/common/validation-pipe.options';
+import { EcommerceOrderFinancialService } from '../src/ecommerce/ecommerce-order-financial.service';
+import { OrderStockService } from '../src/ecommerce/order-stock.service';
+import type { PrismaService } from '../src/prisma/prisma.service';
+import { CathedisService } from '../src/shipping/cathedis.service';
+import { CourierCredentialCipher } from '../src/shipping/courier-credentials';
+import { buildCourierOverview } from '../src/shipping/courier-range';
+import { NewCourierShipmentsService } from '../src/shipping/new-courier-shipments.service';
+import { OlivraisonWebhookController } from '../src/shipping/olivraison-webhook.controller';
+import { OlivraisonService } from '../src/shipping/olivraison.service';
+
+// Explicit opt-in to a disposable local database; never use DATABASE_URL.
+const url = process.env.COURIERS_TEST_DATABASE_URL;
+const postgres = url ? describe : describe.skip;
+
+postgres('Olivraison and Cathedis, store-scoped, with PostgreSQL', () => {
+  let db: PrismaClient;
+  let pool: Pool;
+  let app: INestApplication;
+  let server: Server;
+  let financial: EcommerceOrderFinancialService;
+  let olivraison: OlivraisonService;
+  let cathedis: CathedisService;
+  let shipments: NewCourierShipmentsService;
+  const users: string[] = [];
+  const stores: string[] = [];
+  const connections: string[] = [];
+  const risk = {
+    recordShipmentOutcome: jest.fn().mockResolvedValue(undefined),
+  };
+  const olivraisonClient = {
+    checkCredentials: jest.fn().mockResolvedValue(undefined),
+    createPackage: jest.fn(),
+    getPackage: jest.fn(),
+  };
+  const cathedisClient = {
+    checkCredentials: jest.fn().mockResolvedValue(undefined),
+    searchDeliveries: jest.fn(),
+    fetchDelivery: jest.fn(),
+    findDelivery: jest.fn(),
+    createDelivery: jest.fn(),
+  };
+  const settings: Record<string, string> = {
+    SHIPPING_CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+    OLIVRAISON_WEBHOOK_BASE_URL: 'https://api.zomaal.test/',
+  };
+  const config = {
+    get: (key: string) => settings[key],
+  } as unknown as ConfigService;
+
+  beforeAll(async () => {
+    const parsed = new URL(url!);
+    if (
+      !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname) ||
+      !/(?:test|_ci$)/.test(parsed.pathname)
+    ) {
+      throw new Error(
+        'COURIERS_TEST_DATABASE_URL must identify a dedicated local test database',
+      );
+    }
+    pool = new Pool({ connectionString: url, max: 10 });
+    db = new PrismaClient({ adapter: new PrismaPg(pool) });
+    for (let index = 0; index < 2; index++) {
+      const user = await db.user.create({
+        data: { phone: `couriers-test-${randomUUID()}` },
+      });
+      users.push(user.id);
+      const store = await db.store.create({
+        data: {
+          userId: user.id,
+          ownerName: 'Test owner',
+          businessName: `Courier fixture ${index}`,
+          address: 'Test',
+          city: 'Test',
+          country: 'MA',
+          baseCurrency: 'MAD',
+        },
+      });
+      stores.push(store.id);
+      await db.user.update({
+        where: { id: user.id },
+        data: { activeStoreId: store.id },
+      });
+      connections.push(
+        (
+          await db.ecommerceConnection.create({
+            data: {
+              storeId: store.id,
+              platform: EcommercePlatform.MANUAL,
+              externalAccountId: `couriers-fixture-${randomUUID()}`,
+            },
+          })
+        ).id,
+      );
+    }
+
+    const prisma = db as PrismaService;
+    const stock = new OrderStockService(prisma);
+    financial = new EcommerceOrderFinancialService(prisma, stock, {
+      onShipmentStatus: jest.fn().mockResolvedValue(undefined),
+    } as never);
+    const cipher = new CourierCredentialCipher(config);
+    shipments = new NewCourierShipmentsService(
+      prisma,
+      financial,
+      risk as never,
+    );
+    olivraison = new OlivraisonService(
+      prisma,
+      olivraisonClient as never,
+      cipher,
+      shipments,
+      config,
+    );
+    cathedis = new CathedisService(
+      prisma,
+      cathedisClient as never,
+      cipher,
+      shipments,
+    );
+    const moduleRef = await Test.createTestingModule({
+      controllers: [OlivraisonWebhookController],
+      providers: [{ provide: OlivraisonService, useValue: olivraison }],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(new ValidationPipe(GLOBAL_VALIDATION_PIPE_OPTIONS));
+    await app.listen(0, '127.0.0.1');
+    server = app.getHttpServer() as Server;
+  }, 30000);
+
+  afterAll(async () => {
+    if (app) await app.close();
+    if (db) {
+      await db.store.deleteMany({ where: { id: { in: stores } } });
+      await db.user.deleteMany({ where: { id: { in: users } } });
+      await db.$disconnect();
+    }
+    if (pool) await pool.end();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  /** A dispatched order with a PENDING dispatch row, as dispatchOrder leaves it. */
+  async function dispatchedOrder(provider: string, store = 0) {
+    const now = new Date();
+    const merchantTracking = `ZM-${randomUUID()}`;
+    const order = await db.ecommerceOrder.create({
+      data: {
+        connectionId: connections[store],
+        externalOrderId: randomUUID(),
+        orderName: `CR-${randomUUID()}`,
+        manualCustomerName: 'Test customer',
+        manualCustomerPhone: `06${Math.floor(Math.random() * 1e8)}`,
+        currency: 'MAD',
+        grossSales: 200,
+        discounts: 0,
+        refunds: 0,
+        netSales: 200,
+        shipping: 15,
+        tax: 0,
+        totalCollected: 215,
+        status: 'OPEN',
+        financialStatus: 'PENDING',
+        processedAt: now,
+        providerCreatedAt: now,
+        providerUpdatedAt: now,
+      },
+    });
+    const dispatch = await db.ecommerceOrderDispatch.create({
+      data: {
+        orderId: order.id,
+        provider,
+        merchantTracking,
+        status: 'PENDING',
+      },
+    });
+    return { order, dispatch, merchantTracking };
+  }
+
+  async function webhookToken(store = 0) {
+    const status = await olivraison.getStatus(stores[store]);
+    expect(status.webhookUrl).toMatch(
+      /^https:\/\/api\.zomaal\.test\/shipping\/olivraison\/webhook\/[A-Za-z0-9_-]+$/,
+    );
+    return status.webhookUrl!.split('/').pop()!;
+  }
+
+  describe('Olivraison', () => {
+    beforeAll(async () => {
+      for (const storeId of stores) {
+        await olivraison.connect(storeId, users[stores.indexOf(storeId)], {
+          apiKey: ' test-api-key ',
+          secretKey: 'test-secret-key',
+        });
+      }
+    });
+
+    it('stores credentials encrypted, one connection per store', async () => {
+      const rows = await db.olivraisonConnection.findMany({
+        where: { storeId: { in: stores } },
+      });
+      expect(rows).toHaveLength(2);
+      for (const row of rows) {
+        expect(row.encryptedApiKey).toMatch(/^v1:/);
+        expect(row.encryptedApiKey).not.toContain('test-api-key');
+        expect(row.encryptedSecretKey).not.toContain('test-secret-key');
+      }
+      // Reconnecting keeps the same connection and so the same webhook URL.
+      const before = await webhookToken();
+      await olivraison.connect(stores[0], users[0], {
+        apiKey: 'test-api-key',
+        secretKey: 'test-secret-key-2',
+      });
+      expect(await webhookToken()).toBe(before);
+      expect(await webhookToken(1)).not.toBe(before);
+    });
+
+    it('creates a parcel linked to the order, then applies webhooks once each', async () => {
+      const f = await dispatchedOrder('OLIVRAISON');
+      const code = `OL-${randomUUID()}`;
+      olivraisonClient.createPackage.mockResolvedValue({
+        trackingID: code,
+        status: 'CREATED',
+        name: f.merchantTracking,
+        price: 215,
+        destination: {
+          name: 'Test customer',
+          phone: '0600000000',
+          city: 'Rabat',
+          streetAddress: 'Test street',
+        },
+      });
+
+      const created = await olivraison.createParcel(stores[0], {
+        merchantTracking: f.merchantTracking,
+        recipientName: 'Test customer',
+        recipientPhone: '0600000000',
+        city: 'Rabat',
+        address: 'Test street',
+        codAmount: 215,
+        contents: 'Item x1',
+      });
+      expect(created.trackingNumber).toBe(code);
+      expect(olivraisonClient.createPackage).toHaveBeenCalledWith(
+        { apiKey: 'test-api-key', secretKey: 'test-secret-key-2' },
+        expect.objectContaining({ name: f.merchantTracking, price: 215 }),
+      );
+
+      const stored = await db.olivraisonShipment.findUniqueOrThrow({
+        where: {
+          storeId_providerCode: { storeId: stores[0], providerCode: code },
+        },
+      });
+      expect(stored.dispatchId).toBe(f.dispatch.id);
+      expect(stored.normalizedStatus).toBe('PENDING');
+      await db.ecommerceOrderDispatch.update({
+        where: { id: f.dispatch.id },
+        data: { status: 'DISPATCHED', providerTracking: code },
+      });
+
+      const token = await webhookToken();
+      const delivered = {
+        payload: { order_id: code, status: 'DELIVERED' },
+      };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await request(server)
+          .post(`/shipping/olivraison/webhook/${token}`)
+          .send(delivered)
+          .expect(200, { received: true, applied: true });
+      }
+      const first = await financial.getSummary(users[0], f.order.id);
+      expect(first.revenue).toBe('215.00');
+
+      // A late "in transit" callback must not undo the delivery.
+      await request(server)
+        .post(`/shipping/olivraison/webhook/${token}`)
+        .send({ payload: { order_id: code, status: 'TRANSIT' } })
+        .expect(200);
+
+      const after = await db.olivraisonShipment.findUniqueOrThrow({
+        where: { id: stored.id },
+        include: { events: true },
+      });
+      expect(after.normalizedStatus).toBe('DELIVERED');
+      // The status-only webhook keeps what the package creation stored.
+      expect(after.recipientName).toBe('Test customer');
+      expect(after.city).toBe('Rabat');
+      expect(after.codAmount?.toFixed(2)).toBe('215.00');
+      expect(
+        after.events.filter((event) => event.providerStatus === 'DELIVERED'),
+      ).toHaveLength(1);
+      expect((await financial.getSummary(users[0], f.order.id)).revenue).toBe(
+        first.revenue,
+      );
+
+      const detail = await shipments.detail('olivraison', stores[0], code);
+      expect(detail).toMatchObject({ codAmount: '215.00' });
+      expect(detail).not.toHaveProperty('rawPayload');
+    });
+
+    it('rejects unknown webhook tokens and keeps each store to its own parcels', async () => {
+      await request(server)
+        .post(
+          `/shipping/olivraison/webhook/${randomBytes(32).toString('base64url')}`,
+        )
+        .send({ payload: { order_id: 'X', status: 'DELIVERED' } })
+        .expect(401);
+
+      const code = `OL-SHARED-${randomUUID()}`;
+      // Both stores happen to use the same courier code.
+      for (const store of [0, 1]) {
+        await request(server)
+          .post(`/shipping/olivraison/webhook/${await webhookToken(store)}`)
+          .send({
+            payload: {
+              order_id: code,
+              status: store === 0 ? 'PICKUP' : 'REFUSED',
+            },
+          })
+          .expect(200);
+      }
+      const rows = await db.olivraisonShipment.findMany({
+        where: { providerCode: code },
+        orderBy: { storeId: 'asc' },
+      });
+      expect(rows).toHaveLength(2);
+      expect(
+        rows.find((row) => row.storeId === stores[0])?.normalizedStatus,
+      ).toBe('PICKUP_PENDING');
+      expect(
+        rows.find((row) => row.storeId === stores[1])?.normalizedStatus,
+      ).toBe('REFUSED');
+      // Refusals feed customer risk for the right store only.
+      expect(risk.recordShipmentOutcome).toHaveBeenCalledTimes(1);
+      expect(risk.recordShipmentOutcome).toHaveBeenCalledWith(
+        expect.objectContaining({ storeId: stores[1], outcome: 'REFUSALS' }),
+      );
+
+      const list = await shipments.list('olivraison', stores[0], {
+        search: code,
+      });
+      expect(list.data.map((row) => row.providerCode)).toEqual([code]);
+      await expect(
+        shipments.detail('olivraison', stores[0], `missing-${randomUUID()}`),
+      ).rejects.toThrow();
+    });
+
+    it('ignores a webhook without a code or status', async () => {
+      await request(server)
+        .post(`/shipping/olivraison/webhook/${await webhookToken()}`)
+        .send({ payload: { status: 'DELIVERED' } })
+        .expect(200, { received: true, applied: false });
+    });
+
+    it('disconnecting removes credentials but keeps shipment history', async () => {
+      const before = await db.olivraisonShipment.count({
+        where: { storeId: stores[1] },
+      });
+      await olivraison.disconnect(stores[1]);
+      expect(
+        await db.olivraisonConnection.findUnique({
+          where: { storeId: stores[1] },
+        }),
+      ).toBeNull();
+      expect(
+        await db.olivraisonShipment.count({ where: { storeId: stores[1] } }),
+      ).toBe(before);
+    });
+  });
+
+  describe('Cathedis', () => {
+    beforeAll(async () => {
+      await cathedis.connect(stores[0], users[0], {
+        username: 'test-user',
+        password: 'test-password',
+      });
+    });
+
+    it('imports deliveries, links the order by nomOrder, and is idempotent', async () => {
+      const f = await dispatchedOrder('CATHEDIS');
+      const code = `CT-${randomUUID()}`;
+      await db.ecommerceOrderDispatch.update({
+        where: { id: f.dispatch.id },
+        data: { status: 'DISPATCHED', providerTracking: code },
+      });
+      const delivery = (status: string, updatedOn: string) => ({
+        id: 901,
+        code,
+        nomOrder: f.merchantTracking,
+        amount: '215.00',
+        recipient: 'Test customer',
+        phone: '0600000000',
+        'city.name': 'Casablanca',
+        deliveryStatus: { id: 4, name: status },
+        createdOn: '2026-12-01T09:00:00Z',
+        updatedOn,
+      });
+      cathedisClient.searchDeliveries.mockResolvedValue({
+        data: [delivery('Livré', '2026-12-03T10:00:00Z')],
+        total: 1,
+      });
+
+      const firstRun = await cathedis.sync(stores[0]);
+      expect(firstRun).toMatchObject({ success: true, complete: true });
+      expect(cathedisClient.searchDeliveries).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ offset: 0, updatedSince: null }),
+      );
+      const summary = await financial.getSummary(users[0], f.order.id);
+      expect(summary.revenue).toBe('215.00');
+
+      // Second run: same data, and an older status arriving late.
+      cathedisClient.searchDeliveries.mockResolvedValue({
+        data: [
+          delivery('Livré', '2026-12-03T10:00:00Z'),
+          delivery('Mise En Distribution', '2026-12-02T10:00:00Z'),
+        ],
+        total: 2,
+      });
+      await cathedis.sync(stores[0]);
+      // The cursor moved, with a one-hour overlap.
+      const cursor = await db.cathedisConnection.findUniqueOrThrow({
+        where: { storeId: stores[0] },
+      });
+      const since = (
+        cathedisClient.searchDeliveries.mock.calls.at(-1) as [
+          unknown,
+          { updatedSince: Date },
+        ]
+      )[1].updatedSince;
+      expect(since.getTime()).toBeLessThan(cursor.lastSyncedAt!.getTime());
+
+      const row = await db.cathedisShipment.findUniqueOrThrow({
+        where: {
+          storeId_providerCode: { storeId: stores[0], providerCode: code },
+        },
+        include: { events: true },
+      });
+      expect(row).toMatchObject({
+        dispatchId: f.dispatch.id,
+        normalizedStatus: 'DELIVERED',
+        providerStatus: 'Livré',
+        city: 'Casablanca',
+        providerId: '901',
+      });
+      expect(
+        row.events.filter((e) => e.providerStatus === 'Livré'),
+      ).toHaveLength(1);
+      expect((await financial.getSummary(users[0], f.order.id)).revenue).toBe(
+        '215.00',
+      );
+    });
+
+    it('does not move the cursor when Cathedis fails mid-sync', async () => {
+      const before = await db.cathedisConnection.findUniqueOrThrow({
+        where: { storeId: stores[0] },
+      });
+      cathedisClient.searchDeliveries.mockRejectedValue(new Error('boom'));
+      await expect(cathedis.sync(stores[0])).rejects.toThrow('boom');
+      const after = await db.cathedisConnection.findUniqueOrThrow({
+        where: { storeId: stores[0] },
+      });
+      expect(after.lastSyncedAt).toEqual(before.lastSyncedAt);
+      expect(after.lastSyncError).toBe('boom');
+    });
+
+    it('feeds the courier details cards for the store and date range', async () => {
+      const all = await buildCourierOverview(
+        db.cathedisShipment,
+        stores[0],
+        {},
+      );
+      expect(all.metrics.deliveredShipments).toBeGreaterThanOrEqual(1);
+      expect(all.metrics.deliveredRate).toBe(100);
+      const otherStore = await buildCourierOverview(
+        db.cathedisShipment,
+        stores[1],
+        {},
+      );
+      expect(otherStore.metrics.totalShipments).toBe(0);
+      // Created on 2026-12-01 at Cathedis: outside a later range.
+      const later = await buildCourierOverview(db.cathedisShipment, stores[0], {
+        from: '2026-12-05',
+        to: '2026-12-06',
+        timezone: 'Asia/Dubai',
+      });
+      expect(later.metrics.totalShipments).toBe(0);
+    });
+  });
+});

@@ -10,8 +10,9 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { CourierDateRangeQueryDto } from './courier-range.dto';
 
-export class ForceLogShipmentQueryDto {
+export class ForceLogShipmentQueryDto extends CourierDateRangeQueryDto {
   @ApiPropertyOptional({
     description:
       'Search tracking code, order reference, recipient, phone, address, or city.',

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
-import { UnauthorizedException } from '@nestjs/common';
+import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { YouCanApiService } from './youcan-api.service';
@@ -177,5 +177,49 @@ describe('YouCanAuthService', () => {
     expect(JSON.stringify(upsert)).not.toContain('"plain-access-token"');
     expect(JSON.stringify(upsert)).not.toContain('"plain-refresh-token"');
     expect(connection.getStatus).toHaveBeenCalledWith('user-id');
+  });
+
+  it('refuses a second YouCan account on the same store and keeps its orders', async () => {
+    const { service, prisma, transaction } = setup();
+    prisma.youCanOAuthState.findUnique.mockResolvedValue({
+      stateHash: 'hash',
+      requestedScopes: 'view-store-info',
+      expiresAt: new Date(Date.now() + 60_000),
+      userId: 'user-id',
+      storeId: 'zomaal-store-id',
+    });
+    transaction.ecommerceConnection.findUnique.mockResolvedValue({
+      id: 'existing-connection',
+      externalAccountId: 'another-youcan-store',
+      status: 'ACTIVE',
+    });
+
+    await expect(
+      service.complete({ state: 'valid-state', code: 'authorization-code' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(transaction.ecommerceOrder.deleteMany).not.toHaveBeenCalled();
+    expect(transaction.ecommerceConnection.upsert).not.toHaveBeenCalled();
+    expect(transaction.youCanConnection.upsert).not.toHaveBeenCalled();
+  });
+
+  it('reconnects the same YouCan account without deleting orders', async () => {
+    const { service, prisma, transaction } = setup();
+    prisma.youCanOAuthState.findUnique.mockResolvedValue({
+      stateHash: 'hash',
+      requestedScopes: 'view-store-info',
+      expiresAt: new Date(Date.now() + 60_000),
+      userId: 'user-id',
+      storeId: 'zomaal-store-id',
+    });
+    transaction.ecommerceConnection.findUnique.mockResolvedValue({
+      id: 'existing-connection',
+      externalAccountId: 'youcan-store-id',
+      status: 'REAUTHORIZATION_REQUIRED',
+    });
+
+    await expect(
+      service.complete({ state: 'valid-state', code: 'authorization-code' }),
+    ).resolves.toEqual(activeStatus);
+    expect(transaction.ecommerceOrder.deleteMany).not.toHaveBeenCalled();
   });
 });

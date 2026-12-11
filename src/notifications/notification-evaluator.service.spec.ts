@@ -7,7 +7,10 @@ const NOW = new Date('2026-10-05T12:00:00.000Z');
 function build() {
   const prisma = {
     $queryRaw: jest.fn().mockResolvedValue([]),
-    store: { findMany: jest.fn().mockResolvedValue([]) },
+    store: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findUnique: jest.fn().mockResolvedValue(null),
+    },
     staffSalaryPayment: { findMany: jest.fn().mockResolvedValue([]) },
     ecommerceConnection: { findMany: jest.fn().mockResolvedValue([]) },
     user: { findUnique: jest.fn().mockResolvedValue(null) },
@@ -336,11 +339,13 @@ describe('NotificationEvaluatorService', () => {
   describe('courierAlerts', () => {
     it('alerts per courier with a stored sync error', async () => {
       const { service, prisma } = build();
-      prisma.user.findUnique.mockResolvedValue({
+      prisma.store.findUnique.mockResolvedValue({
         quickLivraisonConnection: { lastSyncError: 'HTTP 500' },
         forceLogConnection: { lastSyncError: null },
         ozoneExpressConnection: null,
         ameexConnection: { lastSyncError: 'bad key' },
+        olivraisonConnection: null,
+        cathedisConnection: { lastSyncError: 'login refused' },
       });
 
       const alerts = await service.courierAlerts(STORE);
@@ -348,7 +353,11 @@ describe('NotificationEvaluatorService', () => {
       expect(alerts.map((a) => a.dedupeKey)).toEqual([
         'COURIER_SYNC_FAILED:QUICKLIVRAISON',
         'COURIER_SYNC_FAILED:AMEEX',
+        'COURIER_SYNC_FAILED:CATHEDIS',
       ]);
+      expect(prisma.store.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: STORE.id } }),
+      );
     });
   });
 

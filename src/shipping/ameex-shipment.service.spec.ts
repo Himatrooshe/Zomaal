@@ -96,19 +96,19 @@ describe('AmeexShipmentService', () => {
             ({
               where,
             }: {
-              where: { userId_providerCode: { providerCode: string } };
+              where: { storeId_providerCode: { providerCode: string } };
             }) => ({
-              ...stored.get(where.userId_providerCode.providerCode),
+              ...stored.get(where.storeId_providerCode.providerCode),
             }),
           ),
           findUnique: jest.fn(({ where }) => {
-            const code = where.userId_providerCode.providerCode as string;
+            const code = where.storeId_providerCode.providerCode as string;
             return stored.has(code)
               ? { normalizedStatus: stored.get(code)?.normalizedStatus ?? null }
               : null;
           }),
           upsert: jest.fn(({ create, update, where }) => {
-            const code = where.userId_providerCode.providerCode as string;
+            const code = where.storeId_providerCode.providerCode as string;
             const value = {
               id: `shipment-${code}`,
               ...(stored.get(code) ?? create),
@@ -130,13 +130,13 @@ describe('AmeexShipmentService', () => {
             ({
               where,
             }: {
-              where: { userId_providerCode: { providerCode: string } };
+              where: { storeId_providerCode: { providerCode: string } };
             }) => ({
-              ...stored.get(where.userId_providerCode.providerCode),
+              ...stored.get(where.storeId_providerCode.providerCode),
             }),
           ),
           findUnique: jest.fn(({ where }) => {
-            const code = where.userId_providerCode.providerCode as string;
+            const code = where.storeId_providerCode.providerCode as string;
             return stored.has(code) ? { id: `shipment-${code}` } : null;
           }),
           findMany: jest
@@ -229,7 +229,7 @@ describe('AmeexShipmentService', () => {
       expect(prisma.ameexShipment.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
-            userId: 'user-1',
+            storeId: 'user-1',
             normalizedStatus: {
               notIn: [
                 'DELIVERED',

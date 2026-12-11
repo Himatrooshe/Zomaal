@@ -15,6 +15,7 @@ import {
   ApiBody,
   ApiCreatedResponse,
   ApiConsumes,
+  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -24,9 +25,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { ApiErrorDto } from '../common/dto/api-error.dto';
 import {
   ConnectShippingIntegrationDto,
@@ -39,6 +38,12 @@ import {
   CreateShippingCourierSuggestionDto,
   ShippingCourierSuggestionResponseDto,
 } from './dto/shipping-courier-suggestion.dto';
+import { PermissionGuard } from '../access/permission.guard';
+import { RequirePermission } from '../access/require-permission.decorator';
+import { PERMISSIONS } from '../access/permissions';
+import { CurrentStoreAccess } from '../access/current-store-access.decorator';
+import type { StoreAccess } from '../access/store-access.service';
+import { assertCanManageCouriers } from './courier-access';
 
 const companyCodes = [
   'sendit',
@@ -46,13 +51,16 @@ const companyCodes = [
   'forcelog',
   'ozoneexpress',
   'ameex',
+  'olivraison',
+  'cathedis',
 ] as const;
 
 @ApiTags('Shipping Integrations')
 @ApiBearerAuth()
 @ApiConsumes('application/json')
 @ApiProduces('application/json')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionGuard)
+@RequirePermission(PERMISSIONS.ORDERS_VIEW)
 @Controller('shipping/integrations')
 @ApiUnauthorizedResponse({
   description: 'Missing, invalid, expired, or non-access Zomaal bearer token.',
@@ -67,24 +75,24 @@ export class ShippingIntegrationsController {
   @ApiOperation({
     summary: 'Load the complete shipping integration catalog',
     description:
-      'Frontend bootstrap endpoint. Returns countries, available companies, the current user’s connection state, instructions, and the exact fields needed to build each credentials form. No credential values are ever returned. The frontend can navigate and search the returned catalog locally without additional API calls.',
+      'Frontend bootstrap endpoint. Returns one flat list of shipping companies (there is no country step; companies not offered yet are left out unless the store is already connected to them), the active store’s connection state, instructions, and the exact fields needed to build each credentials form. No credential values are ever returned. The frontend can navigate and search the returned catalog locally without additional API calls.',
   })
   @ApiOkResponse({
     description: 'Complete frontend shipping catalog.',
     type: ShippingIntegrationsResponseDto,
   })
   list(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: ShippingIntegrationQueryDto,
   ) {
-    return this.shippingIntegrations.list(user.userId, query);
+    return this.shippingIntegrations.list(access.storeId, query);
   }
 
   @Post('suggestions')
   @ApiOperation({
     summary: 'Suggest a shipping courier',
     description:
-      'Stores a courier integration request for review. The authenticated user can submit a courier name, optional website, supported country, and notes. This operation does not contact the suggested courier.',
+      'Stores a courier integration request for review. The active store can submit a courier name, optional website, supported country, and notes. This operation does not contact the suggested courier.',
   })
   @ApiBody({ type: CreateShippingCourierSuggestionDto })
   @ApiCreatedResponse({
@@ -96,13 +104,14 @@ export class ShippingIntegrationsController {
     type: ApiErrorDto,
   })
   suggestCourier(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: CreateShippingCourierSuggestionDto,
   ) {
-    return this.shippingIntegrations.suggestCourier(user.userId, payload);
+    return this.shippingIntegrations.suggestCourier(access.userId, payload);
   }
 
   @Post(':companyCode/connection')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Connect or replace a shipping company account',
     description:
@@ -224,6 +233,48 @@ export class ShippingIntegrationsController {
             },
           },
         },
+        {
+          title: 'Olivraison credentials',
+          type: 'object',
+          required: ['credentials'],
+          additionalProperties: false,
+          properties: {
+            credentials: {
+              type: 'object',
+              required: ['apiKey', 'secretKey'],
+              additionalProperties: false,
+              properties: {
+                apiKey: { type: 'string', example: 'your-olivraison-api-key' },
+                secretKey: {
+                  type: 'string',
+                  writeOnly: true,
+                  example: 'your-olivraison-secret-key',
+                },
+              },
+            },
+          },
+        },
+        {
+          title: 'Cathedis credentials',
+          type: 'object',
+          required: ['credentials'],
+          additionalProperties: false,
+          properties: {
+            credentials: {
+              type: 'object',
+              required: ['username', 'password'],
+              additionalProperties: false,
+              properties: {
+                username: { type: 'string', example: 'your-cathedis-username' },
+                password: {
+                  type: 'string',
+                  writeOnly: true,
+                  example: 'your-cathedis-password',
+                },
+              },
+            },
+          },
+        },
       ],
     },
     examples: {
@@ -270,6 +321,24 @@ export class ShippingIntegrationsController {
           },
         },
       },
+      olivraison: {
+        summary: 'Olivraison credentials',
+        value: {
+          credentials: {
+            apiKey: 'your-olivraison-api-key',
+            secretKey: 'your-olivraison-secret-key',
+          },
+        },
+      },
+      cathedis: {
+        summary: 'Cathedis credentials',
+        value: {
+          credentials: {
+            username: 'your-cathedis-username',
+            password: 'your-cathedis-password',
+          },
+        },
+      },
     },
   })
   @ApiCreatedResponse({
@@ -282,7 +351,8 @@ export class ShippingIntegrationsController {
     type: ApiErrorDto,
   })
   @ApiNotFoundResponse({
-    description: 'Unknown or unsupported shipping company code.',
+    description:
+      'Unknown shipping company code, or a company not offered yet (`reason: COURIER_NOT_AVAILABLE`; Olivraison and Cathedis until switched on).',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({
@@ -293,23 +363,31 @@ export class ShippingIntegrationsController {
     description: 'The provider is unreachable or encryption is unavailable.',
     type: ApiErrorDto,
   })
+  @ApiForbiddenResponse({
+    description:
+      'Only the store owner can connect or disconnect a shipping company (`reason: OWNER_REQUIRED`).',
+    type: ApiErrorDto,
+  })
   connect(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('companyCode') companyCode: string,
     @Body() payload: ConnectShippingIntegrationDto,
   ) {
+    assertCanManageCouriers(access);
     return this.shippingIntegrations.connect(
-      user.userId,
+      access.storeId,
       companyCode,
       payload.credentials,
+      access.userId,
     );
   }
 
   @Delete(':companyCode/connection')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Disconnect a shipping company account',
     description:
-      'Deletes the authenticated user’s encrypted credentials for the selected company. This operation is idempotent.',
+      'Deletes the active store’s encrypted credentials for the selected company. This operation is idempotent.',
   })
   @ApiParam({
     name: 'companyCode',
@@ -325,9 +403,10 @@ export class ShippingIntegrationsController {
     type: ApiErrorDto,
   })
   disconnect(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('companyCode') companyCode: string,
   ) {
-    return this.shippingIntegrations.disconnect(user.userId, companyCode);
+    assertCanManageCouriers(access);
+    return this.shippingIntegrations.disconnect(access.storeId, companyCode);
   }
 }

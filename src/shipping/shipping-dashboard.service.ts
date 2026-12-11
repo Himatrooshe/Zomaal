@@ -18,7 +18,7 @@ const PICKUP_STATUSES = [
 export class ShippingDashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getHome(userId: string, query: ShippingHomeQueryDto) {
+  async getHome(storeId: string, query: ShippingHomeQueryDto) {
     const days = query.days ?? 1;
     const now = new Date();
     const from = startOfUtcDay(
@@ -48,56 +48,56 @@ export class ShippingDashboardService {
     ] = await Promise.all([
       this.prisma.senditShipment.groupBy({
         by: ['normalizedStatus'],
-        where: { userId, ...dateWhere },
+        where: { storeId, ...dateWhere },
         _count: { _all: true, fee: true },
         _sum: { fee: true },
       }),
       this.prisma.quickLivraisonShipment.groupBy({
         by: ['normalizedStatus'],
-        where: { userId, ...dateWhere },
+        where: { storeId, ...dateWhere },
         _count: { _all: true, fee: true },
         _sum: { fee: true },
       }),
       this.prisma.forceLogShipment.groupBy({
         by: ['normalizedStatus'],
-        where: { userId, ...dateWhere },
+        where: { storeId, ...dateWhere },
         _count: { _all: true, fee: true },
         _sum: { fee: true },
       }),
       this.prisma.ozoneExpressShipment.groupBy({
         by: ['normalizedStatus'],
-        where: { userId, ...dateWhere },
+        where: { storeId, ...dateWhere },
         _count: { _all: true, fee: true },
         _sum: { fee: true },
       }),
       this.prisma.ameexShipment.groupBy({
         by: ['normalizedStatus'],
-        where: { userId, ...dateWhere },
+        where: { storeId, ...dateWhere },
         _count: { _all: true, fee: true },
         _sum: { fee: true },
       }),
       this.prisma.senditShipment.findFirst({
-        where: { userId, ...dateWhere },
+        where: { storeId, ...dateWhere },
         orderBy: { updatedAt: 'desc' },
         select: { updatedAt: true },
       }),
       this.prisma.quickLivraisonShipment.findFirst({
-        where: { userId, ...dateWhere },
+        where: { storeId, ...dateWhere },
         orderBy: { updatedAt: 'desc' },
         select: { updatedAt: true },
       }),
       this.prisma.forceLogShipment.findFirst({
-        where: { userId, ...dateWhere },
+        where: { storeId, ...dateWhere },
         orderBy: { updatedAt: 'desc' },
         select: { updatedAt: true },
       }),
       this.prisma.ozoneExpressShipment.findFirst({
-        where: { userId, ...dateWhere },
+        where: { storeId, ...dateWhere },
         orderBy: { updatedAt: 'desc' },
         select: { updatedAt: true },
       }),
       this.prisma.ameexShipment.findFirst({
-        where: { userId, ...dateWhere },
+        where: { storeId, ...dateWhere },
         orderBy: { updatedAt: 'desc' },
         select: { updatedAt: true },
       }),

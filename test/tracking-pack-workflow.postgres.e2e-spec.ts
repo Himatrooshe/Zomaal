@@ -1008,7 +1008,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
       tracking = `AMEEX-${randomUUID()}`;
     await db.ameexShipment.create({
       data: {
-        userId: owner,
+        storeId: stores[0],
         providerCode: tracking,
         providerStatus: 'DELIVERED',
         normalizedStatus: 'DELIVERED',
@@ -1049,7 +1049,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
     ]) {
       await send.call(
         ecommerce,
-        owner,
+        stores[0],
         provider,
         {
           pickupDistrictId: 1,
@@ -1100,9 +1100,9 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
         PRICE: '215',
       },
     };
-    await carrier.reconcileProviderParcel(owner, f.tracking, snapshot);
+    await carrier.reconcileProviderParcel(stores[0], f.tracking, snapshot);
     const first = await financial.getSummary(owner, f.order.id);
-    await carrier.reconcileProviderParcel(owner, f.tracking, snapshot);
+    await carrier.reconcileProviderParcel(stores[0], f.tracking, snapshot);
     expect((await ecommerce.resolveScannedCode(owner, f.tracking)).status).toBe(
       'DELIVERED',
     );
@@ -1135,7 +1135,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
         recordShipmentOutcome: jest.fn().mockResolvedValue(undefined),
       } as never,
     );
-    await carrier.reconcileProviderParcel(owner, f.tracking, {
+    await carrier.reconcileProviderParcel(stores[0], f.tracking, {
       PARCEL: {
         TRACKING_NUMBER: f.tracking,
         ORDER_NUM: reference,
@@ -1144,7 +1144,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
         UPDATED_AT: '2026-10-20T10:00:00Z',
       },
     });
-    await carrier.reconcileProviderParcel(owner, f.tracking, {
+    await carrier.reconcileProviderParcel(stores[0], f.tracking, {
       PARCEL: {
         TRACKING_NUMBER: f.tracking,
         ORDER_NUM: reference,
@@ -1188,7 +1188,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
           recordShipmentOutcome: jest.fn().mockResolvedValue(undefined),
         } as never,
       );
-      await carrier.reconcileProviderParcel(owner, f.tracking, {
+      await carrier.reconcileProviderParcel(stores[0], f.tracking, {
         PARCEL: {
           TRACKING_NUMBER: f.tracking,
           ORDER_NUM: reference,
@@ -1528,8 +1528,8 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
       DELIVERY_FEES: '18',
       UPDATED_AT: new Date(Date.now() + 1000).toISOString(),
     };
-    await carrier.reconcileInfo(owner, f.tracking, snapshot);
-    await carrier.reconcileInfo(owner, f.tracking, snapshot);
+    await carrier.reconcileInfo(stores[0], f.tracking, snapshot);
+    await carrier.reconcileInfo(stores[0], f.tracking, snapshot);
     expect((await ecommerce.resolveScannedCode(owner, f.tracking)).status).toBe(
       'DELIVERED',
     );
@@ -1870,7 +1870,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
   it('STATUS QuickLivraison imports cannot regress a delivered parcel', async () => {
     await db.quickLivraisonConnection.create({
       data: {
-        userId: owner,
+        storeId: stores[0],
         encryptedApiKey: 'test-only-encrypted-placeholder',
         keyType: 'TEST',
       },
@@ -1880,7 +1880,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
       older = new Date(Date.now() + 1000);
     await db.quickLivraisonShipment.create({
       data: {
-        userId: owner,
+        storeId: stores[0],
         providerCode: code,
         providerStatus: 'DELIVERED',
         normalizedStatus: 'DELIVERED',
@@ -1896,7 +1896,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
         recordShipmentOutcome: jest.fn().mockResolvedValue(undefined),
       } as never,
     );
-    await carrier.reconcileProviderDeliveries(owner, [
+    await carrier.reconcileProviderDeliveries(stores[0], [
       {
         tracking_number: code,
         status: 'IN_TRANSIT',
@@ -1906,7 +1906,9 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
     expect(
       (
         await db.quickLivraisonShipment.findUniqueOrThrow({
-          where: { userId_providerCode: { userId: owner, providerCode: code } },
+          where: {
+            storeId_providerCode: { storeId: stores[0], providerCode: code },
+          },
         })
       ).normalizedStatus,
     ).toBe('DELIVERED');
@@ -1918,7 +1920,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
       older = new Date(Date.now() + 1000);
     await db.ozoneExpressShipment.create({
       data: {
-        userId: owner,
+        storeId: stores[0],
         providerCode: code,
         providerStatus: 'DELIVERED',
         normalizedStatus: 'DELIVERED',
@@ -1934,7 +1936,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
         recordShipmentOutcome: jest.fn().mockResolvedValue(undefined),
       } as never,
     );
-    await carrier.reconcileTracking(owner, {
+    await carrier.reconcileTracking(stores[0], {
       TRACKING: {
         'TRACKING-NUMBER': code,
         LAST_TRACKING: {
@@ -1946,7 +1948,9 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
     expect(
       (
         await db.ozoneExpressShipment.findUniqueOrThrow({
-          where: { userId_providerCode: { userId: owner, providerCode: code } },
+          where: {
+            storeId_providerCode: { storeId: stores[0], providerCode: code },
+          },
         })
       ).normalizedStatus,
     ).toBe('DELIVERED');
@@ -2271,7 +2275,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
     });
     const shipment = await db.forceLogShipment.create({
       data: {
-        userId: owner,
+        storeId: stores[0],
         providerCode: f.tracking,
         providerStatus: 'NEW_PARCEL',
         normalizedStatus: 'PENDING',
@@ -2286,7 +2290,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
       {} as never,
     );
     await expect(
-      carrier.reconcileProviderDeletion(owner, f.tracking, {
+      carrier.reconcileProviderDeletion(stores[0], f.tracking, {
         'DELETE-PARCEL': { RESULT: 'ERROR' },
       }),
     ).rejects.toThrow('did not confirm');
@@ -2294,8 +2298,8 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
     const confirm = {
       'DELETE-PARCEL': { RESULT: 'SUCCESS', TRACKING_NUMBER: f.tracking },
     };
-    await carrier.reconcileProviderDeletion(owner, f.tracking, confirm);
-    await carrier.reconcileProviderDeletion(owner, f.tracking, confirm);
+    await carrier.reconcileProviderDeletion(stores[0], f.tracking, confirm);
+    await carrier.reconcileProviderDeletion(stores[0], f.tracking, confirm);
     expect((await ecommerce.resolveScannedCode(owner, f.tracking)).status).toBe(
       'CANCELLED',
     );
@@ -2435,7 +2439,7 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
     });
     await db.forceLogShipment.create({
       data: {
-        userId: owner,
+        storeId: stores[0],
         providerCode: f.tracking,
         providerStatus: 'NEW_PARCEL',
         normalizedStatus: 'PENDING',
@@ -2455,21 +2459,23 @@ postgres('Tracking, pack and return edge cases with PostgreSQL', () => {
       financial,
       {} as never,
     );
-    await carrier.refresh(owner, f.tracking);
+    await carrier.refresh(stores[0], f.tracking);
     expect((await ecommerce.resolveScannedCode(owner, f.tracking)).status).toBe(
       'CANCELLED',
     );
     expect((await balance(p.item.id)).reserved).toBe(0);
-    await expect(carrier.refresh(owner, f.tracking)).resolves.toMatchObject({
-      normalizedStatus: 'CANCELLED',
-    });
+    await expect(carrier.refresh(stores[0], f.tracking)).resolves.toMatchObject(
+      {
+        normalizedStatus: 'CANCELLED',
+      },
+    );
     await db.forceLogShipment.update({
       where: {
-        userId_providerCode: { userId: owner, providerCode: f.tracking },
+        storeId_providerCode: { storeId: stores[0], providerCode: f.tracking },
       },
       data: { providerStatus: 'DELIVERED', normalizedStatus: 'DELIVERED' },
     });
-    await expect(carrier.refresh(owner, f.tracking)).rejects.toThrow(
+    await expect(carrier.refresh(stores[0], f.tracking)).rejects.toThrow(
       'terminal history was preserved',
     );
   });

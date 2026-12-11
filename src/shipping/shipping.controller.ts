@@ -34,8 +34,6 @@ import {
   ApiServiceUnavailableResponse,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import {
   ConnectSenditDto,
   SenditConnectionErrorDto,
@@ -79,6 +77,12 @@ import {
 } from './dto/sendit-response.dto';
 import { SenditOverviewResponseDto } from './dto/sendit-overview-response.dto';
 import { ShippingService } from './shipping.service';
+import { PermissionGuard } from '../access/permission.guard';
+import { RequirePermission } from '../access/require-permission.decorator';
+import { PERMISSIONS } from '../access/permissions';
+import { CurrentStoreAccess } from '../access/current-store-access.decorator';
+import type { StoreAccess } from '../access/store-access.service';
+import { assertCanManageCouriers } from './courier-access';
 
 const senditAuthorizationDescription =
   '**Authorization header:** `Bearer <accessToken>`. Use the Zomaal access token returned by `/auth/login` or `/auth/verify-otp`; a refresh token is not accepted. In Swagger UI, click **Authorize** and paste the access token only.';
@@ -86,8 +90,7 @@ const senditAuthorizationDescription =
 function ApiSenditProviderErrors() {
   return applyDecorators(
     ApiConflictResponse({
-      description:
-        'The authenticated user has not connected a Sendit account yet.',
+      description: 'The active store has not connected a Sendit account yet.',
       type: SenditNotConnectedErrorDto,
     }),
     ApiBadGatewayResponse({
@@ -132,7 +135,8 @@ function ApiSenditListQuery() {
 @ApiBearerAuth()
 @ApiConsumes('application/json')
 @ApiProduces('application/json')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionGuard)
+@RequirePermission(PERMISSIONS.ORDERS_VIEW)
 @Controller('shipping')
 @ApiUnauthorizedResponse({
   description:
@@ -164,10 +168,10 @@ export class ShippingController {
   @ApiOperation({
     summary: 'Check Sendit account connection',
     operationId: 'getSenditConnectionStatus',
-    description: `${senditAuthorizationDescription}\n\nReturns whether the authenticated Zomaal user has encrypted Sendit credentials stored. This status check reads Zomaal's database and does not call Sendit. A disconnected account is a successful \`200\` response with \`connected: false\`.`,
+    description: `${senditAuthorizationDescription}\n\nReturns whether the active Zomaal store has encrypted Sendit credentials stored. This status check reads Zomaal's database and does not call Sendit. A disconnected account is a successful \`200\` response with \`connected: false\`.`,
   })
   @ApiOkResponse({
-    description: 'Current user Sendit connection status.',
+    description: 'Current store Sendit connection status.',
     type: SenditConnectionStatusDto,
     examples: {
       connected: {
@@ -192,15 +196,16 @@ export class ShippingController {
       },
     },
   })
-  checkSenditConnection(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.checkSenditConnection(user.userId);
+  checkSenditConnection(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.checkSenditConnection(access.storeId);
   }
 
   @Post('sendit/connection')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
-    summary: "Connect or replace the current user's Sendit account",
+    summary: "Connect or replace the active store's Sendit account",
     operationId: 'connectSenditAccount',
-    description: `${senditAuthorizationDescription}\n\n**Content-Type header:** \`application/json\`. Validates the supplied public and secret API keys against Sendit, then encrypts and stores them for the authenticated Zomaal user. Calling this route again atomically replaces the previous credentials. Neither key is returned.`,
+    description: `${senditAuthorizationDescription}\n\n**Content-Type header:** \`application/json\`. Validates the supplied public and secret API keys against Sendit, then encrypts and stores them for the active Zomaal store. Calling this route again atomically replaces the previous credentials. Neither key is returned.`,
   })
   @ApiBody({
     type: ConnectSenditDto,
@@ -240,17 +245,19 @@ export class ShippingController {
     type: SenditServiceUnavailableErrorDto,
   })
   connectSendit(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: ConnectSenditDto,
   ) {
-    return this.shippingService.connectSendit(user.userId, payload);
+    assertCanManageCouriers(access);
+    return this.shippingService.connectSendit(access.storeId, payload);
   }
 
   @Delete('sendit/connection')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
-    summary: "Disconnect the current user's Sendit account",
+    summary: "Disconnect the active store's Sendit account",
     operationId: 'disconnectSenditAccount',
-    description: `${senditAuthorizationDescription}\n\nDeletes the authenticated user's encrypted Sendit credentials and cached provider access token. This operation is idempotent: it returns the same disconnected state when no connection exists.`,
+    description: `${senditAuthorizationDescription}\n\nDeletes the active store's encrypted Sendit credentials and cached provider access token. This operation is idempotent: it returns the same disconnected state when no connection exists.`,
   })
   @ApiOkResponse({
     description:
@@ -264,8 +271,9 @@ export class ShippingController {
       message: 'Sendit account disconnected',
     },
   })
-  disconnectSendit(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.disconnectSendit(user.userId);
+  disconnectSendit(@CurrentStoreAccess() access: StoreAccess) {
+    assertCanManageCouriers(access);
+    return this.shippingService.disconnectSendit(access.storeId);
   }
 
   @Get('sendit/deliveries')
@@ -285,13 +293,14 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   listSenditDeliveries(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: SenditListQueryDto,
   ) {
-    return this.shippingService.listSenditDeliveries(user.userId, query);
+    return this.shippingService.listSenditDeliveries(access.storeId, query);
   }
 
   @Post('sendit/deliveries')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Create a Sendit delivery',
     operationId: 'createSenditDelivery',
@@ -312,10 +321,10 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   createSenditDelivery(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: SenditDeliveryDto,
   ) {
-    return this.shippingService.createSenditDelivery(user.userId, payload);
+    return this.shippingService.createSenditDelivery(access.storeId, payload);
   }
 
   @Get('sendit/shipments')
@@ -323,7 +332,7 @@ export class ShippingController {
     summary: 'List Sendit shipments stored by Zomaal',
     operationId: 'listStoredSenditShipments',
     description:
-      'Returns the authenticated user’s local Sendit shipments for the frontend Orders tab. This endpoint does not call Sendit. Results are newest-status-first, paginated, searchable, and filterable by normalized status.',
+      'Returns the active store’s local Sendit shipments for the frontend Orders tab. This endpoint does not call Sendit. Results are newest-status-first, paginated, searchable, and filterable by normalized status.',
   })
   @ApiOkResponse({
     description: 'Paginated local Sendit shipment collection.',
@@ -334,10 +343,13 @@ export class ShippingController {
     type: SenditValidationErrorDto,
   })
   listStoredSenditShipments(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: SenditShipmentQueryDto,
   ) {
-    return this.shippingService.listStoredSenditShipments(user.userId, query);
+    return this.shippingService.listStoredSenditShipments(
+      access.storeId,
+      query,
+    );
   }
 
   @Get('sendit/overview')
@@ -356,13 +368,14 @@ export class ShippingController {
     type: SenditValidationErrorDto,
   })
   getSenditOverview(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: SenditOverviewQueryDto,
   ) {
-    return this.shippingService.getSenditOverview(user.userId, query);
+    return this.shippingService.getSenditOverview(access.storeId, query);
   }
 
   @Post('sendit/shipments/sync')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Synchronize existing Sendit shipments into Zomaal',
@@ -376,10 +389,10 @@ export class ShippingController {
   @ApiSenditValidationError('startPage or maxPages is invalid.')
   @ApiSenditProviderErrors()
   syncStoredSenditShipments(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: SenditSyncQueryDto,
   ) {
-    return this.shippingService.syncSenditShipments(user.userId, query);
+    return this.shippingService.syncSenditShipments(access.storeId, query);
   }
 
   @Get('sendit/shipments/:code/timeline')
@@ -401,13 +414,13 @@ export class ShippingController {
   })
   @ApiNotFoundResponse({
     description:
-      'No locally stored Sendit shipment with this code belongs to the authenticated user.',
+      'No locally stored Sendit shipment with this code belongs to the active store.',
   })
   getStoredSenditTimeline(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.getStoredSenditTimeline(user.userId, code);
+    return this.shippingService.getStoredSenditTimeline(access.storeId, code);
   }
 
   @Get('sendit/shipments/:code')
@@ -429,13 +442,13 @@ export class ShippingController {
   })
   @ApiNotFoundResponse({
     description:
-      'No locally stored Sendit shipment with this code belongs to the authenticated user.',
+      'No locally stored Sendit shipment with this code belongs to the active store.',
   })
   getStoredSenditShipment(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.getStoredSenditShipment(user.userId, code);
+    return this.shippingService.getStoredSenditShipment(access.storeId, code);
   }
 
   @Get('sendit/deliveries/statuses')
@@ -449,11 +462,12 @@ export class ShippingController {
     type: SenditDeliveryStatusListResponseDto,
   })
   @ApiSenditProviderErrors()
-  listSenditDeliveryStatuses(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.listSenditDeliveryStatuses(user.userId);
+  listSenditDeliveryStatuses(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.listSenditDeliveryStatuses(access.storeId);
   }
 
   @Post('sendit/deliveries/labels')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Generate Sendit delivery labels',
     operationId: 'generateSenditDeliveryLabels',
@@ -474,10 +488,13 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   printSenditDeliveryLabels(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: SenditLabelsDto,
   ) {
-    return this.shippingService.printSenditDeliveryLabels(user.userId, payload);
+    return this.shippingService.printSenditDeliveryLabels(
+      access.storeId,
+      payload,
+    );
   }
 
   @Get('sendit/deliveries/:code')
@@ -498,13 +515,14 @@ export class ShippingController {
   })
   @ApiSenditProviderErrors()
   getSenditDelivery(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.getSenditDelivery(user.userId, code);
+    return this.shippingService.getSenditDelivery(access.storeId, code);
   }
 
   @Put('sendit/deliveries/:code')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Replace a Sendit delivery',
     operationId: 'updateSenditDelivery',
@@ -530,18 +548,19 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   updateSenditDelivery(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
     @Body() payload: SenditDeliveryDto,
   ) {
     return this.shippingService.updateSenditDelivery(
-      user.userId,
+      access.storeId,
       code,
       payload,
     );
   }
 
   @Delete('sendit/deliveries/:code')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Delete a Sendit delivery',
     operationId: 'deleteSenditDelivery',
@@ -559,10 +578,10 @@ export class ShippingController {
   })
   @ApiSenditProviderErrors()
   deleteSenditDelivery(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.deleteSenditDelivery(user.userId, code);
+    return this.shippingService.deleteSenditDelivery(access.storeId, code);
   }
 
   @Get('sendit/districts')
@@ -598,10 +617,10 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   listSenditDistricts(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: SenditDistrictQueryDto,
   ) {
-    return this.shippingService.listSenditDistricts(user.userId, query);
+    return this.shippingService.listSenditDistricts(access.storeId, query);
   }
 
   @Get('sendit/districts/pickup-cities')
@@ -615,8 +634,8 @@ export class ShippingController {
     type: SenditDistrictListResponseDto,
   })
   @ApiSenditProviderErrors()
-  listSenditPickupCities(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.listSenditPickupCities(user.userId);
+  listSenditPickupCities(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.listSenditPickupCities(access.storeId);
   }
 
   @Get('sendit/districts/:id')
@@ -638,10 +657,10 @@ export class ShippingController {
   @ApiSenditValidationError('id must be a valid integer.')
   @ApiSenditProviderErrors()
   getSenditDistrict(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('id', ParseIntPipe) id: number,
   ) {
-    return this.shippingService.getSenditDistrict(user.userId, id);
+    return this.shippingService.getSenditDistrict(access.storeId, id);
   }
 
   @Get('sendit/pickups')
@@ -660,13 +679,14 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   listSenditPickups(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: SenditListQueryDto,
   ) {
-    return this.shippingService.listSenditPickups(user.userId, query);
+    return this.shippingService.listSenditPickups(access.storeId, query);
   }
 
   @Post('sendit/pickups')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Create a Sendit pickup request',
     operationId: 'createSenditPickup',
@@ -687,10 +707,10 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   createSenditPickup(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: SenditPickupDto,
   ) {
-    return this.shippingService.createSenditPickup(user.userId, payload);
+    return this.shippingService.createSenditPickup(access.storeId, payload);
   }
 
   @Get('sendit/pickups/:code')
@@ -711,13 +731,14 @@ export class ShippingController {
   })
   @ApiSenditProviderErrors()
   getSenditPickup(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.getSenditPickup(user.userId, code);
+    return this.shippingService.getSenditPickup(access.storeId, code);
   }
 
   @Put('sendit/pickups/:code')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Update a Sendit pickup request',
     operationId: 'updateSenditPickup',
@@ -743,14 +764,19 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   updateSenditPickup(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
     @Body() payload: SenditUpdatePickupDto,
   ) {
-    return this.shippingService.updateSenditPickup(user.userId, code, payload);
+    return this.shippingService.updateSenditPickup(
+      access.storeId,
+      code,
+      payload,
+    );
   }
 
   @Delete('sendit/pickups/:code')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Delete a Sendit pickup request',
     operationId: 'deleteSenditPickup',
@@ -768,10 +794,10 @@ export class ShippingController {
   })
   @ApiSenditProviderErrors()
   deleteSenditPickup(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.deleteSenditPickup(user.userId, code);
+    return this.shippingService.deleteSenditPickup(access.storeId, code);
   }
 
   @Get('sendit/returns')
@@ -790,13 +816,14 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   listSenditReturns(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: SenditListQueryDto,
   ) {
-    return this.shippingService.listSenditReturns(user.userId, query);
+    return this.shippingService.listSenditReturns(access.storeId, query);
   }
 
   @Post('sendit/returns')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Create a Sendit return request',
     operationId: 'createSenditReturn',
@@ -817,10 +844,10 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   createSenditReturn(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: SenditReturnDto,
   ) {
-    return this.shippingService.createSenditReturn(user.userId, payload);
+    return this.shippingService.createSenditReturn(access.storeId, payload);
   }
 
   @Get('sendit/returns/:code')
@@ -841,13 +868,14 @@ export class ShippingController {
   })
   @ApiSenditProviderErrors()
   getSenditReturn(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.getSenditReturn(user.userId, code);
+    return this.shippingService.getSenditReturn(access.storeId, code);
   }
 
   @Put('sendit/returns/:code')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Update a Sendit return request',
     operationId: 'updateSenditReturn',
@@ -873,14 +901,19 @@ export class ShippingController {
   )
   @ApiSenditProviderErrors()
   updateSenditReturn(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
     @Body() payload: SenditUpdateReturnDto,
   ) {
-    return this.shippingService.updateSenditReturn(user.userId, code, payload);
+    return this.shippingService.updateSenditReturn(
+      access.storeId,
+      code,
+      payload,
+    );
   }
 
   @Delete('sendit/returns/:code')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Delete a Sendit return request',
     operationId: 'deleteSenditReturn',
@@ -898,10 +931,10 @@ export class ShippingController {
   })
   @ApiSenditProviderErrors()
   deleteSenditReturn(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.deleteSenditReturn(user.userId, code);
+    return this.shippingService.deleteSenditReturn(access.storeId, code);
   }
 
   @Get('quicklivraison/webhook/latest')

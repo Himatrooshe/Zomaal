@@ -23,6 +23,10 @@ import {
 } from './youcan-token-context';
 import { YouCanTokenEncryptionService } from './youcan-token-encryption.service';
 import { StoreAccessService } from '../access/store-access.service';
+import {
+  assertOneAccountPerPlatform,
+  platformConnectFailureReason,
+} from '../ecommerce/platform-account-rule';
 
 @Injectable()
 export class YouCanAuthService {
@@ -160,6 +164,11 @@ export class YouCanAuthService {
         const accountChanged =
           existingConnection !== null &&
           existingConnection.externalAccountId !== youCanStore.storeId;
+        assertOneAccountPerPlatform(
+          existingConnection,
+          youCanStore.storeId,
+          EcommercePlatform.YOUCAN,
+        );
 
         if (accountChanged) {
           await transaction.ecommerceOrder.deleteMany({
@@ -258,8 +267,13 @@ export class YouCanAuthService {
     return this.redirectUrl('YOUCAN_AUTH_SUCCESS_REDIRECT_URL', 'connected');
   }
 
-  getFailureRedirectUrl(): string | null {
-    return this.redirectUrl('YOUCAN_AUTH_FAILURE_REDIRECT_URL', 'failed');
+  getFailureRedirectUrl(error?: unknown): string | null {
+    const url = this.redirectUrl('YOUCAN_AUTH_FAILURE_REDIRECT_URL', 'failed');
+    const reason = platformConnectFailureReason(error);
+    if (!url || !reason) return url;
+    const withReason = new URL(url);
+    withReason.searchParams.set('reason', reason);
+    return withReason.toString();
   }
 
   private redirectUrl(key: string, status: string): string | null {

@@ -28,9 +28,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { ApiErrorDto } from '../common/dto/api-error.dto';
 import {
   ConnectForceLogDto,
@@ -51,6 +49,12 @@ import {
 import { ForceLogOverviewQueryDto } from './dto/forcelog-overview-query.dto';
 import { ForceLogOverviewResponseDto } from './dto/forcelog-overview-response.dto';
 import { ShippingService } from './shipping.service';
+import { PermissionGuard } from '../access/permission.guard';
+import { RequirePermission } from '../access/require-permission.decorator';
+import { PERMISSIONS } from '../access/permissions';
+import { CurrentStoreAccess } from '../access/current-store-access.decorator';
+import type { StoreAccess } from '../access/store-access.service';
+import { assertCanManageCouriers } from './courier-access';
 
 const forceLogAuthDescription =
   'Requires `Authorization: Bearer <accessToken>`. In Swagger UI, click **Authorize** and paste the Zomaal access token only.';
@@ -63,8 +67,7 @@ const providerObjectSchema = {
 function ApiForceLogProviderErrors() {
   return applyDecorators(
     ApiConflictResponse({
-      description:
-        'The authenticated user has not connected a ForceLog account.',
+      description: 'The active store has not connected a ForceLog account.',
       type: ApiErrorDto,
     }),
     ApiBadGatewayResponse({
@@ -84,7 +87,8 @@ function ApiForceLogProviderErrors() {
 @ApiBearerAuth()
 @ApiConsumes('application/json')
 @ApiProduces('application/json')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionGuard)
+@RequirePermission(PERMISSIONS.ORDERS_VIEW)
 @Controller('shipping/forcelog')
 @ApiUnauthorizedResponse({
   description: 'Missing or invalid Zomaal bearer token.',
@@ -97,19 +101,20 @@ export class ForceLogController {
   @ApiOperation({
     summary: 'Check ForceLog account connection',
     operationId: 'getForceLogConnectionStatus',
-    description: `${forceLogAuthDescription} Returns whether the current user has an encrypted ForceLog API key stored. The key is never returned and this check does not call ForceLog.`,
+    description: `${forceLogAuthDescription} Returns whether the active store has an encrypted ForceLog API key stored. The key is never returned and this check does not call ForceLog.`,
   })
   @ApiOkResponse({
-    description: 'Current user ForceLog connection status.',
+    description: 'Current store ForceLog connection status.',
     type: ForceLogConnectionStatusDto,
   })
-  checkConnection(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.checkForceLogConnection(user.userId);
+  checkConnection(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.checkForceLogConnection(access.storeId);
   }
 
   @Post('connection')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
-    summary: "Connect or replace the current user's ForceLog account",
+    summary: "Connect or replace the active store's ForceLog account",
     operationId: 'connectForceLogAccount',
     description: `${forceLogAuthDescription} Requires \`Content-Type: application/json\`. Validates the key with ForceLog, then encrypts and stores it. Reconnecting replaces the previous key; the plaintext key is never returned.`,
   })
@@ -142,15 +147,17 @@ export class ForceLogController {
     type: ApiErrorDto,
   })
   connect(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: ConnectForceLogDto,
   ) {
-    return this.shippingService.connectForceLog(user.userId, payload);
+    assertCanManageCouriers(access);
+    return this.shippingService.connectForceLog(access.storeId, payload);
   }
 
   @Delete('connection')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
-    summary: "Disconnect the current user's ForceLog account",
+    summary: "Disconnect the active store's ForceLog account",
     operationId: 'disconnectForceLogAccount',
     description: `${forceLogAuthDescription} Deletes the encrypted API key. The operation is idempotent and does not delete anything in ForceLog.`,
   })
@@ -158,11 +165,13 @@ export class ForceLogController {
     description: 'ForceLog account disconnected.',
     type: ForceLogConnectionStatusDto,
   })
-  disconnect(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.disconnectForceLog(user.userId);
+  disconnect(@CurrentStoreAccess() access: StoreAccess) {
+    assertCanManageCouriers(access);
+    return this.shippingService.disconnectForceLog(access.storeId);
   }
 
   @Post('parcels')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Add a ForceLog parcel',
     operationId: 'createForceLogParcel',
@@ -186,10 +195,10 @@ export class ForceLogController {
   })
   @ApiForceLogProviderErrors()
   addParcel(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: ForceLogParcelDto,
   ) {
-    return this.shippingService.addForceLogParcel(user.userId, payload);
+    return this.shippingService.addForceLogParcel(access.storeId, payload);
   }
 
   @Get('shipments')
@@ -197,7 +206,7 @@ export class ForceLogController {
     summary: 'List locally stored ForceLog shipments',
     operationId: 'listStoredForceLogShipments',
     description:
-      'Returns user-scoped ForceLog parcels with backend pagination, search, and normalized-status filtering. This endpoint does not contact ForceLog.',
+      'Returns store-scoped ForceLog parcels with backend pagination, search, and normalized-status filtering. This endpoint does not contact ForceLog.',
   })
   @ApiOkResponse({
     description: 'Paginated normalized ForceLog shipments.',
@@ -209,13 +218,14 @@ export class ForceLogController {
     },
   })
   listStoredShipments(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: ForceLogShipmentQueryDto,
   ) {
-    return this.shippingService.listForceLogShipments(user.userId, query);
+    return this.shippingService.listForceLogShipments(access.storeId, query);
   }
 
   @Post('shipments/sync')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Refresh locally known ForceLog shipments',
@@ -229,10 +239,10 @@ export class ForceLogController {
   })
   @ApiForceLogProviderErrors()
   syncShipments(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: ForceLogSyncQueryDto,
   ) {
-    return this.shippingService.syncForceLogShipments(user.userId, query);
+    return this.shippingService.syncForceLogShipments(access.storeId, query);
   }
 
   @Get('overview')
@@ -247,13 +257,14 @@ export class ForceLogController {
     type: ForceLogOverviewResponseDto,
   })
   getOverview(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Query() query: ForceLogOverviewQueryDto,
   ) {
-    return this.shippingService.getForceLogOverview(user.userId, query);
+    return this.shippingService.getForceLogOverview(access.storeId, query);
   }
 
   @Post('shipments/:code/refresh')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Refresh or import one ForceLog shipment',
@@ -267,10 +278,10 @@ export class ForceLogController {
   })
   @ApiForceLogProviderErrors()
   refreshShipment(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.refreshForceLogShipment(user.userId, code);
+    return this.shippingService.refreshForceLogShipment(access.storeId, code);
   }
 
   @Get('shipments/:code/timeline')
@@ -286,8 +297,11 @@ export class ForceLogController {
     description: 'Stored ForceLog shipment was not found.',
     type: ApiErrorDto,
   })
-  getTimeline(@CurrentUser() user: JwtPayload, @Param('code') code: string) {
-    return this.shippingService.getForceLogTimeline(user.userId, code);
+  getTimeline(
+    @CurrentStoreAccess() access: StoreAccess,
+    @Param('code') code: string,
+  ) {
+    return this.shippingService.getForceLogTimeline(access.storeId, code);
   }
 
   @Get('shipments/:code')
@@ -304,10 +318,10 @@ export class ForceLogController {
     type: ApiErrorDto,
   })
   getStoredShipment(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.getForceLogShipment(user.userId, code);
+    return this.shippingService.getForceLogShipment(access.storeId, code);
   }
 
   @Get('parcels/:code')
@@ -337,11 +351,15 @@ export class ForceLogController {
     },
   })
   @ApiForceLogProviderErrors()
-  getParcel(@CurrentUser() user: JwtPayload, @Param('code') code: string) {
-    return this.shippingService.getForceLogParcel(user.userId, code);
+  getParcel(
+    @CurrentStoreAccess() access: StoreAccess,
+    @Param('code') code: string,
+  ) {
+    return this.shippingService.getForceLogParcel(access.storeId, code);
   }
 
   @Post('parcels/relaunch')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Relaunch a ForceLog parcel to a new customer',
     operationId: 'relaunchForceLogParcel',
@@ -361,13 +379,14 @@ export class ForceLogController {
   })
   @ApiForceLogProviderErrors()
   relaunchParcel(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: ForceLogRelaunchDto,
   ) {
-    return this.shippingService.relaunchForceLogParcel(user.userId, payload);
+    return this.shippingService.relaunchForceLogParcel(access.storeId, payload);
   }
 
   @Post('parcels/relaunch-zone')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Relaunch a ForceLog parcel to a new city',
     operationId: 'relaunchForceLogParcelZone',
@@ -387,16 +406,17 @@ export class ForceLogController {
   })
   @ApiForceLogProviderErrors()
   relaunchParcelZone(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: ForceLogRelaunchZoneDto,
   ) {
     return this.shippingService.relaunchForceLogParcelZone(
-      user.userId,
+      access.storeId,
       payload,
     );
   }
 
   @Delete('parcels/:code')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Delete a ForceLog parcel with NEW_PARCEL status',
     operationId: 'deleteForceLogParcel',
@@ -412,8 +432,11 @@ export class ForceLogController {
     schema: { ...providerObjectSchema, example: { success: true } },
   })
   @ApiForceLogProviderErrors()
-  deleteParcel(@CurrentUser() user: JwtPayload, @Param('code') code: string) {
-    return this.shippingService.deleteForceLogParcel(user.userId, code);
+  deleteParcel(
+    @CurrentStoreAccess() access: StoreAccess,
+    @Param('code') code: string,
+  ) {
+    return this.shippingService.deleteForceLogParcel(access.storeId, code);
   }
 
   @Get('parcels/:code/sticker')
@@ -441,13 +464,14 @@ export class ForceLogController {
   })
   @ApiForceLogProviderErrors()
   getParcelSticker(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('code') code: string,
   ) {
-    return this.shippingService.getForceLogParcelSticker(user.userId, code);
+    return this.shippingService.getForceLogParcelSticker(access.storeId, code);
   }
 
   @Post('pickups')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Create a ForceLog pickup request',
     operationId: 'createForceLogPickup',
@@ -467,10 +491,10 @@ export class ForceLogController {
   })
   @ApiForceLogProviderErrors()
   createPickup(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: ForceLogPickupDto,
   ) {
-    return this.shippingService.createForceLogPickup(user.userId, payload);
+    return this.shippingService.createForceLogPickup(access.storeId, payload);
   }
 
   @Get('cities')
@@ -491,8 +515,8 @@ export class ForceLogController {
     },
   })
   @ApiForceLogProviderErrors()
-  getCities(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.getForceLogCities(user.userId);
+  getCities(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.getForceLogCities(access.storeId);
   }
 
   @Get('stock')
@@ -518,11 +542,12 @@ export class ForceLogController {
     },
   })
   @ApiForceLogProviderErrors()
-  getStock(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.getForceLogStock(user.userId);
+  getStock(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.getForceLogStock(access.storeId);
   }
 
   @Post('stock/products')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Add a ForceLog stock product',
     operationId: 'createForceLogStockProduct',
@@ -542,10 +567,10 @@ export class ForceLogController {
   })
   @ApiForceLogProviderErrors()
   addProduct(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: ForceLogProductDto,
   ) {
-    return this.shippingService.addForceLogProduct(user.userId, payload);
+    return this.shippingService.addForceLogProduct(access.storeId, payload);
   }
 
   @Post('returns/eligible')
@@ -566,11 +591,14 @@ export class ForceLogController {
     },
   })
   @ApiForceLogProviderErrors()
-  getReturnEligibleParcels(@CurrentUser() user: JwtPayload) {
-    return this.shippingService.getForceLogReturnEligibleParcels(user.userId);
+  getReturnEligibleParcels(@CurrentStoreAccess() access: StoreAccess) {
+    return this.shippingService.getForceLogReturnEligibleParcels(
+      access.storeId,
+    );
   }
 
   @Post('returns')
+  @RequirePermission(PERMISSIONS.ORDERS_EDIT)
   @ApiOperation({
     summary: 'Request a ForceLog parcel return',
     operationId: 'createForceLogReturn',
@@ -590,9 +618,9 @@ export class ForceLogController {
   })
   @ApiForceLogProviderErrors()
   requestReturn(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Body() payload: ForceLogReturnRequestDto,
   ) {
-    return this.shippingService.requestForceLogReturn(user.userId, payload);
+    return this.shippingService.requestForceLogReturn(access.storeId, payload);
   }
 }

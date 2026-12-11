@@ -23,6 +23,7 @@ import type { SenditShipmentQueryDto } from './dto/sendit-shipment-query.dto';
 import { normalizeSenditStatus } from './sendit-status';
 import { EcommerceOrderFinancialService } from '../ecommerce/ecommerce-order-financial.service';
 import { CustomerRiskService } from '../customers/customer-risk.service';
+import { courierRangeWhere } from './courier-range';
 
 type SenditDeliveryRecord = Record<string, unknown>;
 
@@ -48,7 +49,7 @@ export class SenditShipmentService {
   ) {}
 
   async persistCreatedDelivery(
-    userId: string,
+    storeId: string,
     request: SenditDeliveryDto,
     providerResponse: unknown,
   ) {
@@ -66,7 +67,7 @@ export class SenditShipmentService {
 
     return this.prisma.$transaction(async (tx) => {
       const connection = await tx.senditConnection.findUnique({
-        where: { userId },
+        where: { storeId },
         select: { id: true },
       });
       const dispatch = reference
@@ -74,16 +75,16 @@ export class SenditShipmentService {
             where: {
               provider: 'SENDIT',
               merchantTracking: reference,
-              order: { connection: { store: { userId } } },
+              order: { connection: { storeId } },
             },
             select: { id: true },
           })
         : null;
 
       const shipment = await tx.senditShipment.upsert({
-        where: { userId_providerCode: { userId, providerCode } },
+        where: { storeId_providerCode: { storeId, providerCode } },
         create: {
-          userId,
+          storeId,
           connectionId: connection?.id,
           dispatchId: dispatch?.id,
           providerCode,
@@ -164,9 +165,9 @@ export class SenditShipmentService {
     });
   }
 
-  async getByProviderCode(userId: string, providerCode: string) {
+  async getByProviderCode(storeId: string, providerCode: string) {
     const shipment = await this.prisma.senditShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode } },
+      where: { storeId_providerCode: { storeId, providerCode } },
       include: { events: { orderBy: { eventAt: 'desc' } } },
     });
     if (!shipment) {
@@ -208,13 +209,14 @@ export class SenditShipmentService {
     };
   }
 
-  async list(userId: string, query: SenditShipmentQueryDto) {
+  async list(storeId: string, query: SenditShipmentQueryDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const search = query.search?.trim();
     const where: Prisma.SenditShipmentWhereInput = {
-      userId,
+      storeId,
       ...(query.status ? { normalizedStatus: query.status } : {}),
+      ...courierRangeWhere(query),
       ...(search
         ? {
             OR: [
@@ -273,9 +275,9 @@ export class SenditShipmentService {
     };
   }
 
-  async getTimeline(userId: string, providerCode: string) {
+  async getTimeline(storeId: string, providerCode: string) {
     const shipment = await this.prisma.senditShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode } },
+      where: { storeId_providerCode: { storeId, providerCode } },
       select: {
         providerCode: true,
         providerStatus: true,
@@ -300,7 +302,7 @@ export class SenditShipmentService {
   }
 
   async reconcileProviderPage(
-    userId: string,
+    storeId: string,
     providerResponse: unknown,
   ): Promise<SenditProviderPageResult> {
     const page = providerDeliveryPage(providerResponse);
@@ -314,7 +316,7 @@ export class SenditShipmentService {
 
     const counts = await this.prisma.$transaction(async (tx) => {
       const connection = await tx.senditConnection.findUnique({
-        where: { userId },
+        where: { storeId },
         select: { id: true },
       });
       if (!connection) {
@@ -323,7 +325,7 @@ export class SenditShipmentService {
 
       const codes = deliveries.map((delivery) => delivery.providerCode);
       const existing = await tx.senditShipment.findMany({
-        where: { userId, providerCode: { in: codes } },
+        where: { storeId, providerCode: { in: codes } },
       });
       const existingByCode = new Map(
         existing.map((shipment) => [shipment.providerCode, shipment]),
@@ -343,7 +345,7 @@ export class SenditShipmentService {
             where: {
               provider: 'SENDIT',
               merchantTracking: { in: references },
-              order: { connection: { store: { userId } } },
+              order: { connection: { storeId } },
             },
             select: {
               id: true,
@@ -395,7 +397,7 @@ export class SenditShipmentService {
         if (!current) {
           const created = await tx.senditShipment.create({
             data: {
-              userId,
+              storeId,
               connectionId: connection.id,
               dispatchId,
               providerCode: delivery.providerCode,
@@ -534,7 +536,7 @@ export class SenditShipmentService {
     for (const outcome of riskOutcomesToRecord) {
       await this.customerRisk
         .recordShipmentOutcome({
-          userId,
+          storeId,
           phone: outcome.phone,
           name: outcome.name,
           outcome: outcome.outcome,
@@ -569,7 +571,7 @@ export class SenditShipmentService {
       where: { providerCode: event.code },
       select: {
         id: true,
-        userId: true,
+        storeId: true,
         lastActionAt: true,
         dispatchId: true,
         normalizedStatus: true,
@@ -584,7 +586,9 @@ export class SenditShipmentService {
 
     let credentials: SenditCredentials;
     try {
-      credentials = await this.senditConnection.getCredentials(shipment.userId);
+      credentials = await this.senditConnection.getCredentials(
+        shipment.storeId,
+      );
     } catch (error) {
       if (error instanceof ConflictException) {
         throw new UnauthorizedException('Invalid Sendit webhook signature');
@@ -666,7 +670,7 @@ export class SenditShipmentService {
     ) {
       await this.customerRisk
         .recordShipmentOutcome({
-          userId: shipment.userId,
+          storeId: shipment.storeId,
           phone: shipment.recipientPhone,
           name: shipment.recipientName,
           outcome:

@@ -5,7 +5,7 @@ import { OzoneExpressConnectionService } from './ozoneexpress-connection.service
 describe('OzoneExpressConnectionService', () => {
   const encryptionKey = Buffer.alloc(32, 11).toString('base64');
   type StoredConnection = {
-    userId: string;
+    storeId: string;
     encryptedCustomerId: string;
     encryptedApiKey: string;
     connectedAt: Date;

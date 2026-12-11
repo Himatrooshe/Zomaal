@@ -94,24 +94,24 @@ export class ShippingService {
   ) {}
 
   connectSendit(
-    userId: string,
+    storeId: string,
     payload: import('./dto/sendit-connection.dto').ConnectSenditDto,
   ) {
-    return this.senditConnectionService.connect(userId, payload);
+    return this.senditConnectionService.connect(storeId, payload);
   }
 
-  checkSenditConnection(userId: string) {
-    return this.senditConnectionService.getStatus(userId);
+  checkSenditConnection(storeId: string) {
+    return this.senditConnectionService.getStatus(storeId);
   }
 
-  disconnectSendit(userId: string) {
-    return this.senditConnectionService.disconnect(userId);
+  disconnectSendit(storeId: string) {
+    return this.senditConnectionService.disconnect(storeId);
   }
 
-  async listSenditDeliveries(userId: string, query: SenditListQueryDto) {
+  async listSenditDeliveries(storeId: string, query: SenditListQueryDto) {
     return this.senditClient.listDeliveries(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       {
         page: query.page,
         querystring: query.querystring,
@@ -119,88 +119,88 @@ export class ShippingService {
     );
   }
 
-  async createSenditDelivery(userId: string, payload: SenditDeliveryDto) {
+  async createSenditDelivery(storeId: string, payload: SenditDeliveryDto) {
     const response = await this.senditClient.createDelivery(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       payload,
     );
     await this.senditShipments.persistCreatedDelivery(
-      userId,
+      storeId,
       payload,
       response,
     );
     return response;
   }
 
-  getStoredSenditShipment(userId: string, providerCode: string) {
-    return this.senditShipments.getByProviderCode(userId, providerCode);
+  getStoredSenditShipment(storeId: string, providerCode: string) {
+    return this.senditShipments.getByProviderCode(storeId, providerCode);
   }
 
-  listStoredSenditShipments(userId: string, query: SenditShipmentQueryDto) {
-    return this.senditShipments.list(userId, query);
+  listStoredSenditShipments(storeId: string, query: SenditShipmentQueryDto) {
+    return this.senditShipments.list(storeId, query);
   }
 
-  getStoredSenditTimeline(userId: string, providerCode: string) {
-    return this.senditShipments.getTimeline(userId, providerCode);
+  getStoredSenditTimeline(storeId: string, providerCode: string) {
+    return this.senditShipments.getTimeline(storeId, providerCode);
   }
 
-  syncSenditShipments(userId: string, query: SenditSyncQueryDto) {
-    return this.senditSync.sync(userId, query);
+  syncSenditShipments(storeId: string, query: SenditSyncQueryDto) {
+    return this.senditSync.sync(storeId, query);
   }
 
-  getSenditOverview(userId: string, query: SenditOverviewQueryDto) {
-    return this.senditOverview.getOverview(userId, query);
+  getSenditOverview(storeId: string, query: SenditOverviewQueryDto) {
+    return this.senditOverview.getOverview(storeId, query);
   }
 
-  async getSenditDelivery(userId: string, code: string) {
+  async getSenditDelivery(storeId: string, code: string) {
     return this.senditClient.getDelivery(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       code,
     );
   }
 
   async updateSenditDelivery(
-    userId: string,
+    storeId: string,
     code: string,
     payload: SenditDeliveryDto,
   ) {
     return this.senditClient.updateDelivery(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       code,
       payload,
     );
   }
 
-  async deleteSenditDelivery(userId: string, code: string) {
+  async deleteSenditDelivery(storeId: string, code: string) {
     return this.senditClient.deleteDelivery(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       code,
     );
   }
 
-  async printSenditDeliveryLabels(userId: string, payload: SenditLabelsDto) {
+  async printSenditDeliveryLabels(storeId: string, payload: SenditLabelsDto) {
     return this.senditClient.printDeliveryLabels(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       payload,
     );
   }
 
-  async listSenditDeliveryStatuses(userId: string) {
+  async listSenditDeliveryStatuses(storeId: string) {
     return this.senditClient.listDeliveryStatuses(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
     );
   }
 
-  async listSenditDistricts(userId: string, query: SenditDistrictQueryDto) {
+  async listSenditDistricts(storeId: string, query: SenditDistrictQueryDto) {
     return this.senditClient.listDistricts(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       {
         page: query.page,
         querystring: query.querystring,
@@ -209,25 +209,25 @@ export class ShippingService {
     );
   }
 
-  async listSenditPickupCities(userId: string) {
+  async listSenditPickupCities(storeId: string) {
     return this.senditClient.listPickupCities(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
     );
   }
 
-  async getSenditDistrict(userId: string, id: number) {
+  async getSenditDistrict(storeId: string, id: number) {
     return this.senditClient.getDistrict(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       id,
     );
   }
 
-  async listSenditPickups(userId: string, query: SenditListQueryDto) {
+  async listSenditPickups(storeId: string, query: SenditListQueryDto) {
     return this.senditClient.listPickups(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       {
         page: query.page,
         querystring: query.querystring,
@@ -235,47 +235,47 @@ export class ShippingService {
     );
   }
 
-  async createSenditPickup(userId: string, payload: SenditPickupDto) {
+  async createSenditPickup(storeId: string, payload: SenditPickupDto) {
     return this.senditClient.createPickup(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       payload,
     );
   }
 
-  async getSenditPickup(userId: string, code: string) {
+  async getSenditPickup(storeId: string, code: string) {
     return this.senditClient.getPickup(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       code,
     );
   }
 
   async updateSenditPickup(
-    userId: string,
+    storeId: string,
     code: string,
     payload: SenditUpdatePickupDto,
   ) {
     return this.senditClient.updatePickup(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       code,
       payload,
     );
   }
 
-  async deleteSenditPickup(userId: string, code: string) {
+  async deleteSenditPickup(storeId: string, code: string) {
     return this.senditClient.deletePickup(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       code,
     );
   }
 
-  async listSenditReturns(userId: string, query: SenditListQueryDto) {
+  async listSenditReturns(storeId: string, query: SenditListQueryDto) {
     return this.senditClient.listReturns(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       {
         page: query.page,
         querystring: query.querystring,
@@ -283,45 +283,45 @@ export class ShippingService {
     );
   }
 
-  async createSenditReturn(userId: string, payload: SenditReturnDto) {
+  async createSenditReturn(storeId: string, payload: SenditReturnDto) {
     return this.senditClient.createReturn(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       payload,
     );
   }
 
-  async getSenditReturn(userId: string, code: string) {
+  async getSenditReturn(storeId: string, code: string) {
     return this.senditClient.getReturn(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       code,
     );
   }
 
   async updateSenditReturn(
-    userId: string,
+    storeId: string,
     code: string,
     payload: SenditUpdateReturnDto,
   ) {
     return this.senditClient.updateReturn(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       code,
       payload,
     );
   }
 
-  async deleteSenditReturn(userId: string, code: string) {
+  async deleteSenditReturn(storeId: string, code: string) {
     return this.senditClient.deleteReturn(
-      userId,
-      await this.credentials(userId),
+      storeId,
+      await this.credentials(storeId),
       code,
     );
   }
 
-  private credentials(userId: string) {
-    return this.senditConnectionService.getCredentials(userId);
+  private credentials(storeId: string) {
+    return this.senditConnectionService.getCredentials(storeId);
   }
 
   receiveSenditWebhook(
@@ -332,28 +332,28 @@ export class ShippingService {
     return this.senditShipments.processStatusWebhook(headers, payload, rawBody);
   }
 
-  connectQuickLivraison(userId: string, payload: ConnectQuickLivraisonDto) {
-    return this.quickLivraisonConnectionService.connect(userId, payload);
+  connectQuickLivraison(storeId: string, payload: ConnectQuickLivraisonDto) {
+    return this.quickLivraisonConnectionService.connect(storeId, payload);
   }
 
-  checkQuickLivraisonConnection(userId: string) {
-    return this.quickLivraisonConnectionService.getStatus(userId);
+  checkQuickLivraisonConnection(storeId: string) {
+    return this.quickLivraisonConnectionService.getStatus(storeId);
   }
 
-  disconnectQuickLivraison(userId: string) {
-    return this.quickLivraisonConnectionService.disconnect(userId);
+  disconnectQuickLivraison(storeId: string) {
+    return this.quickLivraisonConnectionService.disconnect(storeId);
   }
 
   async createQuickLivraisonDelivery(
-    userId: string,
+    storeId: string,
     payload: QuickLivraisonDeliveryDto,
   ) {
     const response = await this.quickLivraisonClient.createDelivery(
-      await this.quickLivraisonConnectionService.getApiKey(userId),
+      await this.quickLivraisonConnectionService.getApiKey(storeId),
       payload,
     );
     await this.quickLivraisonShipments.persistCreatedDelivery(
-      userId,
+      storeId,
       payload,
       response,
     );
@@ -361,53 +361,53 @@ export class ShippingService {
   }
 
   async createQuickLivraisonBulkDeliveries(
-    userId: string,
+    storeId: string,
     payload: QuickLivraisonBulkDeliveryDto,
   ) {
     const response = await this.quickLivraisonClient.createBulkDeliveries(
-      await this.quickLivraisonConnectionService.getApiKey(userId),
+      await this.quickLivraisonConnectionService.getApiKey(storeId),
       payload.parcels,
     );
     await this.quickLivraisonShipments.persistBulkCreatedDeliveries(
-      userId,
+      storeId,
       payload.parcels,
       response,
     );
     return response;
   }
 
-  getQuickLivraisonShipment(userId: string, trackingNumber: string) {
+  getQuickLivraisonShipment(storeId: string, trackingNumber: string) {
     return this.quickLivraisonShipments.getByProviderCode(
-      userId,
+      storeId,
       trackingNumber,
     );
   }
 
   listQuickLivraisonShipments(
-    userId: string,
+    storeId: string,
     query: QuickLivraisonShipmentQueryDto,
   ) {
-    return this.quickLivraisonShipments.list(userId, query);
+    return this.quickLivraisonShipments.list(storeId, query);
   }
 
-  getQuickLivraisonTimeline(userId: string, trackingNumber: string) {
-    return this.quickLivraisonShipments.getTimeline(userId, trackingNumber);
+  getQuickLivraisonTimeline(storeId: string, trackingNumber: string) {
+    return this.quickLivraisonShipments.getTimeline(storeId, trackingNumber);
   }
 
-  syncQuickLivraisonShipments(userId: string) {
-    return this.quickLivraisonSync.sync(userId);
+  syncQuickLivraisonShipments(storeId: string) {
+    return this.quickLivraisonSync.sync(storeId);
   }
 
   getQuickLivraisonOverview(
-    userId: string,
+    storeId: string,
     query: QuickLivraisonOverviewQueryDto,
   ) {
-    return this.quickLivraisonOverview.getOverview(userId, query);
+    return this.quickLivraisonOverview.getOverview(storeId, query);
   }
 
-  async listQuickLivraisonDeliveries(userId: string) {
+  async listQuickLivraisonDeliveries(storeId: string) {
     return this.quickLivraisonClient.listDeliveries(
-      await this.quickLivraisonConnectionService.getApiKey(userId),
+      await this.quickLivraisonConnectionService.getApiKey(storeId),
     );
   }
 
@@ -415,9 +415,9 @@ export class ShippingService {
     return this.quickLivraisonClient.trackDelivery(trackingNumber);
   }
 
-  async getQuickLivraisonProducts(userId: string) {
+  async getQuickLivraisonProducts(storeId: string) {
     return this.quickLivraisonClient.getProducts(
-      await this.quickLivraisonConnectionService.getApiKey(userId),
+      await this.quickLivraisonConnectionService.getApiKey(storeId),
     );
   }
 
@@ -458,240 +458,246 @@ export class ShippingService {
     };
   }
 
-  connectForceLog(userId: string, payload: ConnectForceLogDto) {
-    return this.forceLogConnectionService.connect(userId, payload);
+  connectForceLog(storeId: string, payload: ConnectForceLogDto) {
+    return this.forceLogConnectionService.connect(storeId, payload);
   }
 
-  checkForceLogConnection(userId: string) {
-    return this.forceLogConnectionService.getStatus(userId);
+  checkForceLogConnection(storeId: string) {
+    return this.forceLogConnectionService.getStatus(storeId);
   }
 
-  disconnectForceLog(userId: string) {
-    return this.forceLogConnectionService.disconnect(userId);
+  disconnectForceLog(storeId: string) {
+    return this.forceLogConnectionService.disconnect(storeId);
   }
 
-  async addForceLogParcel(userId: string, payload: ForceLogParcelDto) {
+  async addForceLogParcel(storeId: string, payload: ForceLogParcelDto) {
     const response = await this.forceLogClient.addParcel(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
       payload,
     );
     await this.forceLogShipments.persistCreatedParcel(
-      userId,
+      storeId,
       payload,
       response,
     );
     return response;
   }
 
-  async getForceLogParcel(userId: string, code: string) {
+  async getForceLogParcel(storeId: string, code: string) {
     const response = await this.forceLogClient.getParcel(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
       code,
     );
     await this.forceLogShipments.reconcileProviderParcel(
-      userId,
+      storeId,
       code,
       response,
     );
     return response;
   }
 
-  listForceLogShipments(userId: string, query: ForceLogShipmentQueryDto) {
-    return this.forceLogShipments.list(userId, query);
+  listForceLogShipments(storeId: string, query: ForceLogShipmentQueryDto) {
+    return this.forceLogShipments.list(storeId, query);
   }
 
-  getForceLogShipment(userId: string, code: string) {
-    return this.forceLogShipments.getByProviderCode(userId, code);
+  getForceLogShipment(storeId: string, code: string) {
+    return this.forceLogShipments.getByProviderCode(storeId, code);
   }
 
-  getForceLogTimeline(userId: string, code: string) {
-    return this.forceLogShipments.getTimeline(userId, code);
+  getForceLogTimeline(storeId: string, code: string) {
+    return this.forceLogShipments.getTimeline(storeId, code);
   }
 
-  refreshForceLogShipment(userId: string, code: string) {
-    return this.forceLogShipments.refresh(userId, code);
+  refreshForceLogShipment(storeId: string, code: string) {
+    return this.forceLogShipments.refresh(storeId, code);
   }
 
-  syncForceLogShipments(userId: string, query: ForceLogSyncQueryDto) {
-    return this.forceLogShipments.sync(userId, query);
+  syncForceLogShipments(storeId: string, query: ForceLogSyncQueryDto) {
+    return this.forceLogShipments.sync(storeId, query);
   }
 
-  getForceLogOverview(userId: string, query: ForceLogOverviewQueryDto) {
-    return this.forceLogOverview.getOverview(userId, query);
+  getForceLogOverview(storeId: string, query: ForceLogOverviewQueryDto) {
+    return this.forceLogOverview.getOverview(storeId, query);
   }
 
-  async relaunchForceLogParcel(userId: string, payload: ForceLogRelaunchDto) {
+  async relaunchForceLogParcel(storeId: string, payload: ForceLogRelaunchDto) {
     return this.forceLogClient.relaunchParcel(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
       payload,
     );
   }
 
   async relaunchForceLogParcelZone(
-    userId: string,
+    storeId: string,
     payload: ForceLogRelaunchZoneDto,
   ) {
     return this.forceLogClient.relaunchParcelZone(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
       payload,
     );
   }
 
-  async deleteForceLogParcel(userId: string, code: string) {
+  async deleteForceLogParcel(storeId: string, code: string) {
     const response = await this.forceLogClient.deleteParcel(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
       code,
     );
     await this.forceLogShipments.reconcileProviderDeletion(
-      userId,
+      storeId,
       code,
       response,
     );
     return response;
   }
 
-  async getForceLogParcelSticker(userId: string, code: string) {
+  async getForceLogParcelSticker(storeId: string, code: string) {
     return this.forceLogClient.getParcelSticker(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
       code,
     );
   }
 
-  async createForceLogPickup(userId: string, payload: ForceLogPickupDto) {
+  async createForceLogPickup(storeId: string, payload: ForceLogPickupDto) {
     return this.forceLogClient.createPickup(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
       payload,
     );
   }
 
-  async getForceLogCities(userId: string) {
+  async getForceLogCities(storeId: string) {
     return this.forceLogClient.getCities(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
     );
   }
 
-  async getForceLogStock(userId: string) {
+  async getForceLogStock(storeId: string) {
     return this.forceLogClient.getStock(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
     );
   }
 
-  async addForceLogProduct(userId: string, payload: ForceLogProductDto) {
+  async addForceLogProduct(storeId: string, payload: ForceLogProductDto) {
     return this.forceLogClient.addProduct(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
       payload,
     );
   }
 
-  async getForceLogReturnEligibleParcels(userId: string) {
+  async getForceLogReturnEligibleParcels(storeId: string) {
     return this.forceLogClient.getReturnEligibleParcels(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
     );
   }
 
   async requestForceLogReturn(
-    userId: string,
+    storeId: string,
     payload: ForceLogReturnRequestDto,
   ) {
     return this.forceLogClient.requestReturn(
-      await this.forceLogConnectionService.getApiKey(userId),
+      await this.forceLogConnectionService.getApiKey(storeId),
       payload,
     );
   }
 
-  connectOzoneExpress(userId: string, payload: ConnectOzoneExpressDto) {
-    return this.ozoneExpressConnectionService.connect(userId, payload);
+  connectOzoneExpress(storeId: string, payload: ConnectOzoneExpressDto) {
+    return this.ozoneExpressConnectionService.connect(storeId, payload);
   }
 
-  checkOzoneExpressConnection(userId: string) {
-    return this.ozoneExpressConnectionService.getStatus(userId);
+  checkOzoneExpressConnection(storeId: string) {
+    return this.ozoneExpressConnectionService.getStatus(storeId);
   }
 
-  disconnectOzoneExpress(userId: string) {
-    return this.ozoneExpressConnectionService.disconnect(userId);
+  disconnectOzoneExpress(storeId: string) {
+    return this.ozoneExpressConnectionService.disconnect(storeId);
   }
 
-  async addOzoneExpressParcel(userId: string, payload: OzoneExpressParcelDto) {
+  async addOzoneExpressParcel(storeId: string, payload: OzoneExpressParcelDto) {
     const response = await this.ozoneExpressClient.addParcel(
-      await this.ozoneExpressConnectionService.getCredentials(userId),
+      await this.ozoneExpressConnectionService.getCredentials(storeId),
       payload,
     );
     await this.ozoneExpressShipments.persistCreatedParcel(
-      userId,
+      storeId,
       payload,
       response,
     );
     return response;
   }
 
-  async getOzoneExpressParcelInfo(userId: string, trackingNumber: string) {
+  async getOzoneExpressParcelInfo(storeId: string, trackingNumber: string) {
     const response = await this.ozoneExpressClient.getParcelInfo(
-      await this.ozoneExpressConnectionService.getCredentials(userId),
+      await this.ozoneExpressConnectionService.getCredentials(storeId),
       trackingNumber,
     );
     await this.ozoneExpressShipments.reconcileParcelInfo(
-      userId,
+      storeId,
       trackingNumber,
       response,
     );
     return response;
   }
 
-  async trackOzoneExpress(userId: string, trackingNumber: string | string[]) {
+  async trackOzoneExpress(storeId: string, trackingNumber: string | string[]) {
     const response = await this.ozoneExpressClient.track(
-      await this.ozoneExpressConnectionService.getCredentials(userId),
+      await this.ozoneExpressConnectionService.getCredentials(storeId),
       trackingNumber,
     );
-    await this.ozoneExpressShipments.reconcileTracking(userId, response);
+    await this.ozoneExpressShipments.reconcileTracking(storeId, response);
     return response;
   }
 
   listOzoneExpressShipments(
-    userId: string,
+    storeId: string,
     query: OzoneExpressShipmentQueryDto,
   ) {
-    return this.ozoneExpressShipments.list(userId, query);
+    return this.ozoneExpressShipments.list(storeId, query);
   }
 
-  getOzoneExpressShipment(userId: string, trackingNumber: string) {
-    return this.ozoneExpressShipments.getByProviderCode(userId, trackingNumber);
+  getOzoneExpressShipment(storeId: string, trackingNumber: string) {
+    return this.ozoneExpressShipments.getByProviderCode(
+      storeId,
+      trackingNumber,
+    );
   }
 
-  getOzoneExpressTimeline(userId: string, trackingNumber: string) {
-    return this.ozoneExpressShipments.getTimeline(userId, trackingNumber);
+  getOzoneExpressTimeline(storeId: string, trackingNumber: string) {
+    return this.ozoneExpressShipments.getTimeline(storeId, trackingNumber);
   }
 
-  refreshOzoneExpressShipment(userId: string, trackingNumber: string) {
-    return this.ozoneExpressShipments.refresh(userId, trackingNumber);
+  refreshOzoneExpressShipment(storeId: string, trackingNumber: string) {
+    return this.ozoneExpressShipments.refresh(storeId, trackingNumber);
   }
 
-  syncOzoneExpressShipments(userId: string, query: OzoneExpressSyncQueryDto) {
-    return this.ozoneExpressShipments.sync(userId, query);
+  syncOzoneExpressShipments(storeId: string, query: OzoneExpressSyncQueryDto) {
+    return this.ozoneExpressShipments.sync(storeId, query);
   }
 
-  getOzoneExpressOverview(userId: string, query: OzoneExpressOverviewQueryDto) {
-    return this.ozoneExpressOverview.getOverview(userId, query);
+  getOzoneExpressOverview(
+    storeId: string,
+    query: OzoneExpressOverviewQueryDto,
+  ) {
+    return this.ozoneExpressOverview.getOverview(storeId, query);
   }
 
-  async createOzoneExpressDeliveryNote(userId: string) {
+  async createOzoneExpressDeliveryNote(storeId: string) {
     return this.ozoneExpressClient.createDeliveryNote(
-      await this.ozoneExpressConnectionService.getCredentials(userId),
+      await this.ozoneExpressConnectionService.getCredentials(storeId),
     );
   }
 
   async addOzoneExpressParcelsToDeliveryNote(
-    userId: string,
+    storeId: string,
     payload: OzoneExpressDeliveryNoteParcelsDto,
   ) {
     return this.ozoneExpressClient.addParcelsToDeliveryNote(
-      await this.ozoneExpressConnectionService.getCredentials(userId),
+      await this.ozoneExpressConnectionService.getCredentials(storeId),
       payload,
     );
   }
 
-  async saveOzoneExpressDeliveryNote(userId: string, ref: string) {
+  async saveOzoneExpressDeliveryNote(storeId: string, ref: string) {
     return this.ozoneExpressClient.saveDeliveryNote(
-      await this.ozoneExpressConnectionService.getCredentials(userId),
+      await this.ozoneExpressConnectionService.getCredentials(storeId),
       ref,
     );
   }

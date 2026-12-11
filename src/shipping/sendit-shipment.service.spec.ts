@@ -127,7 +127,7 @@ describe('SenditShipmentService', () => {
     dispatchFindFirst.mockResolvedValue({ id: 'dispatch-1' });
     shipmentFindFirst.mockResolvedValue({
       id: 'shipment-1',
-      userId: 'user-1',
+      storeId: 'user-1',
       lastActionAt: new Date('2025-06-11T15:00:00Z'),
     });
     getCredentials.mockResolvedValue({
@@ -157,7 +157,7 @@ describe('SenditShipmentService', () => {
         providerUpdatedAt: new Date('2026-08-13T16:05:05Z'),
         createdAt: new Date('2026-08-13T08:00:00Z'),
         updatedAt: new Date('2026-08-13T16:05:05Z'),
-        userId: 'user-1',
+        storeId: 'user-1',
         connectionId: 'connection-1',
         dispatchId: null,
       },
@@ -185,7 +185,9 @@ describe('SenditShipmentService', () => {
     });
 
     const shipmentCall = shipmentUpsertArgs as {
-      where: { userId_providerCode: { userId: string; providerCode: string } };
+      where: {
+        storeId_providerCode: { storeId: string; providerCode: string };
+      };
       create: {
         connectionId: string;
         dispatchId: string;
@@ -196,8 +198,8 @@ describe('SenditShipmentService', () => {
         fee: Prisma.Decimal;
       };
     };
-    expect(shipmentCall.where.userId_providerCode).toEqual({
-      userId: 'user-1',
+    expect(shipmentCall.where.storeId_providerCode).toEqual({
+      storeId: 'user-1',
       providerCode: 'DHF420101C',
     });
     expect(shipmentCall.create).toMatchObject({
@@ -248,7 +250,7 @@ describe('SenditShipmentService', () => {
       where: Prisma.SenditShipmentWhereInput;
     };
     expect(countCall.where).toMatchObject({
-      userId: 'user-1',
+      storeId: 'user-1',
       normalizedStatus: ShippingShipmentStatus.POSTPONED,
     });
     expect(countCall.where.OR).toContainEqual({
@@ -313,13 +315,13 @@ describe('SenditShipmentService', () => {
 
     const timelineCall = shipmentFindUniqueArgs as {
       where: {
-        userId_providerCode: { userId: string; providerCode: string };
+        storeId_providerCode: { storeId: string; providerCode: string };
       };
       select: { events: { orderBy: { eventAt: string } } };
     };
     expect(timelineCall.where).toEqual({
-      userId_providerCode: {
-        userId: 'user-1',
+      storeId_providerCode: {
+        storeId: 'user-1',
         providerCode: 'DHF420101C',
       },
     });
@@ -384,7 +386,7 @@ describe('SenditShipmentService', () => {
     });
     const createCall = shipmentCreateArgs as {
       data: {
-        userId: string;
+        storeId: string;
         connectionId: string;
         providerCode: string;
         normalizedStatus: ShippingShipmentStatus;
@@ -394,7 +396,7 @@ describe('SenditShipmentService', () => {
       };
     };
     expect(createCall.data).toMatchObject({
-      userId: 'user-1',
+      storeId: 'user-1',
       connectionId: 'connection-1',
       providerCode: 'DHF420101C',
       normalizedStatus: ShippingShipmentStatus.IN_TRANSIT,
@@ -439,7 +441,7 @@ describe('SenditShipmentService', () => {
         providerUpdatedAt: null,
         createdAt: new Date('2026-08-13T08:00:00Z'),
         updatedAt: new Date('2026-08-13T16:05:05Z'),
-        userId: 'user-1',
+        storeId: 'user-1',
         connectionId: 'connection-1',
         dispatchId: null,
       },

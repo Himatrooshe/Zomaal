@@ -5,7 +5,7 @@ import { QuickLivraisonShipmentService } from './quicklivraison-shipment.service
 describe('QuickLivraisonShipmentService', () => {
   type ShipmentUpsertArgs = {
     where: {
-      userId_providerCode: { userId: string; providerCode: string };
+      storeId_providerCode: { storeId: string; providerCode: string };
     };
     create: Record<string, unknown>;
     update: Record<string, unknown>;
@@ -72,8 +72,8 @@ describe('QuickLivraisonShipmentService', () => {
     expect(shipmentUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          userId_providerCode: {
-            userId: 'user-1',
+          storeId_providerCode: {
+            storeId: 'user-1',
             providerCode: 'PARCEL_12345678',
           },
         },
@@ -150,8 +150,8 @@ describe('QuickLivraisonShipmentService', () => {
     expect(shipmentFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          userId_providerCode: {
-            userId: 'user-1',
+          storeId_providerCode: {
+            storeId: 'user-1',
             providerCode: 'PARCEL_UNKNOWN',
           },
         },
@@ -174,7 +174,7 @@ function expectedCreate(
   dispatchId?: string,
 ) {
   return {
-    userId: 'user-1',
+    storeId: 'user-1',
     providerCode,
     connectionId: 'connection-1',
     ...(dispatchId ? { dispatchId } : {}),

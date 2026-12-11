@@ -184,8 +184,9 @@ describe('EcommerceService', () => {
       options: { destinationDistrictId: 123, allowOpen: true },
     });
 
+    // Courier accounts belong to the store, not the signed-in user.
     expect(shipping.createQuickLivraisonDelivery).toHaveBeenCalledWith(
-      'user-id',
+      'store-id',
       expect.objectContaining({
         district_id: 123,
         name: 'Sara Amrani',

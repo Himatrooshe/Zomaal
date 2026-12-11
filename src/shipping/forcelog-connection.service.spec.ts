@@ -5,7 +5,7 @@ import { ForceLogConnectionService } from './forcelog-connection.service';
 describe('ForceLogConnectionService', () => {
   const encryptionKey = Buffer.alloc(32, 9).toString('base64');
   type StoredConnection = {
-    userId: string;
+    storeId: string;
     encryptedApiKey: string;
     connectedAt: Date;
   };
