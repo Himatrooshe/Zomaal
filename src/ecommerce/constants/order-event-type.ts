@@ -29,6 +29,12 @@ export const OrderEventType = {
   CUSTOMER_BLACKLISTED_WARNING: 'CUSTOMER_BLACKLISTED_WARNING',
   // Cancelled from the Duplicate Orders screen (platform orders: Zomaal-side only)
   DUPLICATE_ORDER_CANCELLED: 'DUPLICATE_ORDER_CANCELLED',
+  // Blacklist Protection — SYSTEM-sourced, emitted by BlacklistProtectionService.
+  // Held = waiting for "Send anyway" / "Cancel shipment" (dispatch blocked).
+  BLACKLIST_ORDER_HELD: 'BLACKLIST_ORDER_HELD',
+  BLACKLIST_ORDER_SENT_ANYWAY: 'BLACKLIST_ORDER_SENT_ANYWAY',
+  // Platform orders: Zomaal-side only, like DUPLICATE_ORDER_CANCELLED.
+  BLACKLIST_ORDER_CANCELLED: 'BLACKLIST_ORDER_CANCELLED',
   // Confirmation call outcome — SYSTEM-sourced, recorded by
   // OrderConfirmationService. Deliberately not ORDER_CONFIRMED/ORDER_CANCELLED:
   // these never change the order's shipping status or revenue.

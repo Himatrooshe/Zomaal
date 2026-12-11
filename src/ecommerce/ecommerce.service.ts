@@ -7,6 +7,7 @@ import { OrderConfirmationDto } from './dto/order-confirmation.dto';
 import { effectiveConfirmation } from './order-confirmation.util';
 import { toReason } from './order-confirmation.service';
 import { lockDuplicateReviewStore } from '../customers/duplicate-review-lock.util';
+import { assertBlacklistAllowsDispatch } from '../customers/blacklist-dispatch-guard.util';
 import { assertPersistedMoney } from '../common/persisted-money';
 import { dateInZone } from '../common/calendar-date.util';
 import { CourierCostsService } from '../expenses/courier-costs.service';
@@ -1001,6 +1002,8 @@ export class EcommerceService {
         'This order was cancelled as a duplicate and cannot be shipped',
       );
     }
+    // Blacklist Protection (src/customers): flag a missed blacklisted order.
+    await this.customerRisk.ensureBlacklistFlag(store.id, order.id);
 
     if (order.dispatch) {
       if (order.dispatch.status === 'DISPATCHED') {
@@ -1038,6 +1041,8 @@ export class EcommerceService {
           throw new ConflictException(
             'This order was cancelled and cannot be shipped',
           );
+        // Blacklist Protection: held or cancelled orders cannot ship.
+        await assertBlacklistAllowsDispatch(tx, order.id);
         if (current.dispatch && current.dispatch.status !== 'FAILED')
           throw new ConflictException(
             'Order dispatch is already in progress or completed',

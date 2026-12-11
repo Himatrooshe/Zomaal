@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { CustomerRiskService } from './customer-risk.service';
 
 const DEFAULT_SETTINGS = {
@@ -44,6 +44,12 @@ function build() {
     checkNewOrder: jest.fn().mockResolvedValue(undefined),
     isCancelledDuplicate: jest.fn().mockResolvedValue(false),
   };
+  const protection = {
+    flagNewOrder: jest.fn().mockResolvedValue('WARNED'),
+    flagOpenOrders: jest.fn().mockResolvedValue(0),
+    ensureFlagged: jest.fn().mockResolvedValue(undefined),
+    isCancelledBlacklistedOrder: jest.fn().mockResolvedValue(false),
+  };
   const service = new CustomerRiskService(
     prisma as never,
     {
@@ -54,8 +60,9 @@ function build() {
     } as never,
     notifications as never,
     duplicates as never,
+    protection as never,
   );
-  return { service, prisma, notifications, duplicates };
+  return { service, prisma, notifications, duplicates, protection };
 }
 
 describe('CustomerRiskService', () => {
@@ -545,6 +552,7 @@ describe('CustomerRiskService', () => {
         } as never,
         { raise: jest.fn() } as never,
         { checkNewOrder: jest.fn() } as never,
+        { flagOpenOrders: jest.fn().mockResolvedValue(0) } as never,
       );
 
       await serviceWithStore.recordShipmentOutcome({
@@ -569,6 +577,7 @@ describe('CustomerRiskService', () => {
         } as never,
         { raise: jest.fn() } as never,
         { checkNewOrder: jest.fn() } as never,
+        { flagOpenOrders: jest.fn().mockResolvedValue(0) } as never,
       );
       prisma.customer.upsert.mockResolvedValue({
         id: 'customer-1',
@@ -603,5 +612,104 @@ describe('CustomerRiskService', () => {
         data: { noAnswerCount: { increment: 1 } },
       });
     });
+  });
+
+  describe('Blacklist Protection hooks', () => {
+    const newOrder = {
+      storeId: 'store-1',
+      customerId: 'customer-1',
+      isBlacklisted: true,
+      orderId: 'order-1',
+      occurredAt: new Date('2026-12-01T00:00:00Z'),
+    };
+
+    it.each(['PENDING', 'CANCELLED'])(
+      'a %s order gets the protection alert instead of the warning',
+      async (status) => {
+        const { service, prisma, notifications, protection } = build();
+        protection.flagNewOrder.mockResolvedValueOnce(status);
+        await service.recordNewOrder(newOrder);
+        expect(protection.flagNewOrder).toHaveBeenCalledWith({
+          storeId: 'store-1',
+          customerId: 'customer-1',
+          orderId: 'order-1',
+        });
+        expect(prisma.ecommerceOrderEvent.upsert).not.toHaveBeenCalled();
+        expect(notifications.raise).not.toHaveBeenCalled();
+      },
+    );
+
+    it('a WARNED order keeps the existing warning event', async () => {
+      const { service, prisma } = build();
+      await service.recordNewOrder(newOrder);
+      expect(prisma.ecommerceOrderEvent.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({
+            type: 'CUSTOMER_BLACKLISTED_WARNING',
+          }),
+        }),
+      );
+    });
+
+    it('a failed flag never fails intake and falls back to the warning', async () => {
+      const { service, prisma, protection } = build();
+      protection.flagNewOrder.mockRejectedValueOnce(new Error('db down'));
+      await expect(service.recordNewOrder(newOrder)).resolves.toBeUndefined();
+      expect(prisma.ecommerceOrderEvent.upsert).toHaveBeenCalled();
+    });
+
+    it('a customer who is not blacklisted is never flagged', async () => {
+      const { service, protection } = build();
+      await service.recordNewOrder({ ...newOrder, isBlacklisted: false });
+      expect(protection.flagNewOrder).not.toHaveBeenCalled();
+    });
+
+    it('blacklisting a customer flags their open orders once', async () => {
+      const { service, prisma, protection } = build();
+      prisma.customer.findFirst.mockResolvedValueOnce({
+        id: 'customer-1',
+        isBlacklisted: false,
+        returnsCount: 0,
+        cancellationsCount: 0,
+        refusalsCount: 0,
+        noAnswerCount: 0,
+      });
+      await service.addToBlacklist('store-1', 'customer-1');
+      expect(protection.flagOpenOrders).toHaveBeenCalledWith(
+        'store-1',
+        'customer-1',
+      );
+
+      prisma.customer.findFirst.mockResolvedValueOnce({
+        id: 'customer-1',
+        isBlacklisted: true,
+        returnsCount: 0,
+        cancellationsCount: 0,
+        refusalsCount: 0,
+        noAnswerCount: 0,
+      });
+      protection.flagOpenOrders.mockClear();
+      await service.addToBlacklist('store-1', 'customer-1');
+      expect(protection.flagOpenOrders).not.toHaveBeenCalled();
+    });
+
+    it('a blacklist-cancelled order never counts as a customer cancellation', async () => {
+      const { service, prisma, protection } = build();
+      protection.isCancelledBlacklistedOrder.mockResolvedValueOnce(true);
+      await expect(
+        service.recordCancellation('store-1', 'customer-1', 'order-1'),
+      ).resolves.toBeNull();
+      expect(prisma.customer.update).not.toHaveBeenCalled();
+    });
+
+    it.each(['abc', '12', '+0000'])(
+      'add by phone rejects %j',
+      async (phone) => {
+        const { service } = build();
+        await expect(
+          service.addPhoneToBlacklist('store-1', { phone }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      },
+    );
   });
 });
