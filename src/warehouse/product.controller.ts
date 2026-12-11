@@ -52,7 +52,6 @@ import {
 import {
   DeleteWarehouseProductResponseDto,
   ProductFilterCountsResponseDto,
-  ProductLinkedCampaignsResponseDto,
   ProductStockDetailResponseDto,
   ProductStockListResponseDto,
   ProductStockSummaryResponseDto,
@@ -488,33 +487,13 @@ export class ProductController {
     return this.products.setVariantStock(user.userId, id, dto);
   }
 
-  @Get(':id/campaigns')
-  @RequirePermission(PERMISSIONS.PRODUCTS_VIEW)
-  @ApiParam({ name: 'id', format: 'uuid' })
-  @ApiOperation({
-    summary: 'Linked Campaigns of a product',
-    description:
-      'Ad campaigns linked to the product. Campaign-to-product linking is not available yet, so this returns available=false and an empty list (200).',
-  })
-  @ApiOkResponse({ type: ProductLinkedCampaignsResponseDto })
-  @ApiNotFoundResponse({
-    description: 'Store or store-owned product was not found.',
-    type: ApiErrorDto,
-  })
-  linkedCampaigns(
-    @CurrentUser() user: JwtPayload,
-    @Param('id', new ParseUUIDPipe()) id: string,
-  ) {
-    return this.stock.linkedCampaigns(user.userId, id);
-  }
-
   @Delete(':id')
   @RequirePermission(PERMISSIONS.PRODUCTS_DELETE)
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOperation({
     summary: 'Delete a product (cannot be restored)',
     description:
-      'Removes the product from every list, picker and compare search. History stays: order lines, purchases, returns and the stock journal keep their links, and tracking codes and barcodes stay reserved so old labels still scan. Remaining on-hand, damaged and incoming stock is written off with journaled adjustments; SKUs are released.',
+      'Removes the product from every list, picker and compare search. History stays: order lines, purchases, returns and the stock journal keep their links, and tracking codes and barcodes stay reserved so old labels still scan. Remaining on-hand, damaged and incoming stock is written off with journaled adjustments; SKUs are released and linked ad campaigns are unlinked. Linked Campaigns for a live product come from GET /ads/products/{productId}/campaigns.',
   })
   @ApiOkResponse({ type: DeleteWarehouseProductResponseDto })
   @ApiNotFoundResponse({

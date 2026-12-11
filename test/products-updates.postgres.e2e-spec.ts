@@ -33,7 +33,6 @@ import { InventoryService } from '../src/warehouse/inventory.service';
 import { PackagingService } from '../src/warehouse/packaging.service';
 import type {
   ProductFilterCountsResponseDto,
-  ProductLinkedCampaignsResponseDto,
   ProductStockDetailResponseDto,
   ProductStockListResponseDto,
   ProductStockSummaryResponseDto,
@@ -771,6 +770,37 @@ postgres('Products, stock views, delete and compare with PostgreSQL', () => {
       },
     });
     await order([{ variantId: b.variants[0].id, quantity: 1, total: 100 }]);
+    // Product A advertises through a linked campaign (Ads module link).
+    const adsConnection = await db.adsConnection.create({
+      data: {
+        storeId,
+        platform: 'META',
+        externalAdvertiserId: `ads-${randomUUID()}`,
+        currency: 'MAD',
+      },
+    });
+    const campaign = await db.adsCampaign.create({
+      data: {
+        connectionId: adsConnection.id,
+        externalCampaignId: `campaign-${randomUUID()}`,
+        name: 'Test campaign',
+        status: 'ACTIVE',
+        tracked: true,
+        productId: a.id,
+        productLinkedAt: new Date(),
+      },
+    });
+    await db.adsMetricSnapshot.create({
+      data: {
+        campaignId: campaign.id,
+        date: old,
+        spend: 50,
+        clicks: 100,
+        impressions: 10000,
+        results: 5,
+        currency: 'MAD',
+      },
+    });
 
     const max = (
       await request(server)
@@ -806,22 +836,27 @@ postgres('Products, stock views, delete and compare with PostgreSQL', () => {
       productA: { value: '200.00', score: 66.67 },
       productB: { value: '100.00', score: 33.33 },
     });
-    expect(row('cpr').productA).toEqual({ value: null, score: null });
+    // Linked campaign: spend 50, 100 clicks, 10000 impressions, 5 results.
+    expect(row('adSpend').productA.value).toBe('50.00');
+    expect(row('linkClicks').productA.value).toBe(100);
+    expect(row('cpr').productA.value).toBe('10.00');
+    expect(row('cpm').productA.value).toBe('5.00');
+    expect(row('ctr').productA.value).toBe(1);
+    expect(row('conversionRate').productA.value).toBe(5);
+    // Net profit = 200 revenue - 20 shipping - 30 cost - 50 ad spend.
+    expect(row('netProfit').productA.value).toBe('100.00');
+    // Product B has no linked campaign, so ad rows have no score.
+    expect(row('adSpend').productB).toEqual({ value: null, score: null });
+    expect(row('adSpend').productA.score).toBeNull();
     expect(compare.headToHead.productA + compare.headToHead.productB).toBe(100);
 
-    const campaigns = (
-      await request(server)
-        .get(`/warehouse/products/${a.id}/campaigns`)
-        .expect(200)
-    ).body as ProductLinkedCampaignsResponseDto;
-    expect(campaigns).toEqual({
-      productId: a.id,
-      available: false,
-      campaigns: [],
-    });
-
+    // Deleting a product clears its campaign link.
+    await service.remove(owner, a.id);
+    expect(
+      (await db.adsCampaign.findUniqueOrThrow({ where: { id: campaign.id } }))
+        .productId,
+    ).toBeNull();
     // Deleted products drop out of compare.
-    await service.remove(owner, b.id);
     await request(server)
       .get('/warehouse/products/compare')
       .query({ productAId: a.id, productBId: b.id })

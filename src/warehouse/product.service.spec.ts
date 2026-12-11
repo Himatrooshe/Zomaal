@@ -376,6 +376,7 @@ describe('warehouse product compare', () => {
           Promise.resolve(products[args.where.id] ?? null),
         ),
       },
+      adsCampaign: { findMany: jest.fn().mockResolvedValue([]) },
       ecommerceOrderLine: {
         findMany: jest.fn(
           (args: { where: { warehouseVariant: { productId: string } } }) =>

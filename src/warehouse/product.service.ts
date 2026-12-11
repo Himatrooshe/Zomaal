@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto';
 import { OrderEventType } from '../ecommerce/constants/order-event-type';
 import { LightfunnelsDataService } from '../lightfunnels/lightfunnels-data.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { CurrencyService } from '../currency/currency.service';
 import { ShopifyDataService } from '../shopify/shopify-data.service';
 import { YouCanDataService } from '../youcan/youcan-data.service';
 import { BarcodeService } from './barcode.service';
@@ -67,6 +68,7 @@ import {
   allocateToProduct,
   buildComparisonTable,
   comparisonValues,
+  ComparisonFigures,
   computeComparisonInsight,
   orderShippingCost,
 } from './product-comparison.util';
@@ -168,6 +170,7 @@ export class ProductService {
     private readonly youCanData: YouCanDataService,
     private readonly lightfunnelsData: LightfunnelsDataService,
     private readonly media: MediaService,
+    private readonly currency?: CurrencyService,
   ) {}
 
   /**
@@ -1086,14 +1089,14 @@ export class ProductService {
     const [sideA, sideB] = await Promise.all([
       this.computeComparisonSide(
         userId,
-        store.id,
+        store,
         platformA,
         query.productAId,
         range,
       ),
       this.computeComparisonSide(
         userId,
-        store.id,
+        store,
         platformB,
         query.productBId,
         range,
@@ -1312,17 +1315,17 @@ export class ProductService {
 
   private async computeComparisonSide(
     userId: string,
-    storeId: string,
+    store: { id: string; baseCurrency: string },
     platform: CompareProductPlatform,
     productId: string,
     range: { from: Date; toExclusive: Date },
   ) {
     if (platform === CompareProductPlatform.WAREHOUSE) {
-      return this.computeWarehouseComparisonSide(storeId, productId, range);
+      return this.computeWarehouseComparisonSide(store, productId, range);
     }
     return this.computeEcommerceComparisonSide(
       userId,
-      storeId,
+      store.id,
       platform,
       productId,
       range,
@@ -1330,10 +1333,11 @@ export class ProductService {
   }
 
   private async computeWarehouseComparisonSide(
-    storeId: string,
+    store: { id: string; baseCurrency: string },
     productId: string,
     range: { from: Date; toExclusive: Date },
   ) {
+    const storeId = store.id;
     const product = await this.prisma.warehouseProduct.findFirst({
       where: { id: productId, storeId, deletedAt: null },
       select: {
@@ -1376,7 +1380,56 @@ export class ProductService {
         this.prisma,
         packagingMaterialIds(lines),
       ),
+      ads: await this.linkedAdFigures(store, productId, range),
     });
+  }
+
+  /**
+   * Ad figures of the campaigns linked to the product (AdsCampaign.productId,
+   * set in the Ads module) over the compare range, with spend converted to
+   * store currency. Null when no campaign is linked, or when some spend has
+   * no exchange rate (a partial total would mislead the comparison).
+   */
+  private async linkedAdFigures(
+    store: { id: string; baseCurrency: string },
+    productId: string,
+    range: { from: Date; toExclusive: Date },
+  ): Promise<ComparisonFigures['ads']> {
+    const campaigns = await this.prisma.adsCampaign.findMany({
+      where: { productId, connection: { storeId: store.id } },
+      select: { id: true },
+    });
+    if (!campaigns.length) return null;
+    const groups = await this.prisma.adsMetricSnapshot.groupBy({
+      by: ['currency'],
+      where: {
+        campaignId: { in: campaigns.map((campaign) => campaign.id) },
+        date: { gte: range.from, lt: range.toExclusive },
+      },
+      _sum: { spend: true, clicks: true, impressions: true, results: true },
+    });
+    let spend = new Prisma.Decimal(0);
+    let linkClicks = 0;
+    let impressions = 0;
+    let results = 0;
+    for (const group of groups) {
+      const amount = group._sum.spend ?? new Prisma.Decimal(0);
+      const converted =
+        group.currency.toUpperCase() === store.baseCurrency.toUpperCase() ||
+        amount.isZero()
+          ? amount
+          : ((await this.currency?.convertOrNull(
+              amount,
+              group.currency,
+              store.baseCurrency,
+            )) ?? null);
+      if (converted === null) return null;
+      spend = spend.plus(converted);
+      linkClicks += group._sum.clicks ?? 0;
+      impressions += group._sum.impressions ?? 0;
+      results += group._sum.results ?? 0;
+    }
+    return { spend, linkClicks, impressions, results };
   }
 
   private async computeEcommerceComparisonSide(
@@ -2583,6 +2636,12 @@ export class ProductService {
           where: { productId, storeId: store.id },
           data: { sku: null },
         });
+        // The Ads module's contract: a deleted product's campaign link is
+        // cleared (the FK's SetNull only fires on a hard delete).
+        await tx.adsCampaign.updateMany({
+          where: { productId },
+          data: { productId: null, productLinkedAt: null },
+        });
         const result = await tx.warehouseProduct.updateMany({
           where: { id: productId, storeId: store.id, deletedAt: null },
           data: {
@@ -3523,6 +3582,8 @@ function finalizeComparisonSide(input: {
   /** Fallback unit cost when a line has no warehouseVariant (e.g. YouCan cost_price). */
   platformUnitCost: Prisma.Decimal | null;
   packagingUnitCosts: Map<string, Prisma.Decimal>;
+  /** Linked-campaign ad figures; platform products cannot be linked. */
+  ads?: ComparisonFigures['ads'];
 }) {
   const orders = new Map<
     string,
@@ -3593,9 +3654,7 @@ function finalizeComparisonSide(input: {
     revenue,
     shippingCost,
     productCost: costAvailable ? cost : null,
-    // Ad figures need a campaign linked to the product (Ads module); until
-    // that link exists the six ad rows stay null.
-    ads: null,
+    ads: input.ads ?? null,
   };
   const deliveryRate = percentage(
     orderStates.filter((order) => order.delivered).length,

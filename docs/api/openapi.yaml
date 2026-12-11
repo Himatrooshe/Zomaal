@@ -12476,7 +12476,7 @@ paths:
       tags:
         - Warehouse Products
     delete:
-      description: 'Removes the product from every list, picker and compare search. History stays: order lines, purchases, returns and the stock journal keep their links, and tracking codes and barcodes stay reserved so old labels still scan. Remaining on-hand, damaged and incoming stock is written off with journaled adjustments; SKUs are released.'
+      description: 'Removes the product from every list, picker and compare search. History stays: order lines, purchases, returns and the stock journal keep their links, and tracking codes and barcodes stay reserved so old labels still scan. Remaining on-hand, damaged and incoming stock is written off with journaled adjustments; SKUs are released and linked ad campaigns are unlinked. Linked Campaigns for a live product come from GET /ads/products/{productId}/campaigns.'
       operationId: Product_remove
       parameters:
         - name: id
@@ -12669,41 +12669,6 @@ paths:
       security:
         - bearer: []
       summary: Update stock per variant
-      tags:
-        - Warehouse Products
-  /warehouse/products/{id}/campaigns:
-    get:
-      description: Ad campaigns linked to the product. Campaign-to-product linking is not available yet, so this returns available=false and an empty list (200).
-      operationId: Product_linkedCampaigns
-      parameters:
-        - name: id
-          required: true
-          in: path
-          schema:
-            format: uuid
-            type: string
-      responses:
-        '200':
-          description: ''
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProductLinkedCampaignsResponseDto'
-        '401':
-          description: Bearer token is missing, invalid, or expired.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiErrorDto'
-        '404':
-          description: Store or store-owned product was not found.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiErrorDto'
-      security:
-        - bearer: []
-      summary: Linked Campaigns of a product
       tags:
         - Warehouse Products
   /warehouse/products/{id}/performance:
@@ -31591,58 +31556,6 @@ components:
         - variants
         - reason
         - idempotencyKey
-    LinkedCampaignDto:
-      type: object
-      properties:
-        campaignId:
-          type: string
-          format: uuid
-        name:
-          type: string
-          example: Campaign name
-        platform:
-          type: string
-          example: META
-        startDate:
-          type: object
-          nullable: true
-          format: date-time
-        endDate:
-          type: object
-          nullable: true
-          format: date-time
-        totalSpent:
-          type: string
-          example: '0.00'
-        currency:
-          type: string
-          example: MAD
-      required:
-        - campaignId
-        - name
-        - platform
-        - startDate
-        - endDate
-        - totalSpent
-        - currency
-    ProductLinkedCampaignsResponseDto:
-      type: object
-      properties:
-        productId:
-          type: string
-          format: uuid
-        available:
-          type: boolean
-          example: false
-          description: False until campaign-to-product linking exists in the Ads module; campaigns is then always empty.
-        campaigns:
-          type: array
-          items:
-            $ref: '#/components/schemas/LinkedCampaignDto'
-      required:
-        - productId
-        - available
-        - campaigns
     DeleteWarehouseProductResponseDto:
       type: object
       properties:

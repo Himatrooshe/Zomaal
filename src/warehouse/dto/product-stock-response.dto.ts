@@ -282,44 +282,6 @@ export class ProductFilterCountsResponseDto {
   archived: number;
 }
 
-export class LinkedCampaignDto {
-  @ApiProperty({ format: 'uuid' })
-  campaignId: string;
-
-  @ApiProperty({ example: 'Campaign name' })
-  name: string;
-
-  @ApiProperty({ example: 'META' })
-  platform: string;
-
-  @ApiProperty({ nullable: true, format: 'date-time' })
-  startDate: string | null;
-
-  @ApiProperty({ nullable: true, format: 'date-time' })
-  endDate: string | null;
-
-  @ApiProperty({ example: '0.00' })
-  totalSpent: string;
-
-  @ApiProperty({ example: 'MAD' })
-  currency: string;
-}
-
-export class ProductLinkedCampaignsResponseDto {
-  @ApiProperty({ format: 'uuid' })
-  productId: string;
-
-  @ApiProperty({
-    example: false,
-    description:
-      'False until campaign-to-product linking exists in the Ads module; campaigns is then always empty.',
-  })
-  available: boolean;
-
-  @ApiProperty({ type: [LinkedCampaignDto] })
-  campaigns: LinkedCampaignDto[];
-}
-
 export class DeleteWarehouseProductResponseDto {
   @ApiProperty({ format: 'uuid' })
   id: string;

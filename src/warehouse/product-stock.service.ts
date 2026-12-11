@@ -245,20 +245,6 @@ export class ProductStockService {
     };
   }
 
-  /**
-   * Linked Campaigns section. Campaign-to-product linking belongs to the Ads
-   * module and does not exist yet, so this is the agreed empty state.
-   */
-  async linkedCampaigns(userId: string, productId: string) {
-    const store = await this.stores.requireStore(userId);
-    const product = await this.prisma.warehouseProduct.findFirst({
-      where: { id: productId, storeId: store.id, deletedAt: null },
-      select: { id: true },
-    });
-    if (!product) throw new NotFoundException('Warehouse product not found');
-    return { productId, available: false, campaigns: [] };
-  }
-
   /** Standard (non-pack) products shown in Products, with their variants. */
   private physicalProducts(storeId: string, search?: string) {
     return this.prisma.warehouseProduct.findMany({
