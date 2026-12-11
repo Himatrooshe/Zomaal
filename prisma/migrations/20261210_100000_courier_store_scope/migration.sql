@@ -1,3 +1,37 @@
+-- Guard: courier accounts and parcels move from the owner account to a store.
+-- A row whose owner has no store (and, for a parcel, no linked order) has no
+-- store to move to. Stop before changing anything rather than delete it; see
+-- docs/destructive-migrations.md for how to resolve such rows first.
+DO $$
+DECLARE
+  n bigint;
+  orphans bigint := 0;
+BEGIN
+  SELECT count(*) INTO n FROM "AmeexConnection" t WHERE NOT EXISTS (SELECT 1 FROM "Store" s WHERE s."userId" = t."userId");
+  orphans := orphans + n;
+  SELECT count(*) INTO n FROM "AmeexShipment" t WHERE NOT EXISTS (SELECT 1 FROM "Store" s WHERE s."userId" = t."userId");
+  orphans := orphans + n;
+  SELECT count(*) INTO n FROM "ForceLogConnection" t WHERE NOT EXISTS (SELECT 1 FROM "Store" s WHERE s."userId" = t."userId");
+  orphans := orphans + n;
+  SELECT count(*) INTO n FROM "ForceLogShipment" t WHERE NOT EXISTS (SELECT 1 FROM "Store" s WHERE s."userId" = t."userId") AND NOT EXISTS (SELECT 1 FROM "EcommerceOrderDispatch" d JOIN "EcommerceOrder" o ON o."id" = d."orderId" JOIN "EcommerceConnection" c ON c."id" = o."connectionId" WHERE d."id" = t."dispatchId");
+  orphans := orphans + n;
+  SELECT count(*) INTO n FROM "OzoneExpressConnection" t WHERE NOT EXISTS (SELECT 1 FROM "Store" s WHERE s."userId" = t."userId");
+  orphans := orphans + n;
+  SELECT count(*) INTO n FROM "OzoneExpressShipment" t WHERE NOT EXISTS (SELECT 1 FROM "Store" s WHERE s."userId" = t."userId") AND NOT EXISTS (SELECT 1 FROM "EcommerceOrderDispatch" d JOIN "EcommerceOrder" o ON o."id" = d."orderId" JOIN "EcommerceConnection" c ON c."id" = o."connectionId" WHERE d."id" = t."dispatchId");
+  orphans := orphans + n;
+  SELECT count(*) INTO n FROM "QuickLivraisonConnection" t WHERE NOT EXISTS (SELECT 1 FROM "Store" s WHERE s."userId" = t."userId");
+  orphans := orphans + n;
+  SELECT count(*) INTO n FROM "QuickLivraisonShipment" t WHERE NOT EXISTS (SELECT 1 FROM "Store" s WHERE s."userId" = t."userId") AND NOT EXISTS (SELECT 1 FROM "EcommerceOrderDispatch" d JOIN "EcommerceOrder" o ON o."id" = d."orderId" JOIN "EcommerceConnection" c ON c."id" = o."connectionId" WHERE d."id" = t."dispatchId");
+  orphans := orphans + n;
+  SELECT count(*) INTO n FROM "SenditConnection" t WHERE NOT EXISTS (SELECT 1 FROM "Store" s WHERE s."userId" = t."userId");
+  orphans := orphans + n;
+  SELECT count(*) INTO n FROM "SenditShipment" t WHERE NOT EXISTS (SELECT 1 FROM "Store" s WHERE s."userId" = t."userId") AND NOT EXISTS (SELECT 1 FROM "EcommerceOrderDispatch" d JOIN "EcommerceOrder" o ON o."id" = d."orderId" JOIN "EcommerceConnection" c ON c."id" = o."connectionId" WHERE d."id" = t."dispatchId");
+  orphans := orphans + n;
+  IF orphans > 0 THEN
+    RAISE EXCEPTION 'courier_store_scope: % courier connection/parcel row(s) belong to an account with no store; resolve them before applying this migration', orphans;
+  END IF;
+END $$;
+
 -- DropForeignKey
 ALTER TABLE "AmeexConnection" DROP CONSTRAINT "AmeexConnection_userId_fkey";
 
@@ -116,11 +150,10 @@ ALTER COLUMN "userId" DROP NOT NULL;
 -- Backfill: courier accounts move from the owner account to a store.
 -- Connections go to the owner's oldest store (the same fallback StoreAccessService uses).
 -- A parcel linked to an order goes to that order's store; any other parcel goes to the
--- owner's oldest store. Rows whose owner has no store at all cannot be scoped and are removed.
+-- owner's oldest store. The guard at the top of this file stops the migration, before
+-- anything changes, if a row could not be given a store.
 UPDATE "AmeexConnection" t SET "storeId" = (SELECT s."id" FROM "Store" s WHERE s."userId" = t."userId" ORDER BY s."createdAt" ASC, s."id" ASC LIMIT 1);
 UPDATE "AmeexShipment" t SET "storeId" = (SELECT s."id" FROM "Store" s WHERE s."userId" = t."userId" ORDER BY s."createdAt" ASC, s."id" ASC LIMIT 1) WHERE t."storeId" IS NULL;
-DELETE FROM "AmeexShipment" WHERE "storeId" IS NULL;
-DELETE FROM "AmeexConnection" WHERE "storeId" IS NULL;
 ALTER TABLE "AmeexConnection" ALTER COLUMN "storeId" SET NOT NULL;
 ALTER TABLE "AmeexShipment" ALTER COLUMN "storeId" SET NOT NULL;
 UPDATE "ForceLogConnection" t SET "storeId" = (SELECT s."id" FROM "Store" s WHERE s."userId" = t."userId" ORDER BY s."createdAt" ASC, s."id" ASC LIMIT 1);
@@ -130,8 +163,6 @@ JOIN "EcommerceOrder" o ON o."id" = d."orderId"
 JOIN "EcommerceConnection" c ON c."id" = o."connectionId"
 WHERE t."dispatchId" = d."id";
 UPDATE "ForceLogShipment" t SET "storeId" = (SELECT s."id" FROM "Store" s WHERE s."userId" = t."userId" ORDER BY s."createdAt" ASC, s."id" ASC LIMIT 1) WHERE t."storeId" IS NULL;
-DELETE FROM "ForceLogShipment" WHERE "storeId" IS NULL;
-DELETE FROM "ForceLogConnection" WHERE "storeId" IS NULL;
 ALTER TABLE "ForceLogConnection" ALTER COLUMN "storeId" SET NOT NULL;
 ALTER TABLE "ForceLogShipment" ALTER COLUMN "storeId" SET NOT NULL;
 UPDATE "OzoneExpressConnection" t SET "storeId" = (SELECT s."id" FROM "Store" s WHERE s."userId" = t."userId" ORDER BY s."createdAt" ASC, s."id" ASC LIMIT 1);
@@ -141,8 +172,6 @@ JOIN "EcommerceOrder" o ON o."id" = d."orderId"
 JOIN "EcommerceConnection" c ON c."id" = o."connectionId"
 WHERE t."dispatchId" = d."id";
 UPDATE "OzoneExpressShipment" t SET "storeId" = (SELECT s."id" FROM "Store" s WHERE s."userId" = t."userId" ORDER BY s."createdAt" ASC, s."id" ASC LIMIT 1) WHERE t."storeId" IS NULL;
-DELETE FROM "OzoneExpressShipment" WHERE "storeId" IS NULL;
-DELETE FROM "OzoneExpressConnection" WHERE "storeId" IS NULL;
 ALTER TABLE "OzoneExpressConnection" ALTER COLUMN "storeId" SET NOT NULL;
 ALTER TABLE "OzoneExpressShipment" ALTER COLUMN "storeId" SET NOT NULL;
 UPDATE "QuickLivraisonConnection" t SET "storeId" = (SELECT s."id" FROM "Store" s WHERE s."userId" = t."userId" ORDER BY s."createdAt" ASC, s."id" ASC LIMIT 1);
@@ -152,8 +181,6 @@ JOIN "EcommerceOrder" o ON o."id" = d."orderId"
 JOIN "EcommerceConnection" c ON c."id" = o."connectionId"
 WHERE t."dispatchId" = d."id";
 UPDATE "QuickLivraisonShipment" t SET "storeId" = (SELECT s."id" FROM "Store" s WHERE s."userId" = t."userId" ORDER BY s."createdAt" ASC, s."id" ASC LIMIT 1) WHERE t."storeId" IS NULL;
-DELETE FROM "QuickLivraisonShipment" WHERE "storeId" IS NULL;
-DELETE FROM "QuickLivraisonConnection" WHERE "storeId" IS NULL;
 ALTER TABLE "QuickLivraisonConnection" ALTER COLUMN "storeId" SET NOT NULL;
 ALTER TABLE "QuickLivraisonShipment" ALTER COLUMN "storeId" SET NOT NULL;
 UPDATE "SenditConnection" t SET "storeId" = (SELECT s."id" FROM "Store" s WHERE s."userId" = t."userId" ORDER BY s."createdAt" ASC, s."id" ASC LIMIT 1);
@@ -163,8 +190,6 @@ JOIN "EcommerceOrder" o ON o."id" = d."orderId"
 JOIN "EcommerceConnection" c ON c."id" = o."connectionId"
 WHERE t."dispatchId" = d."id";
 UPDATE "SenditShipment" t SET "storeId" = (SELECT s."id" FROM "Store" s WHERE s."userId" = t."userId" ORDER BY s."createdAt" ASC, s."id" ASC LIMIT 1) WHERE t."storeId" IS NULL;
-DELETE FROM "SenditShipment" WHERE "storeId" IS NULL;
-DELETE FROM "SenditConnection" WHERE "storeId" IS NULL;
 ALTER TABLE "SenditConnection" ALTER COLUMN "storeId" SET NOT NULL;
 ALTER TABLE "SenditShipment" ALTER COLUMN "storeId" SET NOT NULL;
 
