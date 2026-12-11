@@ -183,7 +183,7 @@ export class YouCanOAuthController {
   })
   @ApiConflictResponse({
     description:
-      'The YouCan store is already connected to another Zomaal store.',
+      'The YouCan store is already connected to another Zomaal store, or this store already has a different YouCan account connected (`reason: PLATFORM_ACCOUNT_ALREADY_CONNECTED`; disconnect it first). When a failure redirect URL is configured, the same reason is added as `reason` to the redirect.',
     type: ApiErrorDto,
   })
   async callback(
@@ -199,7 +199,7 @@ export class YouCanOAuthController {
       }
       return result;
     } catch (error) {
-      const redirectUrl = this.authService.getFailureRedirectUrl();
+      const redirectUrl = this.authService.getFailureRedirectUrl(error);
       if (redirectUrl) {
         response.redirect(HttpStatus.FOUND, redirectUrl);
         return;

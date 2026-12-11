@@ -10,8 +10,9 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { CourierDateRangeQueryDto } from './courier-range.dto';
 
-export class SenditShipmentQueryDto {
+export class SenditShipmentQueryDto extends CourierDateRangeQueryDto {
   @ApiPropertyOptional({
     description:
       'Case-insensitive search across tracking code, merchant reference, recipient, phone, address, and city.',

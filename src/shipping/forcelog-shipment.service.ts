@@ -28,6 +28,7 @@ import {
 } from './forcelog-status';
 import { EcommerceOrderFinancialService } from '../ecommerce/ecommerce-order-financial.service';
 import { CustomerRiskService } from '../customers/customer-risk.service';
+import { courierRangeWhere } from './courier-range';
 
 type ProviderRecord = Record<string, unknown>;
 
@@ -63,18 +64,18 @@ export class ForceLogShipmentService {
   ) {}
 
   async persistCreatedParcel(
-    userId: string,
+    storeId: string,
     request: ForceLogParcelDto,
     providerResponse: unknown,
   ) {
     const parcel = findNestedRecord(providerResponse, 'NEW-PARCEL');
     if (!parcel) throw malformedResponse('ADD-PARCEL.NEW-PARCEL');
     const snapshot = snapshotFromProvider(parcel, request, 'NEW_PARCEL');
-    return this.persistSnapshot(userId, snapshot, providerResponse, true);
+    return this.persistSnapshot(storeId, snapshot, providerResponse, true);
   }
 
   async reconcileProviderParcel(
-    userId: string,
+    storeId: string,
     providerCode: string,
     providerResponse: unknown,
   ) {
@@ -88,12 +89,12 @@ export class ForceLogShipmentService {
         'ForceLog returned a different parcel tracking number',
       );
     }
-    return this.persistSnapshot(userId, snapshot, providerResponse, false);
+    return this.persistSnapshot(storeId, snapshot, providerResponse, false);
   }
 
   /** Only an authenticated provider confirmation can mark a parcel deleted. */
   async reconcileProviderDeletion(
-    userId: string,
+    storeId: string,
     code: string,
     response: unknown,
   ) {
@@ -112,12 +113,12 @@ export class ForceLogShipmentService {
         'ForceLog did not confirm deletion of this parcel',
       );
     const shipment = await this.prisma.forceLogShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode: code } },
+      where: { storeId_providerCode: { storeId, providerCode: code } },
       include: { dispatch: { select: { orderId: true } } },
     });
     if (!shipment) return;
     const reconcile = async (tx: PrismaService) => {
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`FORCELOG:${userId}:${code}`}, 0))`;
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`FORCELOG:${storeId}:${code}`}, 0))`;
       const current = await tx.forceLogShipment.findUniqueOrThrow({
         where: { id: shipment.id },
       });
@@ -189,13 +190,13 @@ export class ForceLogShipmentService {
       await this.prisma.$transaction((tx) => reconcile(transactionPrisma(tx)));
   }
 
-  async refresh(userId: string, providerCode: string) {
+  async refresh(storeId: string, providerCode: string) {
     try {
       const response = await this.client.getParcel(
-        await this.connection.getApiKey(userId),
+        await this.connection.getApiKey(storeId),
         providerCode,
       );
-      await this.reconcileProviderParcel(userId, providerCode, response);
+      await this.reconcileProviderParcel(storeId, providerCode, response);
     } catch (error) {
       if (!(error instanceof BadGatewayException)) throw error;
       const payload = error.getResponse();
@@ -208,16 +209,16 @@ export class ForceLogShipmentService {
         'Parcel code Not Found'
       )
         throw error;
-      await this.reconcileProviderDeletion(userId, providerCode, body);
+      await this.reconcileProviderDeletion(storeId, providerCode, body);
     }
-    return this.getByProviderCode(userId, providerCode);
+    return this.getByProviderCode(storeId, providerCode);
   }
 
-  async sync(userId: string, query: ForceLogSyncQueryDto) {
+  async sync(storeId: string, query: ForceLogSyncQueryDto) {
     const limit = query.limit ?? 20;
     const shipments = await this.prisma.forceLogShipment.findMany({
       where: {
-        userId,
+        storeId,
         normalizedStatus: {
           notIn: [
             ShippingShipmentStatus.DELIVERED,
@@ -236,7 +237,7 @@ export class ForceLogShipmentService {
 
     for (const shipment of shipments) {
       try {
-        await this.refresh(userId, shipment.providerCode);
+        await this.refresh(storeId, shipment.providerCode);
         refreshed += 1;
       } catch (error) {
         failures.push({
@@ -251,7 +252,7 @@ export class ForceLogShipmentService {
       ? `${failures.length} ForceLog parcel refreshes failed`
       : null;
     await this.connection.updateSyncHealth(
-      userId,
+      storeId,
       failures.length === shipments.length && shipments.length > 0
         ? null
         : syncedAt,
@@ -273,9 +274,9 @@ export class ForceLogShipmentService {
     };
   }
 
-  async getByProviderCode(userId: string, providerCode: string) {
+  async getByProviderCode(storeId: string, providerCode: string) {
     const shipment = await this.prisma.forceLogShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode } },
+      where: { storeId_providerCode: { storeId, providerCode } },
       include: { events: { orderBy: { eventAt: 'desc' } } },
     });
     if (!shipment) {
@@ -284,9 +285,9 @@ export class ForceLogShipmentService {
     return shipmentDetails(shipment);
   }
 
-  async getTimeline(userId: string, providerCode: string) {
+  async getTimeline(storeId: string, providerCode: string) {
     const shipment = await this.prisma.forceLogShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode } },
+      where: { storeId_providerCode: { storeId, providerCode } },
       select: {
         providerCode: true,
         providerStatus: true,
@@ -309,13 +310,14 @@ export class ForceLogShipmentService {
     };
   }
 
-  async list(userId: string, query: ForceLogShipmentQueryDto) {
+  async list(storeId: string, query: ForceLogShipmentQueryDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const search = query.search?.trim();
     const where: Prisma.ForceLogShipmentWhereInput = {
-      userId,
+      storeId,
       ...(query.status ? { normalizedStatus: query.status } : {}),
+      ...courierRangeWhere(query),
       ...(search
         ? {
             OR: [
@@ -354,7 +356,7 @@ export class ForceLogShipmentService {
   }
 
   private async persistSnapshot(
-    userId: string,
+    storeId: string,
     snapshot: ForceLogSnapshot,
     providerResponse: unknown,
     created: boolean,
@@ -365,9 +367,9 @@ export class ForceLogShipmentService {
 
     const { shipment, previousStatus, ignored } =
       await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`FORCELOG:${userId}:${snapshot.providerCode}`}, 0))`;
+        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`FORCELOG:${storeId}:${snapshot.providerCode}`}, 0))`;
         const connection = await tx.forceLogConnection.findUnique({
-          where: { userId },
+          where: { storeId },
           select: { id: true },
         });
         const dispatch = snapshot.reference
@@ -375,15 +377,15 @@ export class ForceLogShipmentService {
               where: {
                 provider: 'FORCELOG',
                 merchantTracking: snapshot.reference,
-                order: { connection: { store: { userId } } },
+                order: { connection: { storeId } },
               },
               select: { id: true },
             })
           : null;
         const previous = await tx.forceLogShipment.findUnique({
           where: {
-            userId_providerCode: {
-              userId,
+            storeId_providerCode: {
+              storeId,
               providerCode: snapshot.providerCode,
             },
           },
@@ -398,8 +400,8 @@ export class ForceLogShipmentService {
         ) {
           const shipment = await tx.forceLogShipment.findUniqueOrThrow({
             where: {
-              userId_providerCode: {
-                userId,
+              storeId_providerCode: {
+                storeId,
                 providerCode: snapshot.providerCode,
               },
             },
@@ -412,13 +414,13 @@ export class ForceLogShipmentService {
         }
         const shipment = await tx.forceLogShipment.upsert({
           where: {
-            userId_providerCode: {
-              userId,
+            storeId_providerCode: {
+              storeId,
               providerCode: snapshot.providerCode,
             },
           },
           create: {
-            userId,
+            storeId,
             connectionId: connection?.id,
             dispatchId: dispatch?.id,
             ...snapshot,
@@ -479,7 +481,7 @@ export class ForceLogShipmentService {
     ) {
       await this.customerRisk
         .recordShipmentOutcome({
-          userId,
+          storeId,
           phone: snapshot.recipientPhone,
           name: snapshot.recipientName,
           outcome:

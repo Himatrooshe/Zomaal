@@ -7,7 +7,7 @@ describe('AmeexConnectionService', () => {
   const encryptionKey = Buffer.alloc(32, 8).toString('base64');
   const connectedAt = new Date('2026-09-30T11:30:00.000Z');
   type StoredConnection = {
-    userId: string;
+    storeId: string;
     encryptedApiId: string;
     encryptedApiKey: string;
     connectedAt: Date;

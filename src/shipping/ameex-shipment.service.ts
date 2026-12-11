@@ -22,6 +22,7 @@ import type {
 } from './dto/ameex-shipment-query.dto';
 import { normalizeAmeexStatus, normalizeAmeexStatusCode } from './ameex-status';
 import { CustomerRiskService } from '../customers/customer-risk.service';
+import { courierRangeWhere } from './courier-range';
 
 type ProviderRecord = Record<string, unknown>;
 
@@ -38,7 +39,7 @@ export class AmeexShipmentService {
   ) {}
 
   async persistCreatedParcel(
-    userId: string,
+    storeId: string,
     request: AmeexParcelDto,
     response: unknown,
   ) {
@@ -55,22 +56,22 @@ export class AmeexShipmentService {
         ameex: response,
       });
     }
-    return this.persistSnapshot(userId, code, recordValue ?? {}, {
+    return this.persistSnapshot(storeId, code, recordValue ?? {}, {
       request,
       rawPayload: response,
       created: true,
     });
   }
 
-  async reconcileInfo(userId: string, code: string, response: unknown) {
+  async reconcileInfo(storeId: string, code: string, response: unknown) {
     const recordValue = findParcelRecord(response) ?? record(response);
     if (!recordValue) throw malformed('parcel information');
-    return this.persistSnapshot(userId, code, recordValue, {
+    return this.persistSnapshot(storeId, code, recordValue, {
       rawPayload: response,
     });
   }
 
-  async reconcileTracking(userId: string, code: string, response: unknown) {
+  async reconcileTracking(storeId: string, code: string, response: unknown) {
     const events = trackingRecords(response);
     if (!events.length) {
       const value = findParcelRecord(response) ?? record(response);
@@ -80,9 +81,9 @@ export class AmeexShipmentService {
     const latest = [...events]
       .sort((a, b) => eventDate(a).getTime() - eventDate(b).getTime())
       .at(-1)!;
-    await this.persistSnapshot(userId, code, latest, { rawPayload: response });
+    await this.persistSnapshot(storeId, code, latest, { rawPayload: response });
     for (const event of events)
-      await this.persistEventForUser(userId, code, event);
+      await this.persistEventForUser(storeId, code, event);
     return { reconciled: events.length };
   }
 
@@ -90,14 +91,19 @@ export class AmeexShipmentService {
     const webhookRecord: ProviderRecord = { ...payload };
     const shipments = await this.prisma.ameexShipment.findMany({
       where: { providerCode: payload.CODE },
-      select: { userId: true },
+      select: { storeId: true },
     });
     for (const shipment of shipments) {
-      await this.persistSnapshot(shipment.userId, payload.CODE, webhookRecord, {
-        rawPayload: payload,
-      });
+      await this.persistSnapshot(
+        shipment.storeId,
+        payload.CODE,
+        webhookRecord,
+        {
+          rawPayload: payload,
+        },
+      );
       await this.persistEventForUser(
-        shipment.userId,
+        shipment.storeId,
         payload.CODE,
         webhookRecord,
       );
@@ -105,29 +111,29 @@ export class AmeexShipmentService {
     return { received: true, matchedShipments: shipments.length };
   }
 
-  async refresh(userId: string, code: string) {
-    const credentials = await this.connection.getCredentials(userId);
+  async refresh(storeId: string, code: string) {
+    const credentials = await this.connection.getCredentials(storeId);
     const [info, tracking] = await Promise.all([
       this.client.getParcelInfo(credentials, code),
       this.client.getTracking(credentials, code),
     ]);
-    await this.reconcileInfo(userId, code, info);
-    await this.reconcileTracking(userId, code, tracking);
-    return this.get(userId, code);
+    await this.reconcileInfo(storeId, code, info);
+    await this.reconcileTracking(storeId, code, tracking);
+    return this.get(storeId, code);
   }
 
-  async sync(userId: string, query: AmeexSyncQueryDto) {
+  async sync(storeId: string, query: AmeexSyncQueryDto) {
     const limit = query.limit ?? 20;
-    const credentials = await this.connection.getCredentials(userId);
+    const credentials = await this.connection.getCredentials(storeId);
     const importResult = await this.importRemoteParcels(
-      userId,
+      storeId,
       credentials,
       query.importPageSize ?? 100,
       query.maxImportPages ?? 10,
     );
     const rows = await this.prisma.ameexShipment.findMany({
       where: {
-        userId,
+        storeId,
         normalizedStatus: {
           notIn: [
             ShippingShipmentStatus.DELIVERED,
@@ -158,7 +164,7 @@ export class AmeexShipmentService {
         const massTracking = responsesByCode.get(code);
         if (massTracking !== undefined) {
           try {
-            await this.reconcileTracking(userId, code, massTracking);
+            await this.reconcileTracking(storeId, code, massTracking);
             refreshed += 1;
             continue;
           } catch {
@@ -168,7 +174,7 @@ export class AmeexShipmentService {
         trackingFallbacks += 1;
         try {
           const tracking = await this.client.getTracking(credentials, code);
-          await this.reconcileTracking(userId, code, tracking);
+          await this.reconcileTracking(storeId, code, tracking);
           refreshed += 1;
         } catch (error) {
           failures.push({
@@ -181,7 +187,7 @@ export class AmeexShipmentService {
     const syncedAt = new Date();
     const errorCount = failures.length + importResult.failed;
     await this.connection.updateSyncHealth(
-      userId,
+      storeId,
       syncedAt,
       errorCount ? `${errorCount} Ameex parcel synchronizations failed` : null,
     );
@@ -201,13 +207,14 @@ export class AmeexShipmentService {
     };
   }
 
-  async list(userId: string, query: AmeexShipmentQueryDto) {
+  async list(storeId: string, query: AmeexShipmentQueryDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const search = query.search?.trim();
     const where: Prisma.AmeexShipmentWhereInput = {
-      userId,
+      storeId,
       ...(query.status ? { normalizedStatus: query.status } : {}),
+      ...courierRangeWhere(query),
       ...(search
         ? {
             OR: [
@@ -235,9 +242,9 @@ export class AmeexShipmentService {
     };
   }
 
-  async get(userId: string, code: string) {
+  async get(storeId: string, code: string) {
     const shipment = await this.prisma.ameexShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode: code } },
+      where: { storeId_providerCode: { storeId, providerCode: code } },
       include: { events: { orderBy: { eventAt: 'desc' } } },
     });
     if (!shipment)
@@ -245,8 +252,8 @@ export class AmeexShipmentService {
     return { ...summary(shipment), events: shipment.events.map(eventResponse) };
   }
 
-  async timeline(userId: string, code: string) {
-    const shipment = await this.get(userId, code);
+  async timeline(storeId: string, code: string) {
+    const shipment = await this.get(storeId, code);
     return {
       providerCode: shipment.providerCode,
       providerStatus: shipment.providerStatus,
@@ -257,7 +264,7 @@ export class AmeexShipmentService {
   }
 
   private async persistSnapshot(
-    userId: string,
+    storeId: string,
     code: string,
     value: ProviderRecord,
     options: {
@@ -279,20 +286,20 @@ export class AmeexShipmentService {
     );
     const { shipment, previousStatus, ignored } =
       await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`AMEEX:${userId}:${code}`},0))`;
+        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`AMEEX:${storeId}:${code}`},0))`;
         const connection = await tx.ameexConnection.findUnique({
-          where: { userId },
+          where: { storeId },
           select: { id: true },
         });
         const previous = await tx.ameexShipment.findUnique({
-          where: { userId_providerCode: { userId, providerCode: code } },
+          where: { storeId_providerCode: { storeId, providerCode: code } },
           select: { normalizedStatus: true, providerUpdatedAt: true },
         });
         if (
           staleShipmentStatus(previous, normalizedStatus, providerUpdatedAt)
         ) {
           const shipment = await tx.ameexShipment.findUniqueOrThrow({
-            where: { userId_providerCode: { userId, providerCode: code } },
+            where: { storeId_providerCode: { storeId, providerCode: code } },
           });
           return {
             shipment,
@@ -301,9 +308,9 @@ export class AmeexShipmentService {
           };
         }
         const shipment = await tx.ameexShipment.upsert({
-          where: { userId_providerCode: { userId, providerCode: code } },
+          where: { storeId_providerCode: { storeId, providerCode: code } },
           create: {
-            userId,
+            storeId,
             connectionId: connection?.id,
             providerCode: code,
             providerStatus: status,
@@ -396,7 +403,7 @@ export class AmeexShipmentService {
     ) {
       await this.customerRisk
         .recordShipmentOutcome({
-          userId,
+          storeId,
           phone: shipment.recipientPhone,
           name: shipment.recipientName,
           outcome:
@@ -413,12 +420,12 @@ export class AmeexShipmentService {
   }
 
   private async persistEventForUser(
-    userId: string,
+    storeId: string,
     code: string,
     value: ProviderRecord,
   ) {
     const shipment = await this.prisma.ameexShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode: code } },
+      where: { storeId_providerCode: { storeId, providerCode: code } },
       select: { id: true },
     });
     if (!shipment) return;
@@ -465,7 +472,7 @@ export class AmeexShipmentService {
   }
 
   private async importRemoteParcels(
-    userId: string,
+    storeId: string,
     credentials: Awaited<ReturnType<AmeexConnectionService['getCredentials']>>,
     pageSize: number,
     maxPages: number,
@@ -504,10 +511,10 @@ export class AmeexShipmentService {
         seen.add(code);
         newCodes += 1;
         try {
-          await this.persistSnapshot(userId, code, value, {
+          await this.persistSnapshot(storeId, code, value, {
             rawPayload: value,
           });
-          await this.persistEventForUser(userId, code, value);
+          await this.persistEventForUser(storeId, code, value);
           imported += 1;
         } catch (error) {
           failures.push({

@@ -139,6 +139,8 @@ function orderSearch(
                 'quickLivraisonShipment',
                 'forceLogShipment',
                 'ozoneExpressShipment',
+                'olivraisonShipment',
+                'cathedisShipment',
               ] as const
             ).map((relation) => ({
               [relation]: {

@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { resolveCourierRange } from '../shipping/courier-range';
 import { EcommerceOrderQueryDto } from './dto/ecommerce-order-query.dto';
 
 /** Shared list/export scope so the downloaded rows match the Orders screen. */
@@ -12,6 +13,15 @@ export function orderWhere(
     connection.includeInRevenue = query.includeInRevenue;
 
   const where: Prisma.EcommerceOrderWhereInput = { connection };
+  if (query.connectionId) where.connectionId = query.connectionId;
+  if (query.from || query.to) {
+    // Calendar days in the merchant's timezone, DST-safe.
+    const range = resolveCourierRange(query);
+    where.processedAt = {
+      ...(range.start ? { gte: range.start } : {}),
+      ...(range.end ? { lt: range.end } : {}),
+    };
+  }
   if (query.financialStatus) where.financialStatus = query.financialStatus;
   if (query.fulfillmentStatus)
     where.fulfillmentStatus = query.fulfillmentStatus;

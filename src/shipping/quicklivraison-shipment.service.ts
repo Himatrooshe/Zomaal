@@ -24,6 +24,7 @@ import type { QuickLivraisonShipmentQueryDto } from './dto/quicklivraison-shipme
 import { normalizeQuickLivraisonStatus } from './quicklivraison-status';
 import { EcommerceOrderFinancialService } from '../ecommerce/ecommerce-order-financial.service';
 import { CustomerRiskService } from '../customers/customer-risk.service';
+import { courierRangeWhere } from './courier-range';
 
 type ProviderRecord = Record<string, unknown>;
 
@@ -39,7 +40,7 @@ export class QuickLivraisonShipmentService {
   ) {}
 
   async persistCreatedDelivery(
-    userId: string,
+    storeId: string,
     request: QuickLivraisonDeliveryDto,
     providerResponse: unknown,
   ) {
@@ -49,13 +50,13 @@ export class QuickLivraisonShipmentService {
       'tracking_number',
     );
 
-    return this.persistDeliveries(userId, [
+    return this.persistDeliveries(storeId, [
       { request, providerCode, providerResponse },
     ]);
   }
 
   async persistBulkCreatedDeliveries(
-    userId: string,
+    storeId: string,
     requests: QuickLivraisonDeliveryDto[],
     providerResponse: unknown,
   ) {
@@ -81,12 +82,12 @@ export class QuickLivraisonShipmentService {
       throw malformedResponse('parcels');
     }
 
-    return this.persistDeliveries(userId, deliveries);
+    return this.persistDeliveries(storeId, deliveries);
   }
 
-  async getByProviderCode(userId: string, providerCode: string) {
+  async getByProviderCode(storeId: string, providerCode: string) {
     const shipment = await this.prisma.quickLivraisonShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode } },
+      where: { storeId_providerCode: { storeId, providerCode } },
       include: { events: { orderBy: { eventAt: 'desc' } } },
     });
     if (!shipment) {
@@ -131,13 +132,14 @@ export class QuickLivraisonShipmentService {
     };
   }
 
-  async list(userId: string, query: QuickLivraisonShipmentQueryDto) {
+  async list(storeId: string, query: QuickLivraisonShipmentQueryDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const search = query.search?.trim();
     const where: Prisma.QuickLivraisonShipmentWhereInput = {
-      userId,
+      storeId,
       ...(query.status ? { normalizedStatus: query.status } : {}),
+      ...courierRangeWhere(query),
       ...(search
         ? {
             OR: [
@@ -177,9 +179,9 @@ export class QuickLivraisonShipmentService {
     };
   }
 
-  async getTimeline(userId: string, providerCode: string) {
+  async getTimeline(storeId: string, providerCode: string) {
     const shipment = await this.prisma.quickLivraisonShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode } },
+      where: { storeId_providerCode: { storeId, providerCode } },
       select: {
         providerCode: true,
         providerStatus: true,
@@ -207,7 +209,10 @@ export class QuickLivraisonShipmentService {
     };
   }
 
-  async reconcileProviderDeliveries(userId: string, providerResponse: unknown) {
+  async reconcileProviderDeliveries(
+    storeId: string,
+    providerResponse: unknown,
+  ) {
     const deliveries = providerDeliveryList(providerResponse).map(
       providerDeliverySnapshot,
     );
@@ -219,9 +224,9 @@ export class QuickLivraisonShipmentService {
     }> = [];
 
     const result = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`QUICKLIVRAISON:${userId}`},0))`;
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`QUICKLIVRAISON:${storeId}`},0))`;
       const connection = await tx.quickLivraisonConnection.findUnique({
-        where: { userId },
+        where: { storeId },
         select: { id: true },
       });
       if (!connection) {
@@ -232,7 +237,7 @@ export class QuickLivraisonShipmentService {
 
       const existing = await tx.quickLivraisonShipment.findMany({
         where: {
-          userId,
+          storeId,
           providerCode: { in: deliveries.map((item) => item.providerCode) },
         },
       });
@@ -247,7 +252,7 @@ export class QuickLivraisonShipmentService {
             where: {
               provider: 'QUICKLIVRAISON',
               merchantTracking: { in: references },
-              order: { connection: { store: { userId } } },
+              order: { connection: { storeId } },
             },
             select: {
               id: true,
@@ -297,7 +302,7 @@ export class QuickLivraisonShipmentService {
         if (!current) {
           const created = await tx.quickLivraisonShipment.create({
             data: {
-              userId,
+              storeId,
               connectionId: connection.id,
               dispatchId,
               providerCode: delivery.providerCode,
@@ -433,7 +438,7 @@ export class QuickLivraisonShipmentService {
     for (const outcome of riskOutcomesToRecord) {
       await this.customerRisk
         .recordShipmentOutcome({
-          userId,
+          storeId,
           phone: outcome.phone,
           name: outcome.name,
           outcome: outcome.outcome,
@@ -472,7 +477,7 @@ export class QuickLivraisonShipmentService {
       where: { providerCode: event.providerCode },
       select: {
         id: true,
-        userId: true,
+        storeId: true,
         lastActionAt: true,
         dispatchId: true,
         normalizedStatus: true,
@@ -503,7 +508,7 @@ export class QuickLivraisonShipmentService {
     ].join(':');
 
     const applied = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`QUICKLIVRAISON:${shipment.userId}`},0))`;
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`QUICKLIVRAISON:${shipment.storeId}`},0))`;
       const updateResult = await tx.quickLivraisonShipment.updateMany({
         where: {
           id: shipment.id,
@@ -578,7 +583,7 @@ export class QuickLivraisonShipmentService {
     ) {
       await this.customerRisk
         .recordShipmentOutcome({
-          userId: shipment.userId,
+          storeId: shipment.storeId,
           phone: event.recipientPhone ?? shipment.recipientPhone,
           name: event.recipientName ?? shipment.recipientName,
           outcome:
@@ -628,7 +633,7 @@ export class QuickLivraisonShipmentService {
   }
 
   private persistDeliveries(
-    userId: string,
+    storeId: string,
     deliveries: Array<{
       request: QuickLivraisonDeliveryDto;
       providerCode: string;
@@ -637,7 +642,7 @@ export class QuickLivraisonShipmentService {
   ) {
     return this.prisma.$transaction(async (tx) => {
       const connection = await tx.quickLivraisonConnection.findUnique({
-        where: { userId },
+        where: { storeId },
         select: { id: true },
       });
       const references = deliveries
@@ -648,7 +653,7 @@ export class QuickLivraisonShipmentService {
             where: {
               provider: 'QUICKLIVRAISON',
               merchantTracking: { in: references },
-              order: { connection: { store: { userId } } },
+              order: { connection: { storeId } },
             },
             select: { id: true, merchantTracking: true },
           })
@@ -682,13 +687,13 @@ export class QuickLivraisonShipmentService {
         };
         const shipment = await tx.quickLivraisonShipment.upsert({
           where: {
-            userId_providerCode: {
-              userId,
+            storeId_providerCode: {
+              storeId,
               providerCode: delivery.providerCode,
             },
           },
           create: {
-            userId,
+            storeId,
             providerCode: delivery.providerCode,
             ...data,
           },

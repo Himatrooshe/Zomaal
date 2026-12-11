@@ -262,8 +262,9 @@ export class ExpensesController {
   @RequirePermission(PERMISSIONS.EXPENSES_VIEW)
   @ApiOperation({
     summary: 'Monthly totals (Expenses line chart)',
+    deprecated: true,
     description:
-      'Monthly recorded expenses, tracked daily ad spend and courier ledger costs in the supplied phone timezone. Ad spend retains provider calendar dates. Missing exchange rates are reported separately.',
+      'Deprecated: the Expenses overview tab that showed this chart was removed; the breakdown screen uses /expenses/summary. Kept for older app versions. Monthly recorded expenses, tracked daily ad spend and courier ledger costs in the supplied phone timezone. Ad spend retains provider calendar dates. Missing exchange rates are reported separately.',
   })
   @ApiOkResponse({ type: ExpenseTrendResponseDto })
   trend(

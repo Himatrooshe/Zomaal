@@ -70,7 +70,7 @@ export class PurchasesController {
   constructor(private readonly purchases: PurchasesService) {}
 
   @Get()
-  @RequirePermission(PERMISSIONS.SHOP_VIEW)
+  @RequirePermission(PERMISSIONS.PURCHASES_VIEW)
   @ApiOperation({
     summary:
       'Purchases List: totals + one row per product (All / Manual / From Shop)',
@@ -87,7 +87,7 @@ export class PurchasesController {
 
   // Declared before :key so "product-options" is never read as a group key.
   @Get('product-options')
-  @RequirePermission(PERMISSIONS.SHOP_PURCHASE, PERMISSIONS.PRODUCTS_VIEW)
+  @RequirePermission(PERMISSIONS.PURCHASES_MANAGE, PERMISSIONS.PRODUCTS_VIEW)
   @ApiOperation({
     summary:
       'Add Purchase → Select Product: your products and packaging (not the Zomaal Shop catalog)',
@@ -107,7 +107,7 @@ export class PurchasesController {
   }
 
   @Get('groups/:key')
-  @RequirePermission(PERMISSIONS.SHOP_VIEW)
+  @RequirePermission(PERMISSIONS.PURCHASES_VIEW)
   @ApiOperation({
     summary:
       'Purchases Details: product card + history (date, qty, box price, total, supplier and invoice)',
@@ -121,7 +121,7 @@ export class PurchasesController {
   }
 
   @Post()
-  @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
+  @RequirePermission(PERMISSIONS.PURCHASES_MANAGE)
   @ApiOperation({
     summary: 'Add Purchase (manual / personal / outside the Zomaal Shop)',
     description:
@@ -138,7 +138,7 @@ export class PurchasesController {
   }
 
   @Patch(':id')
-  @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
+  @RequirePermission(PERMISSIONS.PURCHASES_MANAGE)
   @ApiOperation({
     summary: 'Edit a manual purchase (From Shop entries are read-only)',
     description:
@@ -158,7 +158,7 @@ export class PurchasesController {
   }
 
   @Delete(':id')
-  @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
+  @RequirePermission(PERMISSIONS.PURCHASES_MANAGE)
   @ApiOperation({
     summary: 'Delete a manual purchase',
     description:

@@ -20,7 +20,7 @@ export class OzoneExpressConnectionService {
     private readonly ozoneExpressClient: OzoneExpressClient,
   ) {}
 
-  async connect(userId: string, payload: ConnectOzoneExpressDto) {
+  async connect(storeId: string, payload: ConnectOzoneExpressDto) {
     const credentials: OzoneExpressCredentials = {
       customerId: payload.customerId.trim(),
       apiKey: payload.apiKey.trim(),
@@ -29,9 +29,9 @@ export class OzoneExpressConnectionService {
     await this.ozoneExpressClient.checkConnection(credentials);
 
     const connection = await this.prisma.ozoneExpressConnection.upsert({
-      where: { userId },
+      where: { storeId },
       create: {
-        userId,
+        storeId,
         encryptedCustomerId: this.encrypt(credentials.customerId),
         encryptedApiKey: this.encrypt(credentials.apiKey),
       },
@@ -45,9 +45,9 @@ export class OzoneExpressConnectionService {
     return this.toStatus(connection.connectedAt);
   }
 
-  async getStatus(userId: string) {
+  async getStatus(storeId: string) {
     const connection = await this.prisma.ozoneExpressConnection.findUnique({
-      where: { userId },
+      where: { storeId },
       select: {
         connectedAt: true,
         lastSyncedAt: true,
@@ -71,8 +71,8 @@ export class OzoneExpressConnectionService {
     };
   }
 
-  async disconnect(userId: string) {
-    await this.prisma.ozoneExpressConnection.deleteMany({ where: { userId } });
+  async disconnect(storeId: string) {
+    await this.prisma.ozoneExpressConnection.deleteMany({ where: { storeId } });
 
     return {
       connected: false,
@@ -82,9 +82,9 @@ export class OzoneExpressConnectionService {
     };
   }
 
-  async getCredentials(userId: string): Promise<OzoneExpressCredentials> {
+  async getCredentials(storeId: string): Promise<OzoneExpressCredentials> {
     const connection = await this.prisma.ozoneExpressConnection.findUnique({
-      where: { userId },
+      where: { storeId },
       select: { encryptedCustomerId: true, encryptedApiKey: true },
     });
 
@@ -101,12 +101,12 @@ export class OzoneExpressConnectionService {
   }
 
   async updateSyncHealth(
-    userId: string,
+    storeId: string,
     lastSyncedAt: Date | null,
     lastSyncError: string | null,
   ) {
     await this.prisma.ozoneExpressConnection.updateMany({
-      where: { userId },
+      where: { storeId },
       data: {
         ...(lastSyncedAt ? { lastSyncedAt } : {}),
         lastSyncError,

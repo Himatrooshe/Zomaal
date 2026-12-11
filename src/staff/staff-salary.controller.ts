@@ -72,6 +72,9 @@ export class StaffSalaryController {
   @Get('salary/trend')
   @ApiOperation({
     summary: 'Monthly payout totals across all staff (Salary bar chart)',
+    deprecated: true,
+    description:
+      'Deprecated: the salary breakdown chart was removed from the Staff Salary overview. Kept for older app versions.',
   })
   @ApiOkResponse({ type: MonthlyTrendResponseDto })
   trend(
@@ -85,6 +88,8 @@ export class StaffSalaryController {
   @ApiOperation({
     summary:
       'List salary payments across all staff (All / Paid / Pending / Overdue filters)',
+    description:
+      '`counts` gives the number for each filter tag regardless of the selected status.',
   })
   @ApiOkResponse({ type: SalaryPaymentListResponseDto })
   listStorePayments(

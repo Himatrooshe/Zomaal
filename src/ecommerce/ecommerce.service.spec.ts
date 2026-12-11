@@ -109,6 +109,7 @@ describe('EcommerceService', () => {
         update: jest.fn().mockResolvedValue({}),
       },
       $queryRaw: jest.fn().mockResolvedValue([]),
+      blacklistedOrder: { findUnique: jest.fn().mockResolvedValue(null) },
       ecommerceOrderDispatch: {
         create: jest.fn().mockResolvedValue({}),
         update: jest.fn().mockResolvedValue({ status: 'DISPATCHED' }),
@@ -162,7 +163,7 @@ describe('EcommerceService', () => {
       shipping as any,
       orderStock as any,
       {} as any,
-      {} as any,
+      { ensureBlacklistFlag: jest.fn().mockResolvedValue(undefined) } as any,
       {
         require: jest.fn(),
         requireOwner: jest.fn(),
@@ -184,8 +185,9 @@ describe('EcommerceService', () => {
       options: { destinationDistrictId: 123, allowOpen: true },
     });
 
+    // Courier accounts belong to the store, not the signed-in user.
     expect(shipping.createQuickLivraisonDelivery).toHaveBeenCalledWith(
-      'user-id',
+      'store-id',
       expect.objectContaining({
         district_id: 123,
         name: 'Sara Amrani',

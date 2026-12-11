@@ -3,7 +3,6 @@ import { ShippingShipmentStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsEnum,
-  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -11,6 +10,11 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import {
+  CourierDateRangeQueryDto,
+  CourierOverviewQueryDto,
+  CourierOverviewResponseDto,
+} from './courier-range.dto';
 
 export enum ShippingProvider {
   SENDIT = 'sendit',
@@ -18,9 +22,11 @@ export enum ShippingProvider {
   FORCELOG = 'forcelog',
   OZONEEXPRESS = 'ozoneexpress',
   AMEEX = 'ameex',
+  OLIVRAISON = 'olivraison',
+  CATHEDIS = 'cathedis',
 }
 
-export class SharedShipmentQueryDto {
+export class SharedShipmentQueryDto extends CourierDateRangeQueryDto {
   @ApiPropertyOptional({ maxLength: 100 })
   @IsOptional()
   @IsString()
@@ -48,14 +54,7 @@ export class SharedShipmentQueryDto {
   limit?: number;
 }
 
-export class SharedOverviewQueryDto {
-  @ApiPropertyOptional({ enum: [7, 30, 90], default: 7 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @IsIn([7, 30, 90])
-  days?: 7 | 30 | 90;
-}
+export class SharedOverviewQueryDto extends CourierOverviewQueryDto {}
 
 export class SharedSyncQueryDto {
   @ApiPropertyOptional({
@@ -208,19 +207,6 @@ export class SharedSyncResultDto {
   providerDetails: Record<string, unknown>;
 }
 
-export class SharedOverviewResponseDto {
+export class SharedOverviewResponseDto extends CourierOverviewResponseDto {
   @ApiProperty({ enum: ShippingProvider }) provider: ShippingProvider;
-  @ApiProperty({ type: 'object', additionalProperties: true })
-  period: Record<string, unknown>;
-  @ApiProperty({ type: 'object', additionalProperties: true })
-  metrics: Record<string, unknown>;
-  @ApiProperty({ type: 'array', items: { type: 'object' } })
-  statusBreakdown: unknown[];
-  @ApiProperty({ type: 'array', items: { type: 'object' } })
-  performance: unknown[];
-  @ApiProperty({ type: 'array', items: { type: 'object' } })
-  topCities: unknown[];
-  @ApiPropertyOptional({ nullable: true }) dataUpdatedAt: string | null;
-  @ApiProperty({ type: 'object', additionalProperties: true })
-  sync: Record<string, unknown>;
 }

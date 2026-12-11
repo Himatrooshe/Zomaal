@@ -1,4 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { CathedisService } from './cathedis.service';
+import { buildCourierOverview } from './courier-range';
+import {
+  NewCourierShipmentsService,
+  type NewCourier,
+} from './new-courier-shipments.service';
+import { OlivraisonService } from './olivraison.service';
 import type { ShippingShipmentStatus } from '@prisma/client';
 import { AmeexConnectionService } from './ameex-connection.service';
 import { AmeexOverviewService } from './ameex-overview.service';
@@ -46,11 +54,24 @@ export class ShippingProviderService {
     private readonly ameexConnection: AmeexConnectionService,
     private readonly ameexShipments: AmeexShipmentService,
     private readonly ameexOverview: AmeexOverviewService,
+    private readonly newShipments: NewCourierShipmentsService,
+    private readonly olivraison: OlivraisonService,
+    private readonly cathedis: CathedisService,
+    private readonly prisma: PrismaService,
   ) {}
 
-  async connection(userId: string, provider: ShippingProvider) {
+  private newCourierStatus(courier: NewCourier, storeId: string) {
+    return courier === 'olivraison'
+      ? this.olivraison.getStatus(storeId)
+      : this.cathedis.getStatus(storeId);
+  }
+
+  async connection(storeId: string, provider: ShippingProvider) {
+    const courier = newCourier(provider);
     const raw = asValue(
-      await this.connectionService(provider).getStatus(userId),
+      courier
+        ? await this.newCourierStatus(courier, storeId)
+        : await this.connectionService(provider).getStatus(storeId),
     );
     return {
       provider,
@@ -71,12 +92,15 @@ export class ShippingProviderService {
   }
 
   async list(
-    userId: string,
+    storeId: string,
     provider: ShippingProvider,
     query: SharedShipmentQueryDto,
   ) {
+    const courier = newCourier(provider);
     const raw = asValue(
-      await this.shipmentService(provider).list(userId, query),
+      courier
+        ? await this.newShipments.list(courier, storeId, query)
+        : await this.shipmentService(provider).list(storeId, query),
     );
     const rows = Array.isArray(raw.data) ? raw.data : [];
     return {
@@ -85,82 +109,112 @@ export class ShippingProviderService {
     };
   }
 
-  async detail(userId: string, provider: ShippingProvider, code: string) {
+  async detail(storeId: string, provider: ShippingProvider, code: string) {
+    const courier = newCourier(provider);
+    if (courier) {
+      return normalizeShipment(
+        provider,
+        asValue(await this.newShipments.detail(courier, storeId, code)),
+        true,
+      );
+    }
     const service = this.shipmentService(provider);
     const raw = asValue(
       provider === ShippingProvider.AMEEX
-        ? await (service as AmeexShipmentService).get(userId, code)
+        ? await (service as AmeexShipmentService).get(storeId, code)
         : await (
             service as
               | SenditShipmentService
               | QuickLivraisonShipmentService
               | ForceLogShipmentService
               | OzoneExpressShipmentService
-          ).getByProviderCode(userId, code),
+          ).getByProviderCode(storeId, code),
     );
     return normalizeShipment(provider, raw, true);
   }
 
-  async timeline(userId: string, provider: ShippingProvider, code: string) {
+  async timeline(storeId: string, provider: ShippingProvider, code: string) {
+    const courier = newCourier(provider);
+    if (courier) {
+      return normalizeTimeline(
+        provider,
+        asValue(await this.newShipments.timeline(courier, storeId, code)),
+      );
+    }
     const service = this.shipmentService(provider);
     const raw = asValue(
       provider === ShippingProvider.AMEEX
-        ? await (service as AmeexShipmentService).timeline(userId, code)
+        ? await (service as AmeexShipmentService).timeline(storeId, code)
         : await (
             service as
               | SenditShipmentService
               | QuickLivraisonShipmentService
               | ForceLogShipmentService
               | OzoneExpressShipmentService
-          ).getTimeline(userId, code),
+          ).getTimeline(storeId, code),
     );
     return normalizeTimeline(provider, raw);
   }
 
   async sync(
-    userId: string,
+    storeId: string,
     provider: ShippingProvider,
     query: SharedSyncQueryDto,
   ) {
     let result: unknown;
     switch (provider) {
       case ShippingProvider.SENDIT:
-        result = await this.senditSync.sync(userId, {
+        result = await this.senditSync.sync(storeId, {
           startPage: query.startPage,
           maxPages: query.maxPages,
         });
         break;
       case ShippingProvider.QUICKLIVRAISON:
-        result = await this.quickSync.sync(userId);
+        result = await this.quickSync.sync(storeId);
         break;
       case ShippingProvider.FORCELOG:
-        result = await this.forceLogShipments.sync(userId, {
+        result = await this.forceLogShipments.sync(storeId, {
           limit: query.limit,
         });
         break;
       case ShippingProvider.OZONEEXPRESS:
-        result = await this.ozoneShipments.sync(userId, {
+        result = await this.ozoneShipments.sync(storeId, {
           limit: query.limit,
         });
         break;
       case ShippingProvider.AMEEX:
-        result = await this.ameexShipments.sync(userId, {
+        result = await this.ameexShipments.sync(storeId, {
           limit: query.limit,
           importPageSize: query.importPageSize,
           maxImportPages: query.maxImportPages,
         });
+        break;
+      case ShippingProvider.OLIVRAISON:
+        result = await this.olivraison.sync(storeId, query.limit);
+        break;
+      case ShippingProvider.CATHEDIS:
+        result = await this.cathedis.sync(storeId);
         break;
     }
     return normalizeSync(provider, asValue(result));
   }
 
   async overview(
-    userId: string,
+    storeId: string,
     provider: ShippingProvider,
     query: SharedOverviewQueryDto,
   ) {
+    const courier = newCourier(provider);
     const raw = asValue(
-      await this.overviewService(provider).getOverview(userId, query),
+      courier
+        ? await buildCourierOverview(
+            courier === 'olivraison'
+              ? this.prisma.olivraisonShipment
+              : this.prisma.cathedisShipment,
+            storeId,
+            query,
+          )
+        : await this.overviewService(provider).getOverview(storeId, query),
     );
     return { provider, ...raw };
   }
@@ -177,6 +231,8 @@ export class ShippingProviderService {
         return this.ozoneConnection;
       case ShippingProvider.AMEEX:
         return this.ameexConnection;
+      default:
+        throw new NotFoundException(`Unsupported provider '${provider}'`);
     }
   }
 
@@ -192,6 +248,8 @@ export class ShippingProviderService {
         return this.ozoneShipments;
       case ShippingProvider.AMEEX:
         return this.ameexShipments;
+      default:
+        throw new NotFoundException(`Unsupported provider '${provider}'`);
     }
   }
 
@@ -207,6 +265,8 @@ export class ShippingProviderService {
         return this.ozoneOverview;
       case ShippingProvider.AMEEX:
         return this.ameexOverview;
+      default:
+        throw new NotFoundException(`Unsupported provider '${provider}'`);
     }
   }
 }
@@ -432,3 +492,11 @@ const SYNC_COMMON_KEYS = [
   'importFailures',
   'nextPage',
 ] as const;
+
+function newCourier(provider: ShippingProvider): NewCourier | null {
+  return provider === ShippingProvider.OLIVRAISON
+    ? 'olivraison'
+    : provider === ShippingProvider.CATHEDIS
+      ? 'cathedis'
+      : null;
+}

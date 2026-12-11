@@ -2,7 +2,9 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ShippingShipmentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ForceLogConnectionService } from './forcelog-connection.service';
@@ -10,6 +12,8 @@ import { OzoneExpressConnectionService } from './ozoneexpress-connection.service
 import { QuickLivraisonConnectionService } from './quicklivraison-connection.service';
 import { SenditConnectionService } from './sendit-connection.service';
 import { AmeexConnectionService } from './ameex-connection.service';
+import { CathedisService } from './cathedis.service';
+import { OlivraisonService } from './olivraison.service';
 import type {
   ShippingAuthFieldDto,
   ShippingCompanyCode,
@@ -18,29 +22,14 @@ import type {
 import type { ShippingIntegrationQueryDto } from './dto/shipping-integration-query.dto';
 import type { CreateShippingCourierSuggestionDto } from './dto/shipping-courier-suggestion.dto';
 
-type CountryDefinition = {
-  code: string;
-  name: string;
-  status: 'available' | 'coming_soon';
-};
-
 type CompanyDefinition = {
   code: ShippingCompanyCode;
-  countryCode: string;
   name: string;
   description: string;
   logoUrl: string | null;
   instructions: string;
   authFields: ShippingAuthFieldDto[];
 };
-
-const COUNTRIES: CountryDefinition[] = [
-  { code: 'MA', name: 'Morocco', status: 'available' },
-  { code: 'DZ', name: 'Algeria', status: 'coming_soon' },
-  { code: 'TN', name: 'Tunisia', status: 'coming_soon' },
-  { code: 'LY', name: 'Libya', status: 'coming_soon' },
-  { code: 'EG', name: 'Egypt', status: 'coming_soon' },
-];
 
 const secureField = (
   key: string,
@@ -68,10 +57,9 @@ const textField = (
   sensitive: false,
 });
 
-const COMPANIES: CompanyDefinition[] = [
+const COMPANY_DEFINITIONS: CompanyDefinition[] = [
   {
     code: 'sendit',
-    countryCode: 'MA',
     name: 'Sendit',
     description: 'Moroccan delivery and COD service',
     logoUrl: null,
@@ -83,7 +71,6 @@ const COMPANIES: CompanyDefinition[] = [
   },
   {
     code: 'quicklivraison',
-    countryCode: 'MA',
     name: 'QuickLivraison',
     description: 'Moroccan delivery and fulfillment service',
     logoUrl: null,
@@ -92,7 +79,6 @@ const COMPANIES: CompanyDefinition[] = [
   },
   {
     code: 'forcelog',
-    countryCode: 'MA',
     name: 'ForceLog',
     description: 'Moroccan delivery and COD service',
     logoUrl: null,
@@ -101,7 +87,6 @@ const COMPANIES: CompanyDefinition[] = [
   },
   {
     code: 'ozoneexpress',
-    countryCode: 'MA',
     name: 'OzoneExpress',
     description: 'Moroccan parcel delivery service',
     logoUrl: null,
@@ -113,7 +98,6 @@ const COMPANIES: CompanyDefinition[] = [
   },
   {
     code: 'ameex',
-    countryCode: 'MA',
     name: 'Ameex',
     description: 'Moroccan parcel delivery and COD service',
     logoUrl: null,
@@ -123,7 +107,52 @@ const COMPANIES: CompanyDefinition[] = [
       secureField('apiKey', 'API key', 'Enter your API key'),
     ],
   },
+  {
+    code: 'olivraison',
+    name: 'Olivraison',
+    description: 'Moroccan e-commerce delivery and COD service',
+    logoUrl: null,
+    instructions:
+      'Enter the API key and secret key from your Olivraison partner account. After connecting, paste the webhook URL shown on the connection into your Olivraison dashboard to receive live status updates.',
+    authFields: [
+      textField('apiKey', 'API key', 'Enter your API key'),
+      secureField('secretKey', 'Secret key', 'Enter your secret key'),
+    ],
+  },
+  {
+    code: 'cathedis',
+    name: 'Cathedis',
+    description: 'Moroccan delivery and COD service',
+    logoUrl: null,
+    instructions:
+      'Enter the username and password of your Cathedis account. Ask Cathedis to enable API access on the account if the connection is refused.',
+    authFields: [
+      textField('username', 'Username', 'Enter your Cathedis username'),
+      secureField('password', 'Password', 'Enter your Cathedis password'),
+    ],
+  },
 ];
+
+// Display order from the product doc; QuickLivraison is not in the doc's
+// list but stays supported for stores that already use it.
+const DISPLAY_ORDER: ShippingCompanyCode[] = [
+  'ameex',
+  'sendit',
+  'olivraison',
+  'ozoneexpress',
+  'cathedis',
+  'forcelog',
+  'quicklivraison',
+];
+/** Couriers that need their flag set to `true` before stores can connect. */
+const GATED_COMPANIES: Partial<Record<ShippingCompanyCode, string>> = {
+  olivraison: 'OLIVRAISON_ENABLED',
+  cathedis: 'CATHEDIS_ENABLED',
+};
+
+const COMPANIES = DISPLAY_ORDER.map(
+  (code) => COMPANY_DEFINITIONS.find((company) => company.code === code)!,
+);
 
 const RESOLVED_STATUSES = [
   ShippingShipmentStatus.DELIVERED,
@@ -152,60 +181,64 @@ export class ShippingIntegrationsService {
     private readonly forceLogConnection: ForceLogConnectionService,
     private readonly ozoneExpressConnection: OzoneExpressConnectionService,
     private readonly ameexConnection: AmeexConnectionService,
+    private readonly olivraison: OlivraisonService,
+    private readonly cathedis: CathedisService,
     private readonly prisma: PrismaService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
-  async list(userId: string, query: ShippingIntegrationQueryDto = {}) {
+  /**
+   * Olivraison and Cathedis stay hidden from the connect list, and new
+   * connections are refused, until each has passed a real-account test and
+   * its flag is turned on. A store already connected still sees it.
+   */
+  private isOffered(code: ShippingCompanyCode): boolean {
+    const flag = GATED_COMPANIES[code];
+    return !flag || this.config?.get<string>(flag) === 'true';
+  }
+
+  async list(storeId: string, query: ShippingIntegrationQueryDto = {}) {
     const [statuses, metrics] = await Promise.all([
       Promise.all(
         COMPANIES.map(
           async (company) =>
-            [company.code, await this.getStatus(company.code, userId)] as const,
+            [
+              company.code,
+              await this.getStatus(company.code, storeId),
+            ] as const,
         ),
       ),
-      this.getCompanyMetrics(userId),
+      this.getCompanyMetrics(storeId),
     ]);
     const statusByCode = new Map(statuses);
     const search = query.search?.trim().toLocaleLowerCase();
-    const countries = COUNTRIES.filter(
-      (country) => !query.country || country.code === query.country,
-    ).map((country) => {
-      const definitions = COMPANIES.filter((company) => {
-        if (company.countryCode !== country.code) return false;
-        const status = statusByCode.get(company.code);
-        if (
-          query.connected !== undefined &&
-          status?.connected !== query.connected
-        ) {
-          return false;
-        }
-        return (
-          !search ||
-          company.name.toLocaleLowerCase().includes(search) ||
-          company.description.toLocaleLowerCase().includes(search)
-        );
-      });
-      const companies = definitions.map((company) => {
-        const status = statusByCode.get(company.code)!;
-        const companyMetrics = metrics.get(company.code)!;
-        return {
-          code: company.code,
-          name: company.name,
-          description: company.description,
-          logoUrl: company.logoUrl,
-          status: 'available' as const,
-          connected: status.connected,
-          connectedAt: status.connectedAt,
-          instructions: company.instructions,
-          authFields: company.authFields,
-          ...companyMetrics,
-        };
-      });
-
+    const companies = COMPANIES.filter((company) => {
+      const status = statusByCode.get(company.code);
+      if (!this.isOffered(company.code) && !status?.connected) return false;
+      if (
+        query.connected !== undefined &&
+        status?.connected !== query.connected
+      ) {
+        return false;
+      }
+      return (
+        !search ||
+        company.name.toLocaleLowerCase().includes(search) ||
+        company.description.toLocaleLowerCase().includes(search)
+      );
+    }).map((company) => {
+      const status = statusByCode.get(company.code)!;
       return {
-        ...country,
-        availableCompanyCount: companies.length,
-        companies,
+        code: company.code,
+        name: company.name,
+        description: company.description,
+        logoUrl: company.logoUrl,
+        status: 'available' as const,
+        connected: status.connected,
+        connectedAt: status.connectedAt,
+        instructions: company.instructions,
+        authFields: company.authFields,
+        ...metrics.get(company.code)!,
       };
     });
 
@@ -220,7 +253,7 @@ export class ShippingIntegrationsService {
           [...metrics.values()].map((item) => item.activeShipments),
         ),
       },
-      countries,
+      companies,
     };
   }
 
@@ -250,11 +283,20 @@ export class ShippingIntegrationsService {
   }
 
   async connect(
-    userId: string,
+    storeId: string,
     companyCode: string,
     credentials: ShippingIntegrationCredentialsDto,
+    userId: string,
   ) {
     const company = this.getCompany(companyCode);
+    if (!this.isOffered(company.code)) {
+      throw new NotFoundException({
+        statusCode: 404,
+        error: 'Not Found',
+        reason: 'COURIER_NOT_AVAILABLE',
+        message: `${company.name} is not available yet`,
+      });
+    }
     const requiredFields = company.authFields.map((field) => field.key);
     this.assertCredentialFields(company.code, credentials, requiredFields);
 
@@ -266,31 +308,43 @@ export class ShippingIntegrationsService {
 
     switch (company.code) {
       case 'sendit':
-        status = await this.senditConnection.connect(userId, {
+        status = await this.senditConnection.connect(storeId, {
           public_key: credentials.public_key!,
           secret_key: credentials.secret_key!,
         });
         break;
       case 'quicklivraison':
-        status = await this.quickLivraisonConnection.connect(userId, {
+        status = await this.quickLivraisonConnection.connect(storeId, {
           apiKey: credentials.apiKey!,
         });
         break;
       case 'forcelog':
-        status = await this.forceLogConnection.connect(userId, {
+        status = await this.forceLogConnection.connect(storeId, {
           apiKey: credentials.apiKey!,
         });
         break;
       case 'ozoneexpress':
-        status = await this.ozoneExpressConnection.connect(userId, {
+        status = await this.ozoneExpressConnection.connect(storeId, {
           customerId: credentials.customerId!,
           apiKey: credentials.apiKey!,
         });
         break;
       case 'ameex':
-        status = await this.ameexConnection.connect(userId, {
+        status = await this.ameexConnection.connect(storeId, {
           apiId: credentials.apiId!,
           apiKey: credentials.apiKey!,
+        });
+        break;
+      case 'olivraison':
+        status = await this.olivraison.connect(storeId, userId, {
+          apiKey: credentials.apiKey!,
+          secretKey: credentials.secretKey!,
+        });
+        break;
+      case 'cathedis':
+        status = await this.cathedis.connect(storeId, userId, {
+          username: credentials.username!,
+          password: credentials.password!,
         });
         break;
     }
@@ -298,7 +352,7 @@ export class ShippingIntegrationsService {
     return this.normalizeStatus(company.code, status);
   }
 
-  async disconnect(userId: string, companyCode: string) {
+  async disconnect(storeId: string, companyCode: string) {
     const company = this.getCompany(companyCode);
     let status: {
       connected: boolean;
@@ -308,19 +362,25 @@ export class ShippingIntegrationsService {
 
     switch (company.code) {
       case 'sendit':
-        status = await this.senditConnection.disconnect(userId);
+        status = await this.senditConnection.disconnect(storeId);
         break;
       case 'quicklivraison':
-        status = await this.quickLivraisonConnection.disconnect(userId);
+        status = await this.quickLivraisonConnection.disconnect(storeId);
         break;
       case 'forcelog':
-        status = await this.forceLogConnection.disconnect(userId);
+        status = await this.forceLogConnection.disconnect(storeId);
         break;
       case 'ozoneexpress':
-        status = await this.ozoneExpressConnection.disconnect(userId);
+        status = await this.ozoneExpressConnection.disconnect(storeId);
         break;
       case 'ameex':
-        status = await this.ameexConnection.disconnect(userId);
+        status = await this.ameexConnection.disconnect(storeId);
+        break;
+      case 'olivraison':
+        status = await this.olivraison.disconnect(storeId);
+        break;
+      case 'cathedis':
+        status = await this.cathedis.disconnect(storeId);
         break;
     }
 
@@ -339,18 +399,22 @@ export class ShippingIntegrationsService {
     return company;
   }
 
-  private getStatus(companyCode: ShippingCompanyCode, userId: string) {
+  private getStatus(companyCode: ShippingCompanyCode, storeId: string) {
     switch (companyCode) {
       case 'sendit':
-        return this.senditConnection.getStatus(userId);
+        return this.senditConnection.getStatus(storeId);
       case 'quicklivraison':
-        return this.quickLivraisonConnection.getStatus(userId);
+        return this.quickLivraisonConnection.getStatus(storeId);
       case 'forcelog':
-        return this.forceLogConnection.getStatus(userId);
+        return this.forceLogConnection.getStatus(storeId);
       case 'ozoneexpress':
-        return this.ozoneExpressConnection.getStatus(userId);
+        return this.ozoneExpressConnection.getStatus(storeId);
       case 'ameex':
-        return this.ameexConnection.getStatus(userId);
+        return this.ameexConnection.getStatus(storeId);
+      case 'olivraison':
+        return this.olivraison.getStatus(storeId);
+      case 'cathedis':
+        return this.cathedis.getStatus(storeId);
     }
   }
 
@@ -393,89 +457,49 @@ export class ShippingIntegrationsService {
     };
   }
 
-  private async getCompanyMetrics(userId: string) {
-    const [
-      senditGroups,
-      quickGroups,
-      forceLogGroups,
-      ozoneGroups,
-      ameexGroups,
-      latestSendit,
-      latestQuick,
-      latestForceLog,
-      latestOzone,
-      latestAmeex,
-    ] = await Promise.all([
-      this.prisma.senditShipment.groupBy({
-        by: ['normalizedStatus'],
-        where: { userId },
-        _count: { _all: true },
+  private async getCompanyMetrics(storeId: string) {
+    const delegates: Record<ShippingCompanyCode, MetricsDelegate> = {
+      sendit: this.prisma.senditShipment,
+      quicklivraison: this.prisma.quickLivraisonShipment,
+      forcelog: this.prisma.forceLogShipment,
+      ozoneexpress: this.prisma.ozoneExpressShipment,
+      ameex: this.prisma.ameexShipment,
+      olivraison: this.prisma.olivraisonShipment,
+      cathedis: this.prisma.cathedisShipment,
+    };
+    const entries = await Promise.all(
+      COMPANIES.map(async ({ code }) => {
+        const delegate = delegates[code];
+        const [groups, latest] = await Promise.all([
+          delegate.groupBy({
+            by: ['normalizedStatus'],
+            where: { storeId },
+            _count: { _all: true },
+          }) as Promise<StatusGroup[]>,
+          delegate.findFirst({
+            where: { storeId },
+            orderBy: { updatedAt: 'desc' },
+            select: { updatedAt: true },
+          }) as Promise<{ updatedAt: Date } | null>,
+        ]);
+        return [
+          code,
+          trackedMetrics(groups, latest?.updatedAt ?? null),
+        ] as const;
       }),
-      this.prisma.quickLivraisonShipment.groupBy({
-        by: ['normalizedStatus'],
-        where: { userId },
-        _count: { _all: true },
-      }),
-      this.prisma.forceLogShipment.groupBy({
-        by: ['normalizedStatus'],
-        where: { userId },
-        _count: { _all: true },
-      }),
-      this.prisma.ozoneExpressShipment.groupBy({
-        by: ['normalizedStatus'],
-        where: { userId },
-        _count: { _all: true },
-      }),
-      this.prisma.ameexShipment.groupBy({
-        by: ['normalizedStatus'],
-        where: { userId },
-        _count: { _all: true },
-      }),
-      this.prisma.senditShipment.findFirst({
-        where: { userId },
-        orderBy: { updatedAt: 'desc' },
-        select: { updatedAt: true },
-      }),
-      this.prisma.quickLivraisonShipment.findFirst({
-        where: { userId },
-        orderBy: { updatedAt: 'desc' },
-        select: { updatedAt: true },
-      }),
-      this.prisma.forceLogShipment.findFirst({
-        where: { userId },
-        orderBy: { updatedAt: 'desc' },
-        select: { updatedAt: true },
-      }),
-      this.prisma.ozoneExpressShipment.findFirst({
-        where: { userId },
-        orderBy: { updatedAt: 'desc' },
-        select: { updatedAt: true },
-      }),
-      this.prisma.ameexShipment.findFirst({
-        where: { userId },
-        orderBy: { updatedAt: 'desc' },
-        select: { updatedAt: true },
-      }),
-    ]);
-
-    return new Map<ShippingCompanyCode, CompanyMetrics>([
-      ['sendit', trackedMetrics(senditGroups, latestSendit?.updatedAt ?? null)],
-      [
-        'quicklivraison',
-        trackedMetrics(quickGroups, latestQuick?.updatedAt ?? null),
-      ],
-      [
-        'forcelog',
-        trackedMetrics(forceLogGroups, latestForceLog?.updatedAt ?? null),
-      ],
-      [
-        'ozoneexpress',
-        trackedMetrics(ozoneGroups, latestOzone?.updatedAt ?? null),
-      ],
-      ['ameex', trackedMetrics(ameexGroups, latestAmeex?.updatedAt ?? null)],
-    ]);
+    );
+    return new Map<ShippingCompanyCode, CompanyMetrics>(entries);
   }
 }
+
+type StatusGroup = {
+  normalizedStatus: ShippingShipmentStatus;
+  _count: { _all: number };
+};
+type MetricsDelegate = {
+  groupBy(args: unknown): Promise<unknown>;
+  findFirst(args: unknown): Promise<unknown>;
+};
 
 function trackedMetrics(
   groups: Array<{

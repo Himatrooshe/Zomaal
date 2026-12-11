@@ -17,15 +17,15 @@ export class ForceLogConnectionService {
     private readonly forceLogClient: ForceLogClient,
   ) {}
 
-  async connect(userId: string, payload: ConnectForceLogDto) {
+  async connect(storeId: string, payload: ConnectForceLogDto) {
     const apiKey = payload.apiKey.trim();
 
     await this.forceLogClient.checkConnection(apiKey);
 
     const connection = await this.prisma.forceLogConnection.upsert({
-      where: { userId },
+      where: { storeId },
       create: {
-        userId,
+        storeId,
         encryptedApiKey: this.encrypt(apiKey),
       },
       update: {
@@ -37,9 +37,9 @@ export class ForceLogConnectionService {
     return this.toStatus(connection.connectedAt);
   }
 
-  async getStatus(userId: string) {
+  async getStatus(storeId: string) {
     const connection = await this.prisma.forceLogConnection.findUnique({
-      where: { userId },
+      where: { storeId },
       select: {
         connectedAt: true,
         lastSyncedAt: true,
@@ -63,8 +63,8 @@ export class ForceLogConnectionService {
     };
   }
 
-  async disconnect(userId: string) {
-    await this.prisma.forceLogConnection.deleteMany({ where: { userId } });
+  async disconnect(storeId: string) {
+    await this.prisma.forceLogConnection.deleteMany({ where: { storeId } });
 
     return {
       connected: false,
@@ -74,9 +74,9 @@ export class ForceLogConnectionService {
     };
   }
 
-  async getApiKey(userId: string): Promise<string> {
+  async getApiKey(storeId: string): Promise<string> {
     const connection = await this.prisma.forceLogConnection.findUnique({
-      where: { userId },
+      where: { storeId },
       select: { encryptedApiKey: true },
     });
 
@@ -90,12 +90,12 @@ export class ForceLogConnectionService {
   }
 
   async updateSyncHealth(
-    userId: string,
+    storeId: string,
     lastSyncedAt: Date | null,
     lastSyncError: string | null,
   ) {
     await this.prisma.forceLogConnection.updateMany({
-      where: { userId },
+      where: { storeId },
       data: {
         ...(lastSyncedAt ? { lastSyncedAt } : {}),
         lastSyncError,

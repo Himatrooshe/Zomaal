@@ -25,6 +25,7 @@ import {
 } from './ozoneexpress-status';
 import { EcommerceOrderFinancialService } from '../ecommerce/ecommerce-order-financial.service';
 import { CustomerRiskService } from '../customers/customer-risk.service';
+import { courierRangeWhere } from './courier-range';
 
 type ProviderRecord = Record<string, unknown>;
 
@@ -61,18 +62,18 @@ export class OzoneExpressShipmentService {
   ) {}
 
   async persistCreatedParcel(
-    userId: string,
+    storeId: string,
     request: OzoneExpressParcelDto,
     response: unknown,
   ) {
     const parcel = findNestedRecord(response, 'NEW-PARCEL');
     if (!parcel) throw malformedResponse('ADD-PARCEL.NEW-PARCEL');
     const info = parcelInfo(parcel, request);
-    return this.persistInfo(userId, info, response, true);
+    return this.persistInfo(storeId, info, response, true);
   }
 
   async reconcileParcelInfo(
-    userId: string,
+    storeId: string,
     providerCode: string,
     response: unknown,
   ) {
@@ -84,29 +85,29 @@ export class OzoneExpressShipmentService {
         'OzoneExpress returned a different parcel tracking number',
       );
     }
-    return this.persistInfo(userId, info, response, false);
+    return this.persistInfo(storeId, info, response, false);
   }
 
-  async reconcileTracking(userId: string, response: unknown) {
+  async reconcileTracking(storeId: string, response: unknown) {
     const envelopes = trackingEnvelopes(response);
     if (envelopes.length === 0) throw malformedResponse('TRACKING');
     for (const envelope of envelopes) {
-      await this.persistTrackingEnvelope(userId, envelope);
+      await this.persistTrackingEnvelope(storeId, envelope);
     }
     return { reconciled: envelopes.length };
   }
 
-  async refresh(userId: string, providerCode: string) {
-    const credentials = await this.connection.getCredentials(userId);
+  async refresh(storeId: string, providerCode: string) {
+    const credentials = await this.connection.getCredentials(storeId);
     const [infoResponse, trackingResponse] = await Promise.all([
       this.client.getParcelInfo(credentials, providerCode),
       this.client.track(credentials, providerCode),
     ]);
-    await this.reconcileParcelInfo(userId, providerCode, infoResponse);
-    await this.reconcileTracking(userId, trackingResponse);
+    await this.reconcileParcelInfo(storeId, providerCode, infoResponse);
+    await this.reconcileTracking(storeId, trackingResponse);
 
     const linked = await this.prisma.ozoneExpressShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode } },
+      where: { storeId_providerCode: { storeId, providerCode } },
       select: { dispatchId: true },
     });
     if (linked?.dispatchId) {
@@ -119,14 +120,14 @@ export class OzoneExpressShipmentService {
       }
     }
 
-    return this.getByProviderCode(userId, providerCode);
+    return this.getByProviderCode(storeId, providerCode);
   }
 
-  async sync(userId: string, query: OzoneExpressSyncQueryDto) {
+  async sync(storeId: string, query: OzoneExpressSyncQueryDto) {
     const limit = query.limit ?? 20;
     const shipments = await this.prisma.ozoneExpressShipment.findMany({
       where: {
-        userId,
+        storeId,
         normalizedStatus: {
           notIn: [
             ShippingShipmentStatus.DELIVERED,
@@ -144,7 +145,7 @@ export class OzoneExpressShipmentService {
     let refreshed = 0;
     for (const shipment of shipments) {
       try {
-        await this.refresh(userId, shipment.providerCode);
+        await this.refresh(storeId, shipment.providerCode);
         refreshed += 1;
       } catch (error) {
         failures.push({
@@ -155,7 +156,7 @@ export class OzoneExpressShipmentService {
     }
     const syncedAt = new Date();
     await this.connection.updateSyncHealth(
-      userId,
+      storeId,
       failures.length === shipments.length && shipments.length > 0
         ? null
         : syncedAt,
@@ -176,9 +177,9 @@ export class OzoneExpressShipmentService {
     };
   }
 
-  async getByProviderCode(userId: string, providerCode: string) {
+  async getByProviderCode(storeId: string, providerCode: string) {
     const shipment = await this.prisma.ozoneExpressShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode } },
+      where: { storeId_providerCode: { storeId, providerCode } },
       include: { events: { orderBy: { eventAt: 'desc' } } },
     });
     if (!shipment) {
@@ -187,9 +188,9 @@ export class OzoneExpressShipmentService {
     return shipmentDetails(shipment);
   }
 
-  async getTimeline(userId: string, providerCode: string) {
+  async getTimeline(storeId: string, providerCode: string) {
     const shipment = await this.prisma.ozoneExpressShipment.findUnique({
-      where: { userId_providerCode: { userId, providerCode } },
+      where: { storeId_providerCode: { storeId, providerCode } },
       select: {
         providerCode: true,
         providerStatus: true,
@@ -210,13 +211,14 @@ export class OzoneExpressShipmentService {
     };
   }
 
-  async list(userId: string, query: OzoneExpressShipmentQueryDto) {
+  async list(storeId: string, query: OzoneExpressShipmentQueryDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const search = query.search?.trim();
     const where: Prisma.OzoneExpressShipmentWhereInput = {
-      userId,
+      storeId,
       ...(query.status ? { normalizedStatus: query.status } : {}),
+      ...courierRangeWhere(query),
       ...(search
         ? {
             OR: [
@@ -255,7 +257,7 @@ export class OzoneExpressShipmentService {
   }
 
   private async persistInfo(
-    userId: string,
+    storeId: string,
     info: ParcelInfo,
     response: unknown,
     created: boolean,
@@ -263,13 +265,13 @@ export class OzoneExpressShipmentService {
     return this.prisma.$transaction(async (tx) => {
       const [connection, current] = await Promise.all([
         tx.ozoneExpressConnection.findUnique({
-          where: { userId },
+          where: { storeId },
           select: { id: true },
         }),
         tx.ozoneExpressShipment.findUnique({
           where: {
-            userId_providerCode: {
-              userId,
+            storeId_providerCode: {
+              storeId,
               providerCode: info.providerCode,
             },
           },
@@ -281,7 +283,7 @@ export class OzoneExpressShipmentService {
             where: {
               provider: 'OZONEEXPRESS',
               merchantTracking: info.reference,
-              order: { connection: { store: { userId } } },
+              order: { connection: { storeId } },
             },
             select: { id: true },
           })
@@ -294,13 +296,13 @@ export class OzoneExpressShipmentService {
       const now = new Date();
       const shipment = await tx.ozoneExpressShipment.upsert({
         where: {
-          userId_providerCode: {
-            userId,
+          storeId_providerCode: {
+            storeId,
             providerCode: info.providerCode,
           },
         },
         create: {
-          userId,
+          storeId,
           connectionId: connection?.id,
           dispatchId: dispatch?.id,
           providerStatus,
@@ -342,7 +344,7 @@ export class OzoneExpressShipmentService {
   }
 
   private async persistTrackingEnvelope(
-    userId: string,
+    storeId: string,
     envelope: ProviderRecord,
   ) {
     const providerCode = requiredString(
@@ -362,14 +364,14 @@ export class OzoneExpressShipmentService {
 
     const { shipment, previousStatus, previousPhone, previousName, ignored } =
       await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`OZONEEXPRESS:${userId}:${providerCode}`},0))`;
+        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`OZONEEXPRESS:${storeId}:${providerCode}`},0))`;
         const [connection, current] = await Promise.all([
           tx.ozoneExpressConnection.findUnique({
-            where: { userId },
+            where: { storeId },
             select: { id: true },
           }),
           tx.ozoneExpressShipment.findUnique({
-            where: { userId_providerCode: { userId, providerCode } },
+            where: { storeId_providerCode: { storeId, providerCode } },
             select: {
               deliveredPrice: true,
               returnedPrice: true,
@@ -394,7 +396,7 @@ export class OzoneExpressShipmentService {
           )
         ) {
           const shipment = await tx.ozoneExpressShipment.findUniqueOrThrow({
-            where: { userId_providerCode: { userId, providerCode } },
+            where: { storeId_providerCode: { storeId, providerCode } },
           });
           return {
             shipment,
@@ -410,9 +412,9 @@ export class OzoneExpressShipmentService {
           refusedPrice: current?.refusedPrice ?? null,
         };
         const shipment = await tx.ozoneExpressShipment.upsert({
-          where: { userId_providerCode: { userId, providerCode } },
+          where: { storeId_providerCode: { storeId, providerCode } },
           create: {
-            userId,
+            storeId,
             connectionId: connection?.id,
             providerCode,
             providerStatus,
@@ -485,7 +487,7 @@ export class OzoneExpressShipmentService {
     ) {
       await this.customerRisk
         .recordShipmentOutcome({
-          userId,
+          storeId,
           phone: previousPhone,
           name: previousName,
           outcome:

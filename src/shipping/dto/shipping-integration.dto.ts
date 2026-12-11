@@ -13,7 +13,19 @@ export type ShippingCompanyCode =
   | 'quicklivraison'
   | 'forcelog'
   | 'ozoneexpress'
-  | 'ameex';
+  | 'ameex'
+  | 'olivraison'
+  | 'cathedis';
+
+export const SHIPPING_COMPANY_CODES: ShippingCompanyCode[] = [
+  'sendit',
+  'quicklivraison',
+  'forcelog',
+  'ozoneexpress',
+  'ameex',
+  'olivraison',
+  'cathedis',
+];
 
 export class ShippingIntegrationCredentialsDto {
   @ApiPropertyOptional({
@@ -45,7 +57,8 @@ export class ShippingIntegrationCredentialsDto {
   customerId?: string;
 
   @ApiPropertyOptional({
-    description: 'QuickLivraison, ForceLog, or OzoneExpress API key.',
+    description:
+      'QuickLivraison, ForceLog, OzoneExpress, Ameex or Olivraison API key.',
     example: 'provider-api-key',
     writeOnly: true,
   })
@@ -59,6 +72,35 @@ export class ShippingIntegrationCredentialsDto {
   @IsString()
   @IsNotEmpty()
   apiId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Olivraison secret key.',
+    example: 'provider-secret-key',
+    writeOnly: true,
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  secretKey?: string;
+
+  @ApiPropertyOptional({
+    description: 'Cathedis account username.',
+    example: 'provider-username',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  username?: string;
+
+  @ApiPropertyOptional({
+    description: 'Cathedis account password.',
+    example: 'provider-password',
+    writeOnly: true,
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  password?: string;
 }
 
 export class ConnectShippingIntegrationDto {
@@ -99,7 +141,7 @@ export class ShippingAuthFieldDto {
 
 export class ShippingCompanyDto {
   @ApiProperty({
-    enum: ['sendit', 'quicklivraison', 'forcelog', 'ozoneexpress', 'ameex'],
+    enum: SHIPPING_COMPANY_CODES,
     example: 'forcelog',
   })
   code: ShippingCompanyCode;
@@ -150,26 +192,6 @@ export class ShippingCompanyDto {
   dataUpdatedAt: string | null;
 }
 
-export class ShippingCountryDto {
-  @ApiProperty({ example: 'MA' })
-  code: string;
-
-  @ApiProperty({ example: 'Morocco' })
-  name: string;
-
-  @ApiProperty({
-    enum: ['available', 'coming_soon'],
-    example: 'available',
-  })
-  status: 'available' | 'coming_soon';
-
-  @ApiProperty({ example: 4 })
-  availableCompanyCount: number;
-
-  @ApiProperty({ type: [ShippingCompanyDto] })
-  companies: ShippingCompanyDto[];
-}
-
 export class ShippingIntegrationsResponseDto {
   @ApiProperty({
     example: {
@@ -184,13 +206,17 @@ export class ShippingIntegrationsResponseDto {
     activeShipments: number;
   };
 
-  @ApiProperty({ type: [ShippingCountryDto] })
-  countries: ShippingCountryDto[];
+  @ApiProperty({
+    type: [ShippingCompanyDto],
+    description:
+      'Every supported shipping company, as one list. There is no country step.',
+  })
+  companies: ShippingCompanyDto[];
 }
 
 export class ShippingIntegrationConnectionResponseDto {
   @ApiProperty({
-    enum: ['sendit', 'quicklivraison', 'forcelog', 'ozoneexpress', 'ameex'],
+    enum: SHIPPING_COMPANY_CODES,
     example: 'forcelog',
   })
   companyCode: ShippingCompanyCode;

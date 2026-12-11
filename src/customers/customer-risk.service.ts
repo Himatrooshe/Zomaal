@@ -1,9 +1,14 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { BlacklistSettings, Customer } from '@prisma/client';
+import {
+  BlacklistSettings,
+  BlacklistedOrderStatus,
+  Customer,
+} from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StoreAccessService } from '../access/store-access.service';
 import { UpdateBlacklistSettingsDto } from './dto/blacklist.dto';
@@ -17,6 +22,7 @@ import { OrderEventType } from '../ecommerce/constants/order-event-type';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/notification-type';
 import { DuplicateOrdersService } from './duplicate-orders.service';
+import { BlacklistProtectionService } from './blacklist-protection.service';
 
 import { customerPhoneIdentity } from './customer-phone.util';
 
@@ -58,6 +64,7 @@ export class CustomerRiskService {
     private readonly storeAccess: StoreAccessService,
     private readonly notifications: NotificationsService,
     private readonly duplicates: DuplicateOrdersService,
+    private readonly protection: BlacklistProtectionService,
   ) {}
 
   /**
@@ -157,6 +164,23 @@ export class CustomerRiskService {
       return;
     }
 
+    // Blacklist Protection flags the order (Blacklisted Orders screen) and
+    // holds or cancels it per the store's mode. Held/cancelled orders get
+    // their own alert; only flagged-only (WARNED) orders keep the warning.
+    const flagged = await this.protection
+      .flagNewOrder({
+        storeId: params.storeId,
+        customerId: params.customerId,
+        orderId: params.orderId,
+      })
+      .catch(() => null);
+    if (
+      flagged === BlacklistedOrderStatus.PENDING ||
+      flagged === BlacklistedOrderStatus.CANCELLED
+    ) {
+      return;
+    }
+
     const settings = await this.getSettings(params.storeId);
     if (!settings.warnOnNewOrder) {
       return;
@@ -245,6 +269,10 @@ export class CustomerRiskService {
         blacklistedAt: new Date(),
       },
     });
+    // Never fail the courier/returns caller over flagging open orders.
+    await this.protection
+      .flagOpenOrders(storeId, customerId)
+      .catch(() => undefined);
     return { isBlacklisted: true };
   }
 
@@ -276,6 +304,8 @@ export class CustomerRiskService {
     orderId: string,
   ): Promise<{ isBlacklisted: boolean } | null> {
     if (await this.duplicates.isCancelledDuplicate(orderId)) return null;
+    // Same for "Cancel shipment" / auto-cancel by Blacklist Protection.
+    if (await this.protection.isCancelledBlacklistedOrder(orderId)) return null;
     return this.incrementRiskCounter(storeId, customerId, 'CANCELLATIONS');
   }
 
@@ -289,7 +319,10 @@ export class CustomerRiskService {
    * store or no phone — a courier webhook must never 500 over this.
    */
   async recordShipmentOutcome(params: {
-    userId: string;
+    /** The shipment's store. Courier shipments are store-scoped. */
+    storeId?: string;
+    /** Legacy callers: resolves the user's active store instead. */
+    userId?: string;
     phone: string | null | undefined;
     name?: string | null;
     outcome: Extract<RiskCategory, 'REFUSALS' | 'NO_ANSWER'>;
@@ -297,9 +330,15 @@ export class CustomerRiskService {
     // Must never throw — courier webhooks call this. Soft-fail when the user
     // has no active store yet.
     let store: { id: string };
-    try {
-      store = await this.storeAccess.requireStore(params.userId);
-    } catch {
+    if (params.storeId) {
+      store = { id: params.storeId };
+    } else if (params.userId) {
+      try {
+        store = await this.storeAccess.requireStore(params.userId);
+      } catch {
+        return;
+      }
+    } else {
       return;
     }
 
@@ -319,7 +358,7 @@ export class CustomerRiskService {
     reason?: string,
   ): Promise<Customer> {
     const customer = await this.requireCustomer(storeId, customerId);
-    return this.prisma.customer.update({
+    const updated = await this.prisma.customer.update({
       where: { id: customer.id },
       data: {
         isBlacklisted: true,
@@ -327,6 +366,52 @@ export class CustomerRiskService {
         blacklistedAt: new Date(),
       },
     });
+    if (!customer.isBlacklisted)
+      await this.protection
+        .flagOpenOrders(storeId, customer.id)
+        .catch(() => undefined);
+    return updated;
+  }
+
+  /**
+   * Courier-dispatch backstop for Blacklist Protection: flags (and holds,
+   * when protection is on) an order from a blacklisted customer that intake
+   * did not flag. Call before the dispatch transaction, which then enforces
+   * the flag with assertBlacklistAllowsDispatch.
+   */
+  async ensureBlacklistFlag(storeId: string, orderId: string): Promise<void> {
+    await this.protection.ensureFlagged(storeId, orderId);
+  }
+
+  /**
+   * Blacklist Customers "Add to blacklist" by phone. Reuses the store's
+   * customer with the same normalized number (or creates one, so their
+   * future orders are caught). Already blacklisted: returned unchanged.
+   */
+  async addPhoneToBlacklist(
+    storeId: string,
+    params: { phone: string; name?: string; reason?: string },
+  ): Promise<Customer> {
+    const store = await this.prisma.store.findUniqueOrThrow({
+      where: { id: storeId },
+      select: { country: true },
+    });
+    const identity = customerPhoneIdentity(params.phone, store.country);
+    if (!identity || !/^\+\d{6,15}$/.test(identity.phone))
+      throw new BadRequestException('phone must be a valid phone number');
+    const existing = await this.prisma.customer.findUnique({
+      where: { storeId_phone: { storeId, phone: identity.phone } },
+      select: { id: true },
+    });
+    const customer = await this.upsertCustomer({
+      storeId,
+      phone: identity.phone,
+      // Never overwrite an existing customer's name from this form.
+      ...(!existing && params.name && { name: params.name }),
+    });
+    if (!customer) throw new BadRequestException('phone is required');
+    if (customer.isBlacklisted) return customer;
+    return this.addToBlacklist(storeId, customer.id, params.reason);
   }
 
   /** Resets all four risk counters to zero — "monitored again from zero". */

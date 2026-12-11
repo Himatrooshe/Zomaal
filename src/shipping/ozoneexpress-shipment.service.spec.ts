@@ -4,7 +4,7 @@ import { OzoneExpressShipmentService } from './ozoneexpress-shipment.service';
 describe('OzoneExpressShipmentService', () => {
   type ShipmentUpsertArgs = {
     where: {
-      userId_providerCode: { userId: string; providerCode: string };
+      storeId_providerCode: { storeId: string; providerCode: string };
     };
     create: Record<string, unknown>;
     update: Record<string, unknown>;
@@ -83,8 +83,8 @@ describe('OzoneExpressShipmentService', () => {
 
     const call = shipmentUpsert.mock.calls[0][0];
     expect(call.where).toEqual({
-      userId_providerCode: {
-        userId: 'user-1',
+      storeId_providerCode: {
+        storeId: 'user-1',
         providerCode: 'ZM-OZ-TEST-002',
       },
     });

@@ -58,6 +58,13 @@ export class EcommerceConnectionDto {
   })
   lastSyncError!: string | null;
 
+  @ApiProperty({
+    description:
+      'Orders synced from this account and stored in Zomaal (all statuses, all time). Used on the Stores tab.',
+    example: 0,
+  })
+  orderCount!: number;
+
   @ApiPropertyOptional({ type: Number, nullable: true, example: 125 })
   productCount!: number | null;
 

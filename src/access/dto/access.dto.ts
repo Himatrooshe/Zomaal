@@ -58,12 +58,47 @@ export class AccessMeResponseDto {
   permissionsByModule!: Record<PermissionModule, Permission[]>;
 }
 
+export class PermissionDetailDto {
+  @ApiProperty({ enum: ALL_PERMISSIONS, description: 'Permission key.' })
+  key!: Permission;
+
+  @ApiProperty({ description: 'Short toggle label.' })
+  label!: string;
+
+  @ApiProperty({ description: 'One-line note explaining the permission.' })
+  description!: string;
+}
+
 export class PermissionModuleDto {
   @ApiProperty({ enum: Object.values(PERMISSION_MODULES) })
   module!: PermissionModule;
 
+  @ApiProperty({ description: 'Module name shown in Staff Details.' })
+  label!: string;
+
+  @ApiProperty({ description: 'One-line note explaining the module.' })
+  description!: string;
+
+  @ApiProperty({
+    description:
+      'True when the module is not shown as a toggle. Its keys are still granted and enforced (analytics gates Home).',
+  })
+  hidden!: boolean;
+
+  @ApiProperty({
+    description:
+      'False while no route checks this module yet (integrations). Granting it is stored but has no effect until it is enforced.',
+  })
+  enforced!: boolean;
+
   @ApiProperty({ enum: ALL_PERMISSIONS, isArray: true })
   permissions!: Permission[];
+
+  @ApiProperty({
+    type: [PermissionDetailDto],
+    description: 'Same keys as `permissions`, with a label and note each.',
+  })
+  permissionDetails!: PermissionDetailDto[];
 }
 
 export class PermissionsCatalogueResponseDto {

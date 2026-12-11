@@ -764,6 +764,8 @@ export class ProductService {
                 },
                 forceLogShipment: { select: { normalizedStatus: true } },
                 ozoneExpressShipment: { select: { normalizedStatus: true } },
+                olivraisonShipment: { select: { normalizedStatus: true } },
+                cathedisShipment: { select: { normalizedStatus: true } },
               },
             },
           },
@@ -2916,6 +2918,8 @@ function productOrderState(order: {
     } | null;
     forceLogShipment: { normalizedStatus: ShippingShipmentStatus } | null;
     ozoneExpressShipment: { normalizedStatus: ShippingShipmentStatus } | null;
+    olivraisonShipment?: { normalizedStatus: ShippingShipmentStatus } | null;
+    cathedisShipment?: { normalizedStatus: ShippingShipmentStatus } | null;
   } | null;
 }) {
   const shipmentStatus = order.dispatch
@@ -2924,6 +2928,8 @@ function productOrderState(order: {
         order.dispatch.quickLivraisonShipment,
         order.dispatch.forceLogShipment,
         order.dispatch.ozoneExpressShipment,
+        order.dispatch.olivraisonShipment,
+        order.dispatch.cathedisShipment,
       ]
         .map((shipment) => shipment?.normalizedStatus)
         .find(Boolean)
@@ -3099,6 +3105,8 @@ const comparisonLineInclude = {
           quickLivraisonShipment: { select: { normalizedStatus: true } },
           forceLogShipment: { select: { normalizedStatus: true } },
           ozoneExpressShipment: { select: { normalizedStatus: true } },
+          olivraisonShipment: { select: { normalizedStatus: true } },
+          cathedisShipment: { select: { normalizedStatus: true } },
         },
       },
     },

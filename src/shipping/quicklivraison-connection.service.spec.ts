@@ -5,7 +5,7 @@ import { QuickLivraisonClient } from './quicklivraison.client';
 describe('QuickLivraisonConnectionService', () => {
   const encryptionKey = Buffer.alloc(32, 7).toString('base64');
   type StoredConnection = {
-    userId: string;
+    storeId: string;
     encryptedApiKey: string;
     keyType: string;
     connectedAt: Date;

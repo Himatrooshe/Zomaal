@@ -269,13 +269,34 @@ export class SalaryPaymentBatchResponseDto {
   payments!: SalaryPaymentResponseDto[];
 }
 
+export class SalaryPaymentStatusCountsDto {
+  @ApiProperty({ description: 'All payments in scope (sum of the others).' })
+  all!: number;
+  @ApiProperty({ description: 'displayStatus PAID.' })
+  paid!: number;
+  @ApiProperty({ description: 'displayStatus PENDING (due today or later).' })
+  pending!: number;
+  @ApiProperty({
+    description: 'displayStatus OVERDUE (unpaid, due before today).',
+  })
+  overdue!: number;
+}
+
 export class SalaryPaymentListResponseDto {
   @ApiProperty({ type: [SalaryPaymentResponseDto] })
   payments!: SalaryPaymentResponseDto[];
 
-  @ApiProperty() total!: number;
+  @ApiProperty({ description: 'Matches for the selected status filter.' })
+  total!: number;
   @ApiProperty() page!: number;
   @ApiProperty() limit!: number;
+
+  @ApiProperty({
+    type: SalaryPaymentStatusCountsDto,
+    description:
+      'Count per filter tag (All / Paid / Pending / Overdue), ignoring the selected status filter. "Today" uses the timezone parameter.',
+  })
+  counts!: SalaryPaymentStatusCountsDto;
 }
 
 export class SalaryPaymentListQueryDto extends SalaryTimezoneQueryDto {

@@ -12,6 +12,7 @@ import { BarcodeController } from '../warehouse/barcode.controller';
 import { CategoryController } from '../warehouse/category.controller';
 import { InventoryController } from '../warehouse/inventory.controller';
 import { MediaController } from '../warehouse/media.controller';
+import { PurchasesController } from '../zomaal-shop/purchases.controller';
 import { PackagingController } from '../warehouse/packaging.controller';
 import { ProductController } from '../warehouse/product.controller';
 import { PermissionGuard } from './permission.guard';
@@ -60,6 +61,7 @@ const GATED: [ControllerClass, string][] = [
   [GoogleAdsController, 'ads'],
   [MetaAdsController, 'ads'],
   [DuplicateOrdersController, 'customers'],
+  [PurchasesController, 'purchases'],
 ];
 
 // Owner-only store connection admin: connecting/syncing a platform is not a
@@ -130,6 +132,16 @@ describe('module permission gating', () => {
     ]);
     expect(required(DuplicateOrdersController, 'keep')).toEqual([
       PERMISSIONS.ORDERS_EDIT,
+    ]);
+    expect(required(PurchasesController, 'list')).toEqual([
+      PERMISSIONS.PURCHASES_VIEW,
+    ]);
+    expect(required(PurchasesController, 'create')).toEqual([
+      PERMISSIONS.PURCHASES_MANAGE,
+    ]);
+    expect(required(PurchasesController, 'productOptions')).toEqual([
+      PERMISSIONS.PURCHASES_MANAGE,
+      PERMISSIONS.PRODUCTS_VIEW,
     ]);
   });
 });

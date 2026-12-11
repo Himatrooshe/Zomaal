@@ -19,26 +19,26 @@ export class SenditClient {
   constructor(private readonly configService: ConfigService) {}
 
   listDeliveries(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     query: Record<string, string | number | undefined>,
   ) {
-    return this.request(userId, credentials, 'GET', '/deliveries', { query });
+    return this.request(storeId, credentials, 'GET', '/deliveries', { query });
   }
 
   createDelivery(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     payload: unknown,
   ) {
-    return this.request(userId, credentials, 'POST', '/deliveries', {
+    return this.request(storeId, credentials, 'POST', '/deliveries', {
       body: payload,
     });
   }
 
-  getDelivery(userId: string, credentials: SenditCredentials, code: string) {
+  getDelivery(storeId: string, credentials: SenditCredentials, code: string) {
     return this.request(
-      userId,
+      storeId,
       credentials,
       'GET',
       `/deliveries/${encodeURIComponent(code)}`,
@@ -46,13 +46,13 @@ export class SenditClient {
   }
 
   updateDelivery(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     code: string,
     payload: unknown,
   ) {
     return this.request(
-      userId,
+      storeId,
       credentials,
       'PUT',
       `/deliveries/${encodeURIComponent(code)}`,
@@ -62,9 +62,13 @@ export class SenditClient {
     );
   }
 
-  deleteDelivery(userId: string, credentials: SenditCredentials, code: string) {
+  deleteDelivery(
+    storeId: string,
+    credentials: SenditCredentials,
+    code: string,
+  ) {
     return this.request(
-      userId,
+      storeId,
       credentials,
       'DELETE',
       `/deliveries/${encodeURIComponent(code)}`,
@@ -72,56 +76,61 @@ export class SenditClient {
   }
 
   printDeliveryLabels(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     payload: unknown,
   ) {
-    return this.request(userId, credentials, 'POST', '/deliveries/getlabels', {
+    return this.request(storeId, credentials, 'POST', '/deliveries/getlabels', {
       body: payload,
     });
   }
 
-  listDeliveryStatuses(userId: string, credentials: SenditCredentials) {
-    return this.request(userId, credentials, 'GET', '/all-status-deliveries');
+  listDeliveryStatuses(storeId: string, credentials: SenditCredentials) {
+    return this.request(storeId, credentials, 'GET', '/all-status-deliveries');
   }
 
   listDistricts(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     query: Record<string, string | number | undefined>,
   ) {
-    return this.request(userId, credentials, 'GET', '/districts', { query });
+    return this.request(storeId, credentials, 'GET', '/districts', { query });
   }
 
-  listPickupCities(userId: string, credentials: SenditCredentials) {
-    return this.request(userId, credentials, 'GET', '/districts/pickup-cities');
+  listPickupCities(storeId: string, credentials: SenditCredentials) {
+    return this.request(
+      storeId,
+      credentials,
+      'GET',
+      '/districts/pickup-cities',
+    );
   }
 
-  getDistrict(userId: string, credentials: SenditCredentials, id: number) {
-    return this.request(userId, credentials, 'GET', `/districts/${id}`);
+  getDistrict(storeId: string, credentials: SenditCredentials, id: number) {
+    return this.request(storeId, credentials, 'GET', `/districts/${id}`);
   }
 
   listPickups(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     query: Record<string, string | number | undefined>,
   ) {
-    return this.request(userId, credentials, 'GET', '/pickups', { query });
+    return this.request(storeId, credentials, 'GET', '/pickups', { query });
   }
 
   createPickup(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     payload: unknown,
   ) {
-    return this.request(userId, credentials, 'POST', '/pickups', {
+    return this.request(storeId, credentials, 'POST', '/pickups', {
       body: payload,
     });
   }
 
-  getPickup(userId: string, credentials: SenditCredentials, code: string) {
+  getPickup(storeId: string, credentials: SenditCredentials, code: string) {
     return this.request(
-      userId,
+      storeId,
       credentials,
       'GET',
       `/pickups/${encodeURIComponent(code)}`,
@@ -129,13 +138,13 @@ export class SenditClient {
   }
 
   updatePickup(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     code: string,
     payload: unknown,
   ) {
     return this.request(
-      userId,
+      storeId,
       credentials,
       'PUT',
       `/pickups/${encodeURIComponent(code)}`,
@@ -145,9 +154,9 @@ export class SenditClient {
     );
   }
 
-  deletePickup(userId: string, credentials: SenditCredentials, code: string) {
+  deletePickup(storeId: string, credentials: SenditCredentials, code: string) {
     return this.request(
-      userId,
+      storeId,
       credentials,
       'DELETE',
       `/pickups/${encodeURIComponent(code)}`,
@@ -155,26 +164,26 @@ export class SenditClient {
   }
 
   listReturns(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     query: Record<string, string | number | undefined>,
   ) {
-    return this.request(userId, credentials, 'GET', '/returns', { query });
+    return this.request(storeId, credentials, 'GET', '/returns', { query });
   }
 
   createReturn(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     payload: unknown,
   ) {
-    return this.request(userId, credentials, 'POST', '/returns', {
+    return this.request(storeId, credentials, 'POST', '/returns', {
       body: payload,
     });
   }
 
-  getReturn(userId: string, credentials: SenditCredentials, code: string) {
+  getReturn(storeId: string, credentials: SenditCredentials, code: string) {
     return this.request(
-      userId,
+      storeId,
       credentials,
       'GET',
       `/returns/${encodeURIComponent(code)}`,
@@ -182,13 +191,13 @@ export class SenditClient {
   }
 
   updateReturn(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     code: string,
     payload: unknown,
   ) {
     return this.request(
-      userId,
+      storeId,
       credentials,
       'PUT',
       `/returns/${encodeURIComponent(code)}`,
@@ -198,9 +207,9 @@ export class SenditClient {
     );
   }
 
-  deleteReturn(userId: string, credentials: SenditCredentials, code: string) {
+  deleteReturn(storeId: string, credentials: SenditCredentials, code: string) {
     return this.request(
-      userId,
+      storeId,
       credentials,
       'DELETE',
       `/returns/${encodeURIComponent(code)}`,
@@ -208,10 +217,10 @@ export class SenditClient {
   }
 
   async getAccessToken(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
   ): Promise<string> {
-    const cached = this.tokens.get(userId);
+    const cached = this.tokens.get(storeId);
     if (cached && Date.now() < cached.expiresAt) {
       return cached.token;
     }
@@ -223,7 +232,7 @@ export class SenditClient {
       throw new BadGatewayException('Sendit did not return an access token');
     }
 
-    this.cacheLogin(userId, login);
+    this.cacheLogin(storeId, login);
     return token;
   }
 
@@ -276,21 +285,21 @@ export class SenditClient {
     return body;
   }
 
-  cacheLogin(userId: string, login: SenditLoginResponse) {
+  cacheLogin(storeId: string, login: SenditLoginResponse) {
     const token = login.data?.token;
     if (token)
-      this.tokens.set(userId, {
+      this.tokens.set(storeId, {
         token,
         expiresAt: Date.now() + this.getTokenTtlMs(),
       });
   }
 
-  clearUserToken(userId: string) {
-    this.tokens.delete(userId);
+  clearUserToken(storeId: string) {
+    this.tokens.delete(storeId);
   }
 
   private async request<T = unknown>(
-    userId: string,
+    storeId: string,
     credentials: SenditCredentials,
     method: string,
     path: string,
@@ -299,7 +308,7 @@ export class SenditClient {
       body?: unknown;
     } = {},
   ): Promise<T> {
-    const token = await this.getAccessToken(userId, credentials);
+    const token = await this.getAccessToken(storeId, credentials);
     let response: Response;
     try {
       response = await fetch(this.buildUrl(path, options.query), {
@@ -319,7 +328,7 @@ export class SenditClient {
     }
 
     if (response.status === 401 || response.status === 403) {
-      this.clearUserToken(userId);
+      this.clearUserToken(storeId);
       throw new UnauthorizedException('Sendit request was not authorized');
     }
 

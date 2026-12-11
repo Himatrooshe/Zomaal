@@ -194,7 +194,7 @@ export class LightfunnelsOAuthController {
   })
   @ApiConflictResponse({
     description:
-      'The Lightfunnels account is already connected to another Zomaal store.',
+      'The Lightfunnels account is already connected to another Zomaal store, or this store already has a different Lightfunnels account connected (`reason: PLATFORM_ACCOUNT_ALREADY_CONNECTED`; disconnect it first). When a failure redirect URL is configured, the same reason is added as `reason` to the redirect.',
     type: ApiErrorDto,
   })
   @ApiForbiddenResponse({
@@ -222,7 +222,7 @@ export class LightfunnelsOAuthController {
       }
       return result;
     } catch (error) {
-      const redirectUrl = this.authService.getFailureRedirectUrl();
+      const redirectUrl = this.authService.getFailureRedirectUrl(error);
       if (redirectUrl) {
         response.redirect(HttpStatus.FOUND, redirectUrl);
         return;

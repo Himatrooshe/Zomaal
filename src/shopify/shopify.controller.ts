@@ -92,7 +92,7 @@ export class ShopifyController {
   })
   @ApiConflictResponse({
     description:
-      'The Shopify shop is already connected to a different Zomaal store.',
+      'The Shopify shop is already connected to a different Zomaal store, or this store already has a different Shopify account connected (`reason: PLATFORM_ACCOUNT_ALREADY_CONNECTED`; disconnect it first).',
     type: ApiErrorDto,
   })
   @ApiServiceUnavailableResponse({
@@ -228,7 +228,7 @@ export class ShopifyOAuthController {
   })
   @ApiConflictResponse({
     description:
-      'The Shopify store is already connected to another Zomaal store.',
+      'The Shopify store is already connected to another Zomaal store, or this store already has a different Shopify account connected (`reason: PLATFORM_ACCOUNT_ALREADY_CONNECTED`; disconnect it first). When a failure redirect URL is configured, the same reason is added as `reason` to the redirect.',
     type: ApiErrorDto,
   })
   async callback(
@@ -244,7 +244,7 @@ export class ShopifyOAuthController {
       }
       return result;
     } catch (error) {
-      const redirectUrl = this.authService.getFailureRedirectUrl();
+      const redirectUrl = this.authService.getFailureRedirectUrl(error);
       if (redirectUrl) {
         response.redirect(HttpStatus.FOUND, redirectUrl);
         return;

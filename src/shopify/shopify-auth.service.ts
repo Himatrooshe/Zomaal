@@ -23,6 +23,10 @@ import {
   accessTokenContext,
   refreshTokenContext,
 } from './shopify-token-context';
+import {
+  assertOneAccountPerPlatform,
+  platformConnectFailureReason,
+} from '../ecommerce/platform-account-rule';
 
 const REQUIRED_CALLBACK_FIELDS = [
   'code',
@@ -59,6 +63,19 @@ export class ShopifyAuthService {
         'This Shopify store is already connected to another Zomaal store',
       );
     }
+    assertOneAccountPerPlatform(
+      await this.prisma.ecommerceConnection.findUnique({
+        where: {
+          storeId_platform: {
+            storeId: store.id,
+            platform: EcommercePlatform.SHOPIFY,
+          },
+        },
+        select: { externalAccountId: true, status: true },
+      }),
+      shopDomain,
+      EcommercePlatform.SHOPIFY,
+    );
 
     const state = randomBytes(32).toString('base64url');
     const stateHash = hashState(state);
@@ -171,6 +188,11 @@ export class ShopifyAuthService {
         const accountChanged =
           existingConnection !== null &&
           existingConnection.externalAccountId !== shopDomain;
+        assertOneAccountPerPlatform(
+          existingConnection,
+          shopDomain,
+          EcommercePlatform.SHOPIFY,
+        );
 
         if (accountChanged) {
           await transaction.ecommerceOrder.deleteMany({
@@ -261,8 +283,13 @@ export class ShopifyAuthService {
     return this.redirectUrl('SHOPIFY_AUTH_SUCCESS_REDIRECT_URL', 'connected');
   }
 
-  getFailureRedirectUrl(): string | null {
-    return this.redirectUrl('SHOPIFY_AUTH_FAILURE_REDIRECT_URL', 'failed');
+  getFailureRedirectUrl(error?: unknown): string | null {
+    const url = this.redirectUrl('SHOPIFY_AUTH_FAILURE_REDIRECT_URL', 'failed');
+    const reason = platformConnectFailureReason(error);
+    if (!url || !reason) return url;
+    const withReason = new URL(url);
+    withReason.searchParams.set('reason', reason);
+    return withReason.toString();
   }
 
   private normalizeQuery(

@@ -12,6 +12,8 @@ describe('ShippingIntegrationsService', () => {
   let forceLog: ConnectionMock;
   let ozoneExpress: ConnectionMock;
   let ameex: ConnectionMock;
+  let olivraison: ConnectionMock;
+  let cathedis: ConnectionMock;
   let service: ShippingIntegrationsService;
   const senditGroupBy = jest.fn();
   const quickGroupBy = jest.fn();
@@ -24,6 +26,11 @@ describe('ShippingIntegrationsService', () => {
   const ameexGroupBy = jest.fn();
   const ameexFindFirst = jest.fn();
   const suggestionCreate = jest.fn();
+  let flags: Record<string, string>;
+  const emptyDelegate = () => ({
+    groupBy: jest.fn().mockResolvedValue([]),
+    findFirst: jest.fn().mockResolvedValue(null),
+  });
 
   const connectionMock = (provider: string): ConnectionMock => ({
     getStatus: jest.fn().mockResolvedValue({
@@ -49,6 +56,9 @@ describe('ShippingIntegrationsService', () => {
     forceLog = connectionMock('ForceLog');
     ozoneExpress = connectionMock('OzoneExpress');
     ameex = connectionMock('Ameex');
+    flags = { OLIVRAISON_ENABLED: 'true', CATHEDIS_ENABLED: 'true' };
+    olivraison = connectionMock('Olivraison');
+    cathedis = connectionMock('Cathedis');
     senditGroupBy.mockResolvedValue([]);
     quickGroupBy.mockResolvedValue([]);
     forceLogGroupBy.mockResolvedValue([]);
@@ -65,6 +75,8 @@ describe('ShippingIntegrationsService', () => {
       forceLog as never,
       ozoneExpress as never,
       ameex as never,
+      olivraison as never,
+      cathedis as never,
       {
         senditShipment: {
           groupBy: senditGroupBy,
@@ -86,60 +98,62 @@ describe('ShippingIntegrationsService', () => {
           groupBy: ameexGroupBy,
           findFirst: ameexFindFirst,
         },
+        olivraisonShipment: emptyDelegate(),
+        cathedisShipment: emptyDelegate(),
         shippingCourierSuggestion: { create: suggestionCreate },
       } as never,
+      { get: (key: string) => flags[key] } as never,
     );
   });
 
-  it('returns one frontend catalog with countries, companies, form fields, and status', async () => {
+  it('returns one flat list of the seven couriers with form fields and status', async () => {
     sendit.getStatus.mockResolvedValue({
       connected: true,
       connectedAt: '2026-07-16T09:00:00.000Z',
       message: 'Sendit account is connected',
     });
 
-    const result = await service.list('user-1');
-    const morocco = result.countries.find((country) => country.code === 'MA');
-    const algeria = result.countries.find((country) => country.code === 'DZ');
-    const senditCompany = morocco?.companies.find(
-      (company) => company.code === 'sendit',
-    );
-    const forceLogCompany = morocco?.companies.find(
-      (company) => company.code === 'forcelog',
-    );
-    const ozoneCompany = morocco?.companies.find(
-      (company) => company.code === 'ozoneexpress',
-    );
+    const result = await service.list('store-1');
+    const byCode = (code: string) =>
+      result.companies.find((company) => company.code === code);
 
-    expect(morocco).toMatchObject({
-      name: 'Morocco',
-      status: 'available',
-      availableCompanyCount: 5,
-    });
-    expect(algeria).toMatchObject({
-      status: 'coming_soon',
-      availableCompanyCount: 0,
-      companies: [],
-    });
-    expect(senditCompany).toMatchObject({
+    expect(result).not.toHaveProperty('countries');
+    expect(result.companies.map((company) => company.code)).toEqual([
+      'ameex',
+      'sendit',
+      'olivraison',
+      'ozoneexpress',
+      'cathedis',
+      'forcelog',
+      'quicklivraison',
+    ]);
+    expect(result.companies[0]).not.toHaveProperty('countryCode');
+    expect(byCode('sendit')).toMatchObject({
       connected: true,
       connectedAt: '2026-07-16T09:00:00.000Z',
     });
-    expect(forceLogCompany).toMatchObject({
+    expect(byCode('forcelog')).toMatchObject({
       analyticsAvailable: true,
       totalShipments: 0,
       activeShipments: 0,
     });
-    expect(ozoneCompany).toMatchObject({
+    expect(byCode('olivraison')).toMatchObject({
+      name: 'Olivraison',
+      connected: false,
       analyticsAvailable: true,
-      totalShipments: 0,
-      activeShipments: 0,
     });
-    expect(sendit.getStatus).toHaveBeenCalledWith('user-1');
-    expect(quickLivraison.getStatus).toHaveBeenCalledWith('user-1');
-    expect(forceLog.getStatus).toHaveBeenCalledWith('user-1');
-    expect(ozoneExpress.getStatus).toHaveBeenCalledWith('user-1');
-    expect(ameex.getStatus).toHaveBeenCalledWith('user-1');
+    expect(byCode('cathedis')).toMatchObject({ name: 'Cathedis' });
+    for (const courier of [
+      sendit,
+      quickLivraison,
+      forceLog,
+      ozoneExpress,
+      ameex,
+      olivraison,
+      cathedis,
+    ]) {
+      expect(courier.getStatus).toHaveBeenCalledWith('store-1');
+    }
     expect(result.summary).toEqual({
       connectedCouriers: 1,
       totalShipments: 0,
@@ -175,8 +189,7 @@ describe('ShippingIntegrationsService', () => {
       },
     ]);
 
-    const result = await service.list('user-1', {
-      country: 'MA',
+    const result = await service.list('store-1', {
       search: 'quick',
       connected: true,
     });
@@ -186,8 +199,7 @@ describe('ShippingIntegrationsService', () => {
       totalShipments: 13,
       activeShipments: 5,
     });
-    expect(result.countries).toHaveLength(1);
-    expect(result.countries[0].companies).toEqual([
+    expect(result.companies).toEqual([
       expect.objectContaining({
         code: 'quicklivraison',
         analyticsAvailable: true,
@@ -198,14 +210,11 @@ describe('ShippingIntegrationsService', () => {
   });
 
   it('uses secure_text metadata for sensitive values and never returns credentials', async () => {
-    const result = await service.list('user-1');
-    const morocco = result.countries.find((country) => country.code === 'MA');
-    const forceLogCompany = morocco?.companies.find(
-      (company) => company.code === 'forcelog',
-    );
-    const ozoneCompany = morocco?.companies.find(
-      (company) => company.code === 'ozoneexpress',
-    );
+    const result = await service.list('store-1');
+    const byCode = (code: string) =>
+      result.companies.find((company) => company.code === code);
+    const forceLogCompany = byCode('forcelog');
+    const ozoneCompany = byCode('ozoneexpress');
 
     expect(forceLogCompany?.authFields).toEqual([
       expect.objectContaining({
@@ -226,51 +235,111 @@ describe('ShippingIntegrationsService', () => {
         sensitive: true,
       }),
     ]);
-    expect(JSON.stringify(result)).not.toContain('password');
+    expect(byCode('olivraison')?.authFields).toEqual([
+      expect.objectContaining({ key: 'apiKey', inputType: 'text' }),
+      expect.objectContaining({
+        key: 'secretKey',
+        inputType: 'secure_text',
+        sensitive: true,
+      }),
+    ]);
+    expect(byCode('cathedis')?.authFields).toEqual([
+      expect.objectContaining({ key: 'username', inputType: 'text' }),
+      expect.objectContaining({
+        key: 'password',
+        inputType: 'secure_text',
+        sensitive: true,
+      }),
+    ]);
+    expect(JSON.stringify(result)).not.toContain('encryptedPassword');
     expect(JSON.stringify(result)).not.toContain('encryptedApiKey');
   });
 
   it('dispatches generic connections to the selected provider', async () => {
     await expect(
-      service.connect('user-1', 'ozoneexpress', {
-        customerId: '12345',
-        apiKey: 'secret',
-      }),
+      service.connect(
+        'store-1',
+        'ozoneexpress',
+        { customerId: '12345', apiKey: 'secret' },
+        'user-1',
+      ),
     ).resolves.toEqual({
       companyCode: 'ozoneexpress',
       connected: true,
       connectedAt: '2026-07-16T10:30:00.000Z',
       message: 'OzoneExpress account is connected',
     });
-    expect(ozoneExpress.connect).toHaveBeenCalledWith('user-1', {
+    expect(ozoneExpress.connect).toHaveBeenCalledWith('store-1', {
       customerId: '12345',
       apiKey: 'secret',
     });
   });
 
+  it('routes the new couriers with the store and the connecting user', async () => {
+    await service.connect(
+      'store-1',
+      'olivraison',
+      { apiKey: 'key', secretKey: 'secret' },
+      'user-1',
+    );
+    await service.connect(
+      'store-1',
+      'cathedis',
+      { username: 'name', password: 'pass' },
+      'user-1',
+    );
+    expect(olivraison.connect).toHaveBeenCalledWith('store-1', 'user-1', {
+      apiKey: 'key',
+      secretKey: 'secret',
+    });
+    expect(cathedis.connect).toHaveBeenCalledWith('store-1', 'user-1', {
+      username: 'name',
+      password: 'pass',
+    });
+    await expect(
+      service.disconnect('store-1', 'cathedis'),
+    ).resolves.toMatchObject({ companyCode: 'cathedis', connected: false });
+    expect(cathedis.disconnect).toHaveBeenCalledWith('store-1');
+  });
+
   it('rejects missing and provider-inappropriate credential fields', async () => {
     await expect(
-      service.connect('user-1', 'forcelog', {}),
+      service.connect('store-1', 'forcelog', {}, 'user-1'),
     ).rejects.toBeInstanceOf(BadRequestException);
     await expect(
-      service.connect('user-1', 'forcelog', {
-        apiKey: 'secret',
-        customerId: 'not-allowed',
-      }),
+      service.connect('store-1', 'cathedis', { username: 'name' }, 'user-1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.connect(
+        'store-1',
+        'olivraison',
+        { apiKey: 'key', secretKey: 'secret', password: 'x' },
+        'user-1',
+      ),
+    ).rejects.toThrow('Unexpected credential fields for olivraison: password');
+    await expect(
+      service.connect(
+        'store-1',
+        'forcelog',
+        { apiKey: 'secret', customerId: 'not-allowed' },
+        'user-1',
+      ),
     ).rejects.toThrow('Unexpected credential fields for forcelog: customerId');
     expect(forceLog.connect).not.toHaveBeenCalled();
+    expect(cathedis.connect).not.toHaveBeenCalled();
+    expect(olivraison.connect).not.toHaveBeenCalled();
   });
 
   it('disconnects generically and rejects unknown company codes', async () => {
     await expect(
-      service.disconnect('user-1', 'quicklivraison'),
+      service.disconnect('store-1', 'quicklivraison'),
     ).resolves.toMatchObject({
       companyCode: 'quicklivraison',
       connected: false,
     });
-    expect(quickLivraison.disconnect).toHaveBeenCalledWith('user-1');
+    expect(quickLivraison.disconnect).toHaveBeenCalledWith('store-1');
     await expect(
-      service.disconnect('user-1', 'unknown'),
+      service.disconnect('store-1', 'unknown'),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
@@ -300,6 +369,61 @@ describe('ShippingIntegrationsService', () => {
       notes: 'Please add it',
       status: 'PENDING',
       createdAt: '2026-08-14T00:00:00.000Z',
+    });
+  });
+
+  describe('until Olivraison and Cathedis are switched on', () => {
+    beforeEach(() => {
+      flags = {};
+    });
+
+    it('hides them from the connect list', async () => {
+      const result = await service.list('store-1');
+      expect(result.companies.map((company) => company.code)).toEqual([
+        'ameex',
+        'sendit',
+        'ozoneexpress',
+        'forcelog',
+        'quicklivraison',
+      ]);
+    });
+
+    it('still lists one a store is already connected to, so it can disconnect', async () => {
+      cathedis.getStatus.mockResolvedValue({
+        connected: true,
+        connectedAt: '2026-12-01T00:00:00.000Z',
+        message: 'Cathedis account is connected',
+      });
+      const result = await service.list('store-1');
+      expect(result.companies.map((company) => company.code)).toContain(
+        'cathedis',
+      );
+      await expect(
+        service.disconnect('store-1', 'cathedis'),
+      ).resolves.toMatchObject({ connected: false });
+    });
+
+    it('refuses new connections with COURIER_NOT_AVAILABLE', async () => {
+      const attempt = service.connect(
+        'store-1',
+        'olivraison',
+        { apiKey: 'key', secretKey: 'secret' },
+        'user-1',
+      );
+      await expect(attempt).rejects.toBeInstanceOf(NotFoundException);
+      await expect(attempt).rejects.toMatchObject({
+        response: { reason: 'COURIER_NOT_AVAILABLE' },
+      });
+      expect(olivraison.connect).not.toHaveBeenCalled();
+    });
+
+    it('turns each courier on separately', async () => {
+      flags = { CATHEDIS_ENABLED: 'true' };
+      const codes = (await service.list('store-1')).companies.map(
+        (company) => company.code,
+      );
+      expect(codes).toContain('cathedis');
+      expect(codes).not.toContain('olivraison');
     });
   });
 });

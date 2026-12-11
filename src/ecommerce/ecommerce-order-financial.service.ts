@@ -121,7 +121,7 @@ export class EcommerceOrderFinancialService {
       return { applied: false, reason: 'NO_ORDER_REFERENCE' };
     const orders = await this.prisma.ecommerceOrder.findMany({
       where: {
-        connection: { store: { userId: shipment.userId } },
+        connection: { storeId: shipment.storeId },
         OR: [{ id: shipment.reference }, { orderName: shipment.reference }],
       },
       take: 2,
@@ -526,6 +526,8 @@ export class EcommerceOrderFinancialService {
             quickLivraisonShipment: { select: { fee: true, currency: true } },
             forceLogShipment: { select: { fee: true, currency: true } },
             ozoneExpressShipment: { select: { fee: true, currency: true } },
+            olivraisonShipment: { select: { fee: true, currency: true } },
+            cathedisShipment: { select: { fee: true, currency: true } },
           },
         },
       },
@@ -565,6 +567,8 @@ export class EcommerceOrderFinancialService {
         quickLivraisonShipment: { select: SHIPMENT_SYNC_SELECT },
         forceLogShipment: { select: SHIPMENT_SYNC_SELECT },
         ozoneExpressShipment: { select: SHIPMENT_SYNC_SELECT },
+        olivraisonShipment: { select: SHIPMENT_SYNC_SELECT },
+        cathedisShipment: { select: SHIPMENT_SYNC_SELECT },
       },
     });
     const shipment = current ? pickCourierShipment(current) : null;
@@ -588,6 +592,8 @@ export class EcommerceOrderFinancialService {
         quickLivraisonShipment: { select: SHIPMENT_SYNC_SELECT },
         forceLogShipment: { select: SHIPMENT_SYNC_SELECT },
         ozoneExpressShipment: { select: SHIPMENT_SYNC_SELECT },
+        olivraisonShipment: { select: SHIPMENT_SYNC_SELECT },
+        cathedisShipment: { select: SHIPMENT_SYNC_SELECT },
       },
     });
     if (!dispatch) {
@@ -1118,6 +1124,8 @@ type CourierShipmentFields<T> = {
   quickLivraisonShipment: T | null;
   forceLogShipment: T | null;
   ozoneExpressShipment: T | null;
+  olivraisonShipment?: T | null;
+  cathedisShipment?: T | null;
 };
 
 function pickCourierShipment<T>(dispatch: CourierShipmentFields<T>): T | null {
@@ -1126,6 +1134,8 @@ function pickCourierShipment<T>(dispatch: CourierShipmentFields<T>): T | null {
     dispatch.quickLivraisonShipment ??
     dispatch.forceLogShipment ??
     dispatch.ozoneExpressShipment ??
+    dispatch.olivraisonShipment ??
+    dispatch.cathedisShipment ??
     null
   );
 }

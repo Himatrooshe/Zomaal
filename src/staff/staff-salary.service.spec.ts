@@ -12,7 +12,11 @@ import {
   SalaryPaymentStatus,
   StaffStatus,
 } from '@prisma/client';
-import { StaffSalaryService, advance } from './staff-salary.service';
+import {
+  StaffSalaryService,
+  advance,
+  resumeSalarySchedule,
+} from './staff-salary.service';
 import type { CreateSalaryPaymentDto } from './dto/staff-salary.dto';
 
 const profile = {
@@ -70,6 +74,7 @@ function build() {
     $queryRaw: rawQuery,
     staffMember: {
       findFirst: jest.fn().mockResolvedValue(staff),
+      findUnique: jest.fn().mockResolvedValue(staff),
       findUniqueOrThrow: jest.fn().mockResolvedValue(staff),
     },
     staffSalaryProfile: {
@@ -397,7 +402,15 @@ describe('StaffSalaryService lifecycle', () => {
       prisma.staffSalaryPayment.create.mock.calls[0][0].data.paymentDate,
     ).toEqual(new Date('2026-09-30'));
   });
-  it('inactive schedules continue normally', async () => {
+  it('selects only active staff for scheduled salary', async () => {
+    const { service, prisma } = build();
+    await service.runAutomaticPayments();
+    const sql = (
+      prisma.$queryRaw.mock.calls[0][0] as TemplateStringsArray
+    ).join('');
+    expect(sql).toContain(`s.status = 'ACTIVE'`);
+  });
+  it('pauses a schedule deactivated after selection without moving it', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-31'));
     const { service, prisma } = build();
     prisma.staffSalaryProfile.findMany.mockResolvedValue([
@@ -408,12 +421,12 @@ describe('StaffSalaryService lifecycle', () => {
       staffMember: { ...staff, status: 'INACTIVE' },
     });
     expect(await service.runAutomaticPayments()).toEqual({
-      processed: 4,
-      skippedInactive: 0,
+      processed: 0,
+      skippedInactive: 1,
     });
-    expect(
-      prisma.staffSalaryProfile.update.mock.calls[0][0].data.nextPaymentDate.toISOString(),
-    ).toBe('2027-01-31T00:00:00.000Z');
+    expect(prisma.staffSalaryPayment.create).not.toHaveBeenCalled();
+    expect(prisma.expense.create).not.toHaveBeenCalled();
+    expect(prisma.staffSalaryProfile.update).not.toHaveBeenCalled();
   });
   it('annual summary combines paid, unpaid and forecast once per date', async () => {
     const { service, prisma } = build();
@@ -437,16 +450,29 @@ describe('StaffSalaryService lifecycle', () => {
       projected: true,
     });
   });
-  it('inactive staff annual summary includes future projections', async () => {
+  it('inactive staff annual summary keeps history but forecasts nothing', async () => {
     const { service, prisma } = build();
-    prisma.staffMember.findFirst.mockResolvedValue({
+    prisma.staffMember.findUnique.mockResolvedValue({
       ...staff,
       status: 'INACTIVE',
     });
+    prisma.staffSalaryPayment.findMany.mockResolvedValue([
+      { ...payment, status: 'PAID', paidAt: new Date('2026-09-01') },
+      {
+        ...payment,
+        paymentDate: new Date('2026-09-30'),
+        scheduledFor: new Date('2026-09-30'),
+      },
+    ]);
     expect(
-      (await service.annualSummary('owner', staff.id, { year: 2026 }))
-        .projected,
-    ).toBe(true);
+      await service.annualSummary('owner', staff.id, { year: 2026 }),
+    ).toMatchObject({
+      totalPaidThisYear: '100.00',
+      remainingPayments: 1,
+      remainingAmount: '100.00',
+      annualTotal: '200.00',
+      projected: false,
+    });
   });
   it('trend reads only actual paid timestamps, keeping pending liabilities out', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-09-29'));
@@ -475,6 +501,24 @@ describe('StaffSalaryService lifecycle', () => {
     expect(
       prisma.staffSalaryPayment.findMany.mock.calls[0][0].where.paymentDate.gte,
     ).toEqual(new Date('2026-09-29'));
+  });
+  it('returns a count for each filter tag, ignoring the selected filter', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-09-29T12:00:00Z'));
+    const { service, prisma } = build();
+    prisma.staffSalaryPayment.count.mockImplementation(({ where }: any) => {
+      if (where.status === 'PAID') return Promise.resolve(5);
+      if (where.paymentDate?.gte) return Promise.resolve(2);
+      if (where.paymentDate?.lt) return Promise.resolve(3);
+      return Promise.resolve(0);
+    });
+    const result = await service.listStorePayments('owner', {
+      status: 'OVERDUE',
+      timezone: 'Asia/Dubai',
+    });
+    expect(result.total).toBe(3);
+    expect(result.counts).toEqual({ all: 10, paid: 5, pending: 2, overdue: 3 });
+    for (const [args] of prisma.staffSalaryPayment.count.mock.calls)
+      expect(args.where.staffMember).toEqual({ storeId: 'store-1' });
   });
   it('summary returns exact decimals and currency', async () => {
     const { service, prisma } = build();
@@ -515,5 +559,51 @@ describe('advance', () => {
     expect(
       advance(new Date('2026-12-31'), SalaryFrequency.WEEKLY, 31).toISOString(),
     ).toBe('2027-01-07T00:00:00.000Z');
+  });
+});
+
+describe('resumeSalarySchedule', () => {
+  function tx(next: Date | null, extra: Partial<typeof profile> = {}) {
+    const update = jest.fn();
+    const client = {
+      staffSalaryProfile: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ ...profile, ...extra, nextPaymentDate: next }),
+        update,
+      },
+    } as unknown as Prisma.TransactionClient;
+    return { client, update };
+  }
+
+  it('skips occurrences that fell due while inactive', async () => {
+    const { client, update } = tx(new Date('2026-09-30'));
+    await resumeSalarySchedule(client, staff.id, new Date('2026-12-10T12:00Z'));
+    expect(update).toHaveBeenCalledWith({
+      where: { id: profile.id },
+      data: { nextPaymentDate: new Date('2026-12-31') },
+    });
+  });
+
+  it('keeps a due-today occurrence in the profile timezone', async () => {
+    // 21:00 UTC on Dec 9 is already Dec 10 in Dubai (UTC+4).
+    const { client, update } = tx(new Date('2026-12-01'), {
+      timezone: 'Asia/Dubai',
+      frequency: SalaryFrequency.DAILY,
+    });
+    await resumeSalarySchedule(client, staff.id, new Date('2026-12-09T21:00Z'));
+    expect(update).toHaveBeenCalledWith({
+      where: { id: profile.id },
+      data: { nextPaymentDate: new Date('2026-12-10') },
+    });
+  });
+
+  it('leaves a future or missing schedule unchanged', async () => {
+    const future = tx(new Date('2027-01-31'));
+    await resumeSalarySchedule(future.client, staff.id, new Date('2026-12-10'));
+    expect(future.update).not.toHaveBeenCalled();
+    const none = tx(null);
+    await resumeSalarySchedule(none.client, staff.id, new Date('2026-12-10'));
+    expect(none.update).not.toHaveBeenCalled();
   });
 });

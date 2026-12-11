@@ -266,6 +266,8 @@ export class WhatsAppDispatchService {
         quickLivraisonShipment: { select: { normalizedStatus: true } },
         forceLogShipment: { select: { normalizedStatus: true } },
         ozoneExpressShipment: { select: { normalizedStatus: true } },
+        olivraisonShipment: { select: { normalizedStatus: true } },
+        cathedisShipment: { select: { normalizedStatus: true } },
       },
     });
     if (!dispatch) return null;
@@ -274,7 +276,9 @@ export class WhatsAppDispatchService {
         dispatch.senditShipment ??
         dispatch.quickLivraisonShipment ??
         dispatch.forceLogShipment ??
-        dispatch.ozoneExpressShipment
+        dispatch.ozoneExpressShipment ??
+        dispatch.olivraisonShipment ??
+        dispatch.cathedisShipment
       )?.normalizedStatus ?? null
     );
   }
