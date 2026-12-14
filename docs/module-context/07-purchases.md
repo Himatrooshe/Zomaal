@@ -68,3 +68,13 @@ Implementation: products and packaging accept `supplierNames` (up to 50 unique t
 - The forward media migration supports private receipt and packaging assets, retains one owner per asset, and permits temporary detachment during replacement or ON DELETE SET NULL cleanup.
 - Supplier fields are optional for compatibility; no supplier/invoice data is fabricated or backfilled for old purchases. A selected supplier must be configured on that exact item.
 - Rollout requires `20261020010000_purchases_audit_fields_and_media_constraints` before the new application version. Local verification is distinct from production signoff.
+
+## Purchases screen update — 12 December 2026
+
+Client decisions: Add Purchase is for purchases made outside the app. The merchant types a name, so there is no product list. The list shows one card per purchase.
+
+- **Add Purchase:** `POST /purchases` with `productName`, `quantity`, `unitPrice`, `purchaseDate` (a `YYYY-MM-DD` value plus `timezone` means local midnight), and optionally `imageAssetId` and `receiptAssetId`. Upload the photo with `POST /purchases/images` and the receipt with `POST /purchases/receipts` first. Both are private and temporary for 24 hours, then attached on save. Total Cost is `quantity × unitPrice`, worked out on the server. A purchase recorded by name never changes stock. `addToStock: true` with it is rejected with 400. It still records its "Purchase costs" expense.
+- **List:** `GET /purchases?tab=ALL|EXTERNAL|IN_APP&from&to&timezone&search&page&limit` returns `{summary, items, pagination}` with one item per purchase. `summary.totalPurchaseCost` is in store currency. Shop rows in another currency use their converted expense amount. Rows that can't be converted are counted in `unconvertedCount`. `summary.counts` holds the tab badges, `itemCount` the units, `purchaseCount` the cards. An empty list is 200.
+- **Details:** `GET /purchases/:id`, with `imageUrl` → `GET /purchases/:id/image` and `receiptImageUrl` → `GET /purchases/:id/receipt`. Both are store-scoped and private. `PATCH` can rename (by-name rows only) and replace or clear the photo. `DELETE` also removes the photo, receipt and expense.
+- **Kept for compatibility:** `supplierName`, `invoiceNumber`, `paymentMethod`, and the item-linked fields (`warehouseProductId`, `packagingMaterialId`, `addToStock`), plus `product-options` and `groups` (now marked legacy). `totalSpent`, `totalSpentByCurrency` and `totalItems` remain in `summary` and are deprecated.
+- **Migrations:** `20261212_600000_purchases_packaging_auto_order` (additive) and then `20261212_600001_purchase_image_media_constraints` (replaces the MediaAsset owner checks to allow `PURCHASE_IMAGE`).

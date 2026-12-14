@@ -387,9 +387,10 @@ model ShopOrder {
   createdAt      DateTime              @default(now())
   updatedAt      DateTime              @updatedAt
 
-  store Store           @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  promo ShopPromoCode?  @relation(fields: [promoCodeId], references: [id], onDelete: SetNull)
-  items ShopOrderItem[]
+  store     Store               @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  promo     ShopPromoCode?      @relation(fields: [promoCodeId], references: [id], onDelete: SetNull)
+  items     ShopOrderItem[]
+  autoOrder PackagingAutoOrder?
 
   @@index([storeId, createdAt])
   @@index([status, createdAt])
@@ -464,6 +465,7 @@ model MerchantPurchase {
   expense           Expense?           @relation(fields: [expenseId], references: [id], onDelete: SetNull)
   shopProduct       ShopProduct?       @relation(fields: [shopProductId], references: [id], onDelete: SetNull)
   shopOrderItem     ShopOrderItem?     @relation(fields: [shopOrderItemId], references: [id], onDelete: SetNull)
+  image             MediaAsset?
 
   @@index([storeId, purchaseDate])
   @@index([storeId, source])
@@ -1100,6 +1102,7 @@ model Store {
   inventoryBarcodes       InventoryBarcode[]
   mediaAssets             MediaAsset[]
   packagingMaterials      PackagingMaterial[]
+  packagingAutoOrders     PackagingAutoOrder[]
   adsConnections          AdsConnection[]
   adsBusinessAccounts     AdsBusinessAccount[]
   roles                   Role[]
@@ -1854,6 +1857,8 @@ enum MediaAssetPurpose {
   VARIANT
   RECEIPT
   PACKAGING
+  // Photo of a manual (External) purchase from Add Purchase.
+  PURCHASE_IMAGE
 }
 
 model ProductCategory {
@@ -2135,6 +2140,9 @@ model MediaAsset {
   // PACKAGING purpose only: photo of a merchant-created packaging material.
   packagingMaterialId String?             @unique
   packagingMaterial   PackagingMaterial?  @relation(fields: [packagingMaterialId], references: [id], onDelete: SetNull)
+  // PURCHASE_IMAGE purpose only: photo of a manual purchase.
+  merchantPurchaseId  String?             @unique
+  merchantPurchase    MerchantPurchase?   @relation(fields: [merchantPurchaseId], references: [id], onDelete: SetNull)
 
   @@index([storeId, status, expiresAt])
   @@index([productId, position])
@@ -2173,6 +2181,15 @@ model PackagingMaterial {
   unit                PackagingUnit @default(PIECES)
   minimumLevel        Int           @default(0)
   lowStockAlert       Boolean       @default(true)
+  // Auto Order: when available stock reaches minimumLevel, Zomaal places a
+  // COD Shop order for autoOrderQuantity of the linked Shop item. Shop
+  // packaging only (zomaalShopVariantId set).
+  autoOrderEnabled    Boolean       @default(false)
+  autoOrderQuantity   Int?
+  // Start of the current low-stock episode for Auto Order: set when Auto
+  // Order is (re)configured or stock is seen above the minimum again. A
+  // cancelled auto-order pauses reordering until the next episode.
+  autoOrderArmedAt    DateTime?
   isActive            Boolean       @default(true)
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
@@ -2184,9 +2201,37 @@ model PackagingMaterial {
   requirements  ProductPackagingRequirement[]
   image         MediaAsset?
   purchases     MerchantPurchase[]
+  autoOrders    PackagingAutoOrder[]
 
   @@unique([storeId, zomaalShopVariantId])
   @@index([storeId, isActive])
+}
+
+enum PackagingAutoOrderStatus {
+  PLACED
+  FAILED
+}
+
+// One Auto Order attempt for a packaging material: either the Shop order it
+// placed, or why it could not order (merchant is notified once per reason
+// per low-stock episode).
+model PackagingAutoOrder {
+  id                  String                   @id @default(uuid())
+  storeId             String
+  packagingMaterialId String
+  status              PackagingAutoOrderStatus
+  quantity            Int
+  shopOrderId         String?                  @unique
+  failureCode         String?
+  failureMessage      String?
+  createdAt           DateTime                 @default(now())
+
+  store             Store             @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  packagingMaterial PackagingMaterial @relation(fields: [packagingMaterialId], references: [id], onDelete: Cascade)
+  shopOrder         ShopOrder?        @relation(fields: [shopOrderId], references: [id], onDelete: SetNull)
+
+  @@index([packagingMaterialId, createdAt])
+  @@index([storeId, createdAt])
 }
 
 model ProductPackagingRequirement {

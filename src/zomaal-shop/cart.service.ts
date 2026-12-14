@@ -18,7 +18,7 @@ import {
 
 export const MAX_LINE_QUANTITY = 10000;
 
-const CART_INCLUDE = {
+export const CART_INCLUDE = {
   product: {
     include: {
       category: { select: { isActive: true } },

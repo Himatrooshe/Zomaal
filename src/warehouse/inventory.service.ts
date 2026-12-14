@@ -1,3 +1,4 @@
+import { signalPackagingStockChanged } from '../common/packaging-stock-signal';
 import {
   ConflictException,
   Injectable,
@@ -26,6 +27,8 @@ export class InventoryService {
     dto: AdjustInventoryDto,
   ) {
     const store = await this.stores.requireStore(userId);
+    // Auto Order re-checks this store shortly after (debounced, reads committed stock).
+    signalPackagingStockChanged(store.id);
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
         return await this.prisma.$transaction(
@@ -128,6 +131,7 @@ export class InventoryService {
       idempotencyKey: string;
     },
   ) {
+    signalPackagingStockChanged(storeId);
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
         return await this.prisma.$transaction(
@@ -274,6 +278,8 @@ export class InventoryService {
     dto: SetInventoryOnHandDto,
   ) {
     const store = await this.stores.requireStore(userId);
+    // Auto Order re-checks this store shortly after (debounced, reads committed stock).
+    signalPackagingStockChanged(store.id);
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
         return await this.prisma.$transaction(

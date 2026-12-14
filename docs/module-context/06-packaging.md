@@ -74,3 +74,17 @@ Client answers above were checked against the original Google Doc Q6.1–Q6.4. F
 ### Deployed fix retest — 20 October 2026
 
 Commit `b1ee535`, revision `zomaal-backend-00063-qdf`: 208/208 live observations passed. Image retries/concurrency, integer bounds, trimmed reasons and scheduled in-app alerts are fixed. Owner WhatsApp uses a durable queue with actual dependency status; the live status is BLOCKED / WHATSAPP_DISABLED. Client Meta setup and an approved inventory template are still required before owner receipt can be accepted. See [fix verification and responses](../final-test/packaging/fix-verification-2026-10-20.md). The audit section above records the pre-fix state.
+
+## Shop packaging and Auto Order — 12 December 2026
+
+Client decisions: the merchant can add a Shop item to packaging before buying it. Auto Order really places Shop orders, and only for Shop packaging.
+
+- **Add from Shop:** `POST /warehouse/packaging/shop-items {shopProductId, shopVariantId?}` adds the item with 0 stock. The call is idempotent and returns `created: false` if the item is already there. A product with variants needs a variant. Shop deliveries then credit the same item.
+- **List and summary:** list items carry `shop` (product and variant IDs, size and colour, price in Shop currency, whether it can be bought now and why not) and `autoOrder {enabled, quantity}`. `GET /warehouse/packaging/summary` returns the chip counts and `needsReorder` for the banner. Details also include the product image and variants for "Used in Products", plus `autoOrderState`.
+- **Auto Order:** `PUT /warehouse/packaging/:id/auto-order {enabled, quantity}` needs `products.edit`, `shop.purchase` and the plan's `shop` feature. When available stock is at or below the minimum level, Zomaal places one PENDING cash-on-delivery Shop order for `quantity` to the default Shop address. Shop stock, prices and the COD rules are the same as checkout. The merchant's cart isn't touched. The merchant can cancel while it's pending.
+  - Only one open auto-order per item.
+  - A cancelled auto-order pauses Auto Order until stock goes back above the minimum.
+  - If it can't order, the merchant gets one notification per reason, the switch stays on, and it retries on the next stock change. Reasons: no address, out of stock, item removed, subscription inactive, and so on.
+  - Every attempt is kept in `PackagingAutoOrder`.
+- **When it runs:** immediately when switched on, and a few seconds after any packaging stock change in that store. A sweep, `POST /internal/packaging/auto-orders/run` (`PACKAGING_AUTO_ORDER_SCHEDULER_ENABLED` / `_SECRET`), is an optional safety net and is off by default.
+- **Notifications:** in-app rows with type `PACKAGING_AUTO_ORDER`, shown to members with `products.view`. Push delivery for this type has to be registered by the Notifications module.

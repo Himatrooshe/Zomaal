@@ -140,6 +140,21 @@ export function validateEnvironment(
       'NOTIFICATIONS_SCHEDULER_SECRET must be at least 32 characters when notification evaluation is enabled',
     );
 
+  const autoOrderSchedulerEnabled =
+    asString(config.PACKAGING_AUTO_ORDER_SCHEDULER_ENABLED) || 'false';
+  const autoOrderSchedulerSecret = asString(
+    config.PACKAGING_AUTO_ORDER_SCHEDULER_SECRET,
+  );
+  if (!['true', 'false'].includes(autoOrderSchedulerEnabled))
+    errors.push('PACKAGING_AUTO_ORDER_SCHEDULER_ENABLED must be true or false');
+  if (
+    autoOrderSchedulerEnabled === 'true' &&
+    autoOrderSchedulerSecret.length < 32
+  )
+    errors.push(
+      'PACKAGING_AUTO_ORDER_SCHEDULER_SECRET must be at least 32 characters when the Auto Order sweep is enabled',
+    );
+
   const accountsSchedulerEnabled =
     asString(config.ACCOUNTS_SCHEDULER_ENABLED) || 'false';
   const accountsSchedulerSecret = asString(config.ACCOUNTS_SCHEDULER_SECRET);

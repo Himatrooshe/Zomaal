@@ -36,15 +36,20 @@ import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import type { Response } from 'express';
 import { ApiErrorDto } from '../common/dto/api-error.dto';
 import {
+  AddShopPackagingDto,
   CreatePackagingDto,
   PackagingListQueryDto,
   UpdatePackagingDto,
 } from './dto/packaging.dto';
 import {
+  AddShopPackagingResponseDto,
   ArchivePackagingResponseDto,
   OwnedPackagingMaterialResponseDto,
   PackagingMaterialDetailResponseDto,
+  PackagingSummaryResponseDto,
 } from './dto/packaging-response.dto';
+import { RequirePlanFeature } from '../billing/billing.decorators';
+import { PLAN_FEATURES } from '../billing/plan-features';
 import { MediaService } from './media.service';
 import { PackagingService } from './packaging.service';
 
@@ -68,7 +73,7 @@ export class PackagingController {
   @ApiOperation({
     summary: 'List packaging owned by the current merchant',
     description:
-      'Packaging list screen and the Add Product packaging selector. Returns active materials, both bought from Zomaal Shop (source SHOP) and added by the merchant (source MANUAL), sorted by name. available is on-hand minus reserved and damaged.',
+      'Auto Packaging list and the Add Product packaging selector. Returns active materials, both from Zomaal Shop (source SHOP, with shop variant/price/availability in shop) and added by the merchant (source MANUAL), sorted by name. available is on-hand minus reserved and damaged. An empty list is 200 [] (empty state).',
   })
   @ApiOkResponse({ type: [OwnedPackagingMaterialResponseDto] })
   @ApiBadRequestResponse({
@@ -81,6 +86,46 @@ export class PackagingController {
   })
   list(@CurrentUser() user: JwtPayload, @Query() query: PackagingListQueryDto) {
     return this.packaging.listOwned(user.userId, query);
+  }
+
+  // Declared before :id so "summary" is never read as an id.
+  @Get('summary')
+  @RequirePermission(PERMISSIONS.PRODUCTS_VIEW)
+  @ApiOperation({
+    summary: 'Auto Packaging chip counts and the reorder banner',
+    description:
+      'Counts of active packaging by stock status (All / Low Stock / Out of Stock) and needsReorder for "N items need reordering".',
+  })
+  @ApiOkResponse({ type: PackagingSummaryResponseDto })
+  summary(
+    @CurrentUser() user: JwtPayload,
+  ): Promise<PackagingSummaryResponseDto> {
+    return this.packaging.summary(user.userId);
+  }
+
+  @Post('shop-items')
+  @RequirePermission(PERMISSIONS.PRODUCTS_ADD, PERMISSIONS.SHOP_VIEW)
+  @RequirePlanFeature(PLAN_FEATURES.SHOP)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Add a Zomaal Shop item to the packaging list (before buying)',
+    description:
+      'Creates SHOP packaging with 0 stock for that Shop product/variant ("Packaging Added!"). Buying it later adds the delivered quantity to this same item. Re-adding returns the existing item with created=false (an archived one is restored).',
+  })
+  @ApiCreatedResponse({ type: AddShopPackagingResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Variant missing, unknown or not allowed for this product.',
+    type: ApiErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Shop product not found or not on sale.',
+    type: ApiErrorDto,
+  })
+  addFromShop(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: AddShopPackagingDto,
+  ): Promise<AddShopPackagingResponseDto> {
+    return this.packaging.addFromShop(user.userId, dto);
   }
 
   @Post()
@@ -111,7 +156,7 @@ export class PackagingController {
   @ApiOperation({
     summary: 'Packaging details',
     description:
-      'Stock, minimum level and the products that use it. For stock history call GET /warehouse/inventory/items/{inventoryItemId}/movements; for Update stock call PUT /warehouse/inventory/items/{inventoryItemId}/stock.',
+      'Stock, minimum level, Shop variant/price, Auto Order state and the products (with their variants) that use it. For stock history call GET /warehouse/inventory/items/{inventoryItemId}/movements; for Update stock call PUT /warehouse/inventory/items/{inventoryItemId}/stock.',
   })
   @ApiOkResponse({ type: PackagingMaterialDetailResponseDto })
   @ApiBadRequestResponse({

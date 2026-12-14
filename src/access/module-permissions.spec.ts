@@ -13,6 +13,7 @@ import { CategoryController } from '../warehouse/category.controller';
 import { InventoryController } from '../warehouse/inventory.controller';
 import { MediaController } from '../warehouse/media.controller';
 import { PurchasesController } from '../zomaal-shop/purchases.controller';
+import { PackagingAutoOrderController } from '../zomaal-shop/packaging-auto-order.controller';
 import { PackagingController } from '../warehouse/packaging.controller';
 import { ProductController } from '../warehouse/product.controller';
 import { PermissionGuard } from './permission.guard';
@@ -62,6 +63,7 @@ const GATED: [ControllerClass, string][] = [
   [MetaAdsController, 'ads'],
   [DuplicateOrdersController, 'customers'],
   [PurchasesController, 'purchases'],
+  [PackagingAutoOrderController, 'products + shop'],
 ];
 
 // Owner-only store connection admin: connecting/syncing a platform is not a
@@ -111,6 +113,17 @@ describe('module permission gating', () => {
     ]);
     expect(required(ProductController, 'create')).toEqual([
       PERMISSIONS.PRODUCTS_ADD,
+    ]);
+    // Auto Order lets Zomaal place Shop orders, so it needs both.
+    expect(required(PackagingAutoOrderController, 'configure')).toEqual([
+      PERMISSIONS.PRODUCTS_EDIT,
+      PERMISSIONS.SHOP_PURCHASE,
+    ]);
+    expect(required(PurchasesController, 'uploadImage')).toEqual([
+      PERMISSIONS.PURCHASES_MANAGE,
+    ]);
+    expect(required(PurchasesController, 'get')).toEqual([
+      PERMISSIONS.PURCHASES_VIEW,
     ]);
     expect(required(CategoryController, 'archive')).toEqual([
       PERMISSIONS.PRODUCTS_DELETE,

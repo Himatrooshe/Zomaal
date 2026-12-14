@@ -9,12 +9,16 @@ import {
   ExpensePaymentMethod,
   InventoryItemKind,
   InventoryMovementType,
+  MediaAssetPurpose,
+  MediaAssetStatus,
   MerchantPurchase,
   MerchantPurchaseSource,
   Prisma,
   WarehouseProductKind,
   WarehouseProductStatus,
 } from '@prisma/client';
+import type { Response } from 'express';
+import { dateInZone } from '../common/calendar-date.util';
 import { assertPersistedMoney } from '../common/persisted-money';
 import { PrismaService } from '../prisma/prisma.service';
 import type { StoreAccess } from '../access/store-access.service';
@@ -22,7 +26,10 @@ import {
   attachReceipt,
   receiptPreviewPath,
 } from '../common/media/attach-receipt.util';
-import { MediaService } from '../warehouse/media.service';
+import {
+  MediaService,
+  type WarehouseMediaUploadFile,
+} from '../warehouse/media.service';
 import {
   isWriteConflict,
   moveOnHandInTx,
@@ -33,19 +40,30 @@ import type {
   CreatePurchaseDto,
   ListPurchasesDto,
   PurchaseItemType,
+  PurchaseListResponseDto,
   PurchaseListTab,
+  PurchaseResponseDto,
+  PurchaseRowItemType,
+  PurchaseUploadResponseDto,
   UpdatePurchaseDto,
-} from './dto/shop.dto';
-import { createPurchaseExpense } from './purchase-expense.util';
+} from './dto/purchases.dto';
+import {
+  createPurchaseExpense,
+  purchaseExpenseTitle,
+} from './purchase-expense.util';
 import { money } from './shop-pricing.util';
 
 const PURCHASE_INCLUDE = {
   expense: { select: { id: true, paymentMethod: true, receiptUrl: true } },
+  image: { select: { id: true } },
 } satisfies Prisma.MerchantPurchaseInclude;
 
 type PurchaseRow = Prisma.MerchantPurchaseGetPayload<{
   include: typeof PURCHASE_INCLUDE;
 }>;
+
+const DEFAULT_PAGE_SIZE = 50;
+const NAMED_UNIT_LABEL = 'piece';
 
 const STOCK_IN_USE =
   'Part of this stock is already reserved, sold or marked damaged, so this purchase can’t be reduced. Adjust the stock first.';
@@ -146,17 +164,51 @@ function whereForKey(
   }
 }
 
-function sourceLabel(source: MerchantPurchaseSource): 'Manual' | 'From Shop' {
-  return source === MerchantPurchaseSource.SHOP ? 'From Shop' : 'Manual';
+function sourceLabel(source: MerchantPurchaseSource): 'External' | 'In App' {
+  return source === MerchantPurchaseSource.SHOP ? 'In App' : 'External';
+}
+
+function sourceTab(source: MerchantPurchaseSource): 'EXTERNAL' | 'IN_APP' {
+  return source === MerchantPurchaseSource.SHOP ? 'IN_APP' : 'EXTERNAL';
+}
+
+/** True for an External purchase typed by name (no product/packaging link). */
+function isNamed(
+  p: Pick<
+    MerchantPurchase,
+    | 'source'
+    | 'warehouseProductId'
+    | 'warehouseVariantId'
+    | 'packagingMaterialId'
+  >,
+) {
+  return (
+    p.source === MerchantPurchaseSource.MANUAL &&
+    !p.warehouseProductId &&
+    !p.warehouseVariantId &&
+    !p.packagingMaterialId
+  );
 }
 
 /** Zomaal Shop deliveries are credited as packaging. */
 function itemType(
-  p: Pick<MerchantPurchase, 'source' | 'packagingMaterialId'>,
-): PurchaseItemType {
-  return p.packagingMaterialId || p.source === MerchantPurchaseSource.SHOP
-    ? 'PACKAGING'
-    : 'PRODUCT';
+  p: Pick<
+    MerchantPurchase,
+    | 'source'
+    | 'packagingMaterialId'
+    | 'warehouseProductId'
+    | 'warehouseVariantId'
+  >,
+): PurchaseRowItemType {
+  if (p.packagingMaterialId || p.source === MerchantPurchaseSource.SHOP)
+    return 'PACKAGING';
+  return p.warehouseProductId || p.warehouseVariantId ? 'PRODUCT' : 'OTHER';
+}
+
+function nextDay(day: string): string {
+  const date = new Date(`${day}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
 }
 
 function quantityLabel(quantity: number, unitLabel: string) {
@@ -170,85 +222,160 @@ export class PurchasesService {
     private readonly media: MediaService,
   ) {}
 
-  async list(storeId: string, query: ListPurchasesDto = {}) {
+  /**
+   * Purchases List: one card per purchase (newest first), the Total Purchase
+   * Cost card in store currency and the per-tab counts. Tab totals and
+   * counts follow the same dates and search.
+   */
+  async list(
+    access: Pick<StoreAccess, 'storeId' | 'baseCurrency'>,
+    query: ListPurchasesDto = {},
+  ): Promise<PurchaseListResponseDto> {
+    const { storeId, baseCurrency } = access;
     const source = this.resolveSource(query.tab, query.source);
-    const rows = await this.prisma.merchantPurchase.findMany({
-      where: {
-        storeId,
-        ...(source ? { source } : {}),
-        ...(query.search
-          ? {
-              productName: {
-                contains: query.search.trim(),
-                mode: 'insensitive',
-              },
-            }
-          : {}),
-      },
-      orderBy: [{ purchaseDate: 'desc' }, { createdAt: 'desc' }],
-    });
+    const range = this.dateRange(query);
+    const search = query.search?.trim() || undefined;
+    const baseWhere: Prisma.MerchantPurchaseWhereInput = {
+      storeId,
+      ...(range ? { purchaseDate: range } : {}),
+      ...(search
+        ? { productName: { contains: search, mode: 'insensitive' } }
+        : {}),
+    };
+    const where: Prisma.MerchantPurchaseWhereInput = {
+      ...baseWhere,
+      ...(source ? { source } : {}),
+    };
+    const page = query.page ?? 1;
+    const limit = query.limit ?? DEFAULT_PAGE_SIZE;
 
-    const groups = new Map<string, MerchantPurchase[]>();
-    for (const row of rows) {
-      const key = groupKey(row);
-      groups.set(key, [...(groups.get(key) ?? []), row]);
-    }
+    const [rows, totals, byCurrency] = await Promise.all([
+      this.prisma.merchantPurchase.findMany({
+        where,
+        include: PURCHASE_INCLUDE,
+        orderBy: [
+          { purchaseDate: 'desc' },
+          { createdAt: 'desc' },
+          { id: 'desc' },
+        ],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.sourceTotals(storeId, baseCurrency, range, search),
+      this.prisma.merchantPurchase.groupBy({
+        by: ['currency'],
+        where,
+        _sum: { totalCost: true },
+        orderBy: { currency: 'asc' },
+      }),
+    ]);
 
-    // Money is never summed across currencies.
-    const spent = new Map<string, Prisma.Decimal>();
-    for (const row of rows) {
-      spent.set(
-        row.currency,
-        (spent.get(row.currency) ?? new Prisma.Decimal(0)).plus(row.totalCost),
-      );
-    }
-    const byCurrency = [...spent.entries()].map(([currency, amount]) => ({
-      currency,
-      amount: amount.toFixed(2),
+    const selected = totals.filter((t) => !source || t.source === source);
+    const sum = <K extends 'count' | 'quantity' | 'unconverted'>(
+      list: typeof totals,
+      key: K,
+    ) => list.reduce((acc, t) => acc + t[key], 0);
+    const totalCost = selected.reduce(
+      (acc, t) => acc.plus(t.storeCurrencyTotal),
+      new Prisma.Decimal(0),
+    );
+    const purchaseCount = sum(selected, 'count');
+    const legacyByCurrency = byCurrency.map((g) => ({
+      currency: g.currency,
+      amount: (g._sum.totalCost ?? new Prisma.Decimal(0)).toFixed(2),
     }));
+    const count = (s: MerchantPurchaseSource) =>
+      totals.find((t) => t.source === s)?.count ?? 0;
 
     return {
       summary: {
+        totalPurchaseCost: totalCost.toFixed(2),
+        currency: baseCurrency,
+        itemCount: sum(selected, 'quantity'),
+        purchaseCount,
+        unconvertedCount: sum(selected, 'unconverted'),
+        counts: {
+          all: sum(totals, 'count'),
+          external: count(MerchantPurchaseSource.MANUAL),
+          inApp: count(MerchantPurchaseSource.SHOP),
+        },
         totalSpent:
-          byCurrency.length === 1
-            ? byCurrency[0].amount
-            : byCurrency.length === 0
+          legacyByCurrency.length === 1
+            ? legacyByCurrency[0].amount
+            : legacyByCurrency.length === 0
               ? '0.00'
               : null,
-        currency: byCurrency.length === 1 ? byCurrency[0].currency : null,
-        totalSpentByCurrency: byCurrency,
-        totalItems: rows.reduce((sum, r) => sum + r.quantity, 0),
-        purchaseCount: rows.length,
-        productCount: groups.size,
+        totalSpentByCurrency: legacyByCurrency,
+        totalItems: sum(selected, 'quantity'),
       },
-      items: [...groups.entries()].map(([key, list]) => {
-        const latest = list[0];
-        const totalQty = list.reduce((sum, r) => sum + r.quantity, 0);
-        const total = list.reduce(
-          (sum, r) => sum.plus(r.totalCost),
-          new Prisma.Decimal(0),
-        );
-        return {
-          key,
-          source: latest.source,
-          sourceLabel: sourceLabel(latest.source),
-          itemType: itemType(latest),
-          productName: latest.productName,
-          imageUrl: list.find((r) => r.imageUrl)?.imageUrl ?? null,
-          unitLabel: latest.unitLabel,
-          totalQuantity: totalQty,
-          quantityLabel: quantityLabel(totalQty, latest.unitLabel),
-          totalCost: total.toFixed(2),
-          currency: latest.currency,
-          lastUnitPrice: money(latest.unitPrice),
-          /** Figma list card price (last unit / box price). */
-          lastBoxPrice: money(latest.unitPrice),
-          lastPurchaseDate: latest.purchaseDate.toISOString(),
-          purchaseCount: list.length,
-          editable: latest.source === MerchantPurchaseSource.MANUAL,
-        };
-      }),
+      items: rows.map((r) => this.toResponse(r)),
+      pagination: {
+        total: purchaseCount,
+        page,
+        limit,
+        totalPages: Math.ceil(purchaseCount / limit),
+      },
     };
+  }
+
+  /** Purchase Details: date, quantity, price and receipt of one purchase. */
+  async get(storeId: string, id: string): Promise<PurchaseResponseDto> {
+    const row = await this.prisma.merchantPurchase.findFirst({
+      where: { id, storeId },
+      include: PURCHASE_INCLUDE,
+    });
+    if (!row) throw new NotFoundException('Purchase not found');
+    return this.toResponse(row);
+  }
+
+  async uploadImage(
+    storeId: string,
+    file?: WarehouseMediaUploadFile,
+  ): Promise<PurchaseUploadResponseDto> {
+    return this.uploadResponse(
+      await this.media.uploadForStore(
+        storeId,
+        MediaAssetPurpose.PURCHASE_IMAGE,
+        file,
+      ),
+    );
+  }
+
+  async uploadReceipt(
+    storeId: string,
+    file?: WarehouseMediaUploadFile,
+  ): Promise<PurchaseUploadResponseDto> {
+    return this.uploadResponse(
+      await this.media.uploadForStore(storeId, MediaAssetPurpose.RECEIPT, file),
+    );
+  }
+
+  async streamImage(storeId: string, id: string, response: Response) {
+    const asset = await this.prisma.mediaAsset.findFirst({
+      where: {
+        storeId,
+        merchantPurchaseId: id,
+        merchantPurchase: { storeId },
+      },
+      select: { id: true },
+    });
+    if (!asset) throw new NotFoundException('Purchase image not found');
+    return this.media.streamForStore(storeId, asset.id, response);
+  }
+
+  async streamReceipt(storeId: string, id: string, response: Response) {
+    const row = await this.prisma.merchantPurchase.findFirst({
+      where: { id, storeId },
+      select: { expenseId: true },
+    });
+    const asset = row?.expenseId
+      ? await this.prisma.mediaAsset.findFirst({
+          where: { storeId, expenseId: row.expenseId },
+          select: { id: true },
+        })
+      : null;
+    if (!asset) throw new NotFoundException('Receipt not found');
+    return this.media.streamForStore(storeId, asset.id, response);
   }
 
   async group(storeId: string, key: string) {
@@ -266,7 +393,7 @@ export class PurchasesService {
       sourceLabel: sourceLabel(latest.source),
       itemType: itemType(latest),
       productName: latest.productName,
-      imageUrl: rows.find((r) => r.imageUrl)?.imageUrl ?? null,
+      imageUrl: rows.map(purchaseImageUrl).find((url) => url !== null) ?? null,
       unitLabel: latest.unitLabel,
       quantityLabel: quantityLabel(totalQty, latest.unitLabel),
       warehouseProductId: latest.warehouseProductId,
@@ -297,31 +424,48 @@ export class PurchasesService {
     };
   }
 
-  async create(access: StoreAccess, dto: CreatePurchaseDto) {
+  async create(
+    access: StoreAccess,
+    dto: CreatePurchaseDto,
+  ): Promise<PurchaseResponseDto> {
     const { storeId } = access;
     if (dto.packagingMaterialId && dto.warehouseProductId) {
       throw new BadRequestException(
         'Choose either a product or a packaging item, not both.',
       );
     }
-    const target = dto.packagingMaterialId
+    const linked = !!(dto.packagingMaterialId || dto.warehouseProductId);
+    if (!linked && dto.warehouseVariantId) {
+      throw new BadRequestException(
+        'warehouseVariantId needs its warehouseProductId.',
+      );
+    }
+    // Add Purchase records what was bought outside the app by name. It is a
+    // cost record only; stock is updated from the product itself.
+    if (!linked && dto.addToStock === true) {
+      throw new BadRequestException(
+        'A purchase recorded by name can’t add stock. Update the stock from the product or packaging instead.',
+      );
+    }
+    const target: PurchaseTarget = dto.packagingMaterialId
       ? await this.packagingTarget(storeId, dto.packagingMaterialId)
-      : await this.productTarget(
-          storeId,
-          dto.warehouseProductId!,
-          dto.warehouseVariantId,
-        );
-    const addToStock = dto.addToStock ?? true;
+      : dto.warehouseProductId
+        ? await this.productTarget(
+            storeId,
+            dto.warehouseProductId,
+            dto.warehouseVariantId,
+          )
+        : this.namedTarget(dto.productName);
+    const addToStock = linked ? (dto.addToStock ?? true) : false;
     const unitPrice = new Prisma.Decimal(dto.unitPrice);
     assertPersistedMoney(unitPrice, 'unitPrice');
     const totalCost = unitPrice.times(dto.quantity).toDecimalPlaces(2);
     assertPersistedMoney(totalCost, 'totalCost');
-    const supplierName = this.selectedSupplier(
-      dto.supplierName,
-      target.supplierNames,
-    );
+    const supplierName = linked
+      ? this.selectedSupplier(dto.supplierName, target.supplierNames)
+      : this.freeSupplier(dto.supplierName);
     const invoiceNumber = this.invoiceNumber(dto.invoiceNumber);
-    const purchaseDate = this.parseDate(dto.purchaseDate);
+    const purchaseDate = this.parseDate(dto.purchaseDate, dto.timezone);
     const notes = dto.notes?.trim() || null;
 
     const row = await this.serializable(async (tx) => {
@@ -364,8 +508,11 @@ export class PurchasesService {
           stockAdded: addToStock,
           expenseId: expense.id,
         },
-        include: PURCHASE_INCLUDE,
+        select: { id: true },
       });
+      if (dto.imageAssetId) {
+        await attachPurchaseImage(tx, storeId, dto.imageAssetId, created.id);
+      }
       if (addToStock) {
         await moveOnHandInTx(
           tx,
@@ -382,14 +529,28 @@ export class PurchasesService {
           },
         );
       }
-      return created;
+      return tx.merchantPurchase.findUniqueOrThrow({
+        where: { id: created.id },
+        include: PURCHASE_INCLUDE,
+      });
     });
     return this.toResponse(row);
   }
 
-  async update(storeId: string, id: string, dto: UpdatePurchaseDto) {
+  async update(
+    storeId: string,
+    id: string,
+    dto: UpdatePurchaseDto,
+  ): Promise<PurchaseResponseDto> {
     const result = await this.serializable(async (tx) => {
       const row = await this.requireEditable(storeId, id, tx);
+      const named = isNamed(row);
+      if (dto.productName !== undefined && !named) {
+        throw new BadRequestException(
+          'This purchase is linked to a product or packaging item; its name follows that item.',
+        );
+      }
+      const productName = dto.productName ?? row.productName;
       const quantity = dto.quantity ?? row.quantity;
       const unitPrice =
         dto.unitPrice !== undefined
@@ -401,17 +562,19 @@ export class PurchasesService {
       const supplierName =
         dto.supplierName === undefined
           ? row.supplierName
-          : this.selectedSupplier(
-              dto.supplierName,
-              await this.targetSuppliers(tx, storeId, row),
-            );
+          : named
+            ? this.freeSupplier(dto.supplierName)
+            : this.selectedSupplier(
+                dto.supplierName,
+                await this.targetSuppliers(tx, storeId, row),
+              );
       const invoiceNumber =
         dto.invoiceNumber === undefined
           ? row.invoiceNumber
           : this.invoiceNumber(dto.invoiceNumber);
       const purchaseDate =
         dto.purchaseDate !== undefined
-          ? this.parseDate(dto.purchaseDate)
+          ? this.parseDate(dto.purchaseDate, dto.timezone)
           : row.purchaseDate;
       const notes =
         dto.notes !== undefined ? dto.notes?.trim() || null : row.notes;
@@ -428,6 +591,17 @@ export class PurchasesService {
       const replacedReceipt =
         previousReceipt && previousReceipt.id !== dto.receiptAssetId
           ? previousReceipt
+          : null;
+      const previousImage =
+        dto.imageAssetId !== undefined
+          ? await tx.mediaAsset.findUnique({
+              where: { merchantPurchaseId: id },
+              select: { id: true },
+            })
+          : null;
+      const replacedImage =
+        previousImage && previousImage.id !== dto.imageAssetId
+          ? previousImage
           : null;
 
       if (inventoryItemId) {
@@ -451,6 +625,7 @@ export class PurchasesService {
         await tx.expense.update({
           where: { id: expenseId },
           data: {
+            title: purchaseExpenseTitle(productName),
             amount: totalCost,
             spentAt: purchaseDate,
             notes,
@@ -467,7 +642,7 @@ export class PurchasesService {
       } else {
         const expense = await createPurchaseExpense(tx, {
           storeId,
-          productName: row.productName,
+          productName,
           amount: totalCost,
           paymentMethod: dto.paymentMethod ?? ExpensePaymentMethod.CASH,
           spentAt: purchaseDate,
@@ -483,9 +658,20 @@ export class PurchasesService {
         }
       }
 
+      if (replacedImage) {
+        await tx.mediaAsset.update({
+          where: { id: replacedImage.id },
+          data: { merchantPurchaseId: null },
+        });
+      }
+      if (dto.imageAssetId && dto.imageAssetId !== previousImage?.id) {
+        await attachPurchaseImage(tx, storeId, dto.imageAssetId, id);
+      }
+
       const updated = await tx.merchantPurchase.update({
         where: { id },
         data: {
+          productName,
           supplierName,
           invoiceNumber,
           quantity,
@@ -497,19 +683,19 @@ export class PurchasesService {
         },
         include: PURCHASE_INCLUDE,
       });
-      return { updated, replacedReceipt };
+      return { updated, replaced: [replacedReceipt, replacedImage] };
     });
 
-    if (result.replacedReceipt) {
-      await this.media
-        .deleteAttachedAsset(result.replacedReceipt.id)
-        .catch(() => undefined);
+    for (const asset of result.replaced) {
+      if (asset) {
+        await this.media.deleteAttachedAsset(asset.id).catch(() => undefined);
+      }
     }
     return this.toResponse(result.updated);
   }
 
   async remove(storeId: string, id: string) {
-    const receipt = await this.serializable(async (tx) => {
+    const assets = await this.serializable(async (tx) => {
       const row = await this.requireEditable(storeId, id, tx);
       const inventoryItemId = row.stockAdded
         ? await this.stockItemId(row, tx)
@@ -520,6 +706,10 @@ export class PurchasesService {
             select: { id: true },
           })
         : null;
+      const image = await tx.mediaAsset.findUnique({
+        where: { merchantPurchaseId: id },
+        select: { id: true },
+      });
 
       if (inventoryItemId) {
         await this.moveStock(tx, storeId, inventoryItemId, -row.quantity, {
@@ -531,11 +721,13 @@ export class PurchasesService {
       if (row.expenseId) {
         await tx.expense.delete({ where: { id: row.expenseId } });
       }
-      return receipt;
+      return [receipt, image];
     });
 
-    if (receipt) {
-      await this.media.deleteAttachedAsset(receipt.id).catch(() => undefined);
+    for (const asset of assets) {
+      if (asset) {
+        await this.media.deleteAttachedAsset(asset.id).catch(() => undefined);
+      }
     }
     return { message: 'Purchase deleted' };
   }
@@ -682,11 +874,114 @@ export class PurchasesService {
     source?: MerchantPurchaseSource,
   ): MerchantPurchaseSource | undefined {
     if (tab && tab !== 'ALL') {
-      return tab === 'FROM_SHOP'
+      return tab === 'FROM_SHOP' || tab === 'IN_APP'
         ? MerchantPurchaseSource.SHOP
         : MerchantPurchaseSource.MANUAL;
     }
     return source;
+  }
+
+  /** Local calendar days [from, to] as UTC instants [gte, lt). */
+  private dateRange(query: {
+    from?: string;
+    to?: string;
+    timezone?: string;
+  }): { gte?: Date; lt?: Date } | null {
+    if (!query.from && !query.to) return null;
+    const timezone = query.timezone ?? 'UTC';
+    if (query.from && query.to && query.from > query.to) {
+      throw new BadRequestException('from must be on or before to');
+    }
+    return {
+      ...(query.from ? { gte: dateInZone(query.from, timezone) } : {}),
+      ...(query.to ? { lt: dateInZone(nextDay(query.to), timezone) } : {}),
+    };
+  }
+
+  /**
+   * Count, quantity and store-currency cost per source. A row in another
+   * currency (a Zomaal Shop order priced in the Shop currency) counts its
+   * Purchase costs expense, which was converted to store currency when the
+   * order was delivered. Rows without either are reported as unconverted.
+   */
+  private async sourceTotals(
+    storeId: string,
+    baseCurrency: string,
+    range: { gte?: Date; lt?: Date } | null,
+    search?: string,
+  ) {
+    const conditions = [Prisma.sql`p."storeId" = ${storeId}`];
+    if (range?.gte)
+      conditions.push(Prisma.sql`p."purchaseDate" >= ${range.gte}`);
+    if (range?.lt) conditions.push(Prisma.sql`p."purchaseDate" < ${range.lt}`);
+    if (search) {
+      const pattern = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      conditions.push(Prisma.sql`p."productName" ILIKE ${pattern}`);
+    }
+    const rows = await this.prisma.$queryRaw<
+      {
+        source: MerchantPurchaseSource;
+        count: number;
+        quantity: bigint | null;
+        total: Prisma.Decimal | null;
+        unconverted: number;
+      }[]
+    >`
+      SELECT p."source" AS "source",
+             COUNT(*)::int AS "count",
+             SUM(p."quantity")::bigint AS "quantity",
+             SUM(CASE WHEN p."currency" = ${baseCurrency} THEN p."totalCost"
+                      ELSE e."amount" END) AS "total",
+             (COUNT(*) FILTER (
+               WHERE p."currency" <> ${baseCurrency} AND e."id" IS NULL
+             ))::int AS "unconverted"
+      FROM "MerchantPurchase" p
+      LEFT JOIN "Expense" e ON e."id" = p."expenseId"
+      WHERE ${Prisma.join(conditions, ' AND ')}
+      GROUP BY p."source"`;
+    return rows.map((r) => ({
+      source: r.source,
+      count: r.count,
+      quantity: Number(r.quantity ?? 0),
+      storeCurrencyTotal: new Prisma.Decimal(r.total ?? 0),
+      unconverted: r.unconverted,
+    }));
+  }
+
+  private namedTarget(name: string | undefined): PurchaseTarget {
+    const productName = name?.trim();
+    if (!productName) throw new BadRequestException('productName is required');
+    return {
+      warehouseProductId: null,
+      warehouseVariantId: null,
+      packagingMaterialId: null,
+      supplierNames: [],
+      productName,
+      unitLabel: NAMED_UNIT_LABEL,
+      imageUrl: null,
+      inventoryItemId: null,
+    };
+  }
+
+  private freeSupplier(value: string | undefined): string | null {
+    if (value === undefined) return null;
+    const name = value.trim();
+    if (!name) throw new BadRequestException('supplierName cannot be blank');
+    return name;
+  }
+
+  private uploadResponse(asset: {
+    id: string;
+    contentType: string;
+    sizeBytes: number;
+    expiresAt: string | null;
+  }): PurchaseUploadResponseDto {
+    return {
+      id: asset.id,
+      contentType: asset.contentType,
+      sizeBytes: asset.sizeBytes,
+      expiresAt: asset.expiresAt,
+    };
   }
 
   private async productTarget(
@@ -917,10 +1212,13 @@ export class PurchasesService {
     return target?.supplierNames ?? [];
   }
 
-  private parseDate(value: string) {
+  private parseDate(value: string, timezone = 'UTC') {
     if (typeof value !== 'string')
       throw new BadRequestException('purchaseDate must be a valid date');
-    const date = new Date(value);
+    // A date-only Purchase Date is that calendar day on the phone.
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
+      ? dateInZone(value, timezone)
+      : new Date(value);
     if (Number.isNaN(date.getTime()))
       throw new BadRequestException('purchaseDate must be a valid date');
     if (date.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
@@ -954,30 +1252,36 @@ export class PurchasesService {
       expenseId: r.expenseId,
       paymentMethod: r.expense?.paymentMethod ?? null,
       receiptUrl: r.expense?.receiptUrl ?? null,
+      receiptImageUrl: r.expense?.receiptUrl
+        ? `/purchases/${r.id}/receipt`
+        : null,
+      imageUrl: purchaseImageUrl(r),
       editable: r.source === MerchantPurchaseSource.MANUAL,
       createdAt: r.createdAt.toISOString(),
     };
   }
 
-  private toResponse(r: PurchaseRow) {
-    const unit = money(r.unitPrice);
+  private toResponse(r: PurchaseRow): PurchaseResponseDto {
+    const unit = money(r.unitPrice)!;
     return {
       id: r.id,
       source: r.source,
+      tab: sourceTab(r.source),
       sourceLabel: sourceLabel(r.source),
       itemType: itemType(r),
       groupKey: groupKey(r),
       warehouseProductId: r.warehouseProductId,
       warehouseVariantId: r.warehouseVariantId,
       packagingMaterialId: r.packagingMaterialId,
+      shopProductId: r.shopProductId,
       productName: r.productName,
       unitLabel: r.unitLabel,
-      imageUrl: r.imageUrl,
+      imageUrl: purchaseImageUrl(r),
       quantity: r.quantity,
       quantityLabel: quantityLabel(r.quantity, r.unitLabel),
       unitPrice: unit,
       boxPrice: unit,
-      totalCost: money(r.totalCost),
+      totalCost: money(r.totalCost)!,
       currency: r.currency,
       purchaseDate: r.purchaseDate.toISOString(),
       supplierName: r.supplierName,
@@ -987,8 +1291,48 @@ export class PurchasesService {
       expenseId: r.expenseId,
       paymentMethod: r.expense?.paymentMethod ?? null,
       receiptUrl: r.expense?.receiptUrl ?? null,
+      receiptImageUrl: r.expense?.receiptUrl
+        ? `/purchases/${r.id}/receipt`
+        : null,
       editable: r.source === MerchantPurchaseSource.MANUAL,
       createdAt: r.createdAt.toISOString(),
     };
+  }
+}
+
+/** A photo added on Add Purchase wins over the item image snapshot. */
+function purchaseImageUrl(r: PurchaseRow): string | null {
+  return r.image ? `/purchases/${r.id}/image` : r.imageUrl;
+}
+
+/**
+ * Attaches a PURCHASE_IMAGE upload (POST /purchases/images) to a purchase:
+ * TEMPORARY -> ATTACHED, clears the 24h expiry, sets the owner. Scoped to the
+ * store and to unexpired, unattached uploads.
+ */
+async function attachPurchaseImage(
+  tx: Prisma.TransactionClient,
+  storeId: string,
+  assetId: string,
+  merchantPurchaseId: string,
+): Promise<void> {
+  const result = await tx.mediaAsset.updateMany({
+    where: {
+      id: assetId,
+      storeId,
+      purpose: MediaAssetPurpose.PURCHASE_IMAGE,
+      status: MediaAssetStatus.TEMPORARY,
+      expiresAt: { gt: new Date() },
+    },
+    data: {
+      status: MediaAssetStatus.ATTACHED,
+      expiresAt: null,
+      merchantPurchaseId,
+    },
+  });
+  if (result.count === 0) {
+    throw new BadRequestException(
+      'Image not found, already used, or expired. Upload it again.',
+    );
   }
 }

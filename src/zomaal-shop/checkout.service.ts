@@ -18,7 +18,13 @@ import type { StoreAccess } from '../access/store-access.service';
 import { assertPersistedMoney } from '../common/persisted-money';
 import { lockShopStore, lockShopProducts } from './shop-lock.util';
 import { AddressService } from './address.service';
-import { CartService, type EvaluatedLine } from './cart.service';
+import {
+  CART_INCLUDE,
+  CartService,
+  type CartRow,
+  type EvaluatedLine,
+} from './cart.service';
+import { AutoOrderFailure } from './auto-order-failure';
 import { ShopOrdersService, ORDER_INCLUDE } from './shop-orders.service';
 import { ShopSettingsService } from './shop-settings.service';
 import { imageUrl } from './shop-catalog.util';
@@ -355,6 +361,170 @@ export class CheckoutService {
       include: ORDER_INCLUDE,
     });
     return this.orders.toMerchantResponse(order);
+  }
+
+  /**
+   * Auto Order: one Shop line placed for the merchant without touching their
+   * cart. Same rules as checkout (catalog availability, stock, COD limits,
+   * default address, store status) with no promo. Runs inside the caller's
+   * transaction, which must already hold lockShopStore for the store.
+   * Throws AutoOrderFailure with a merchant-facing reason.
+   */
+  async placeAutoOrderInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      storeId: string;
+      productId: string;
+      variantId: string | null;
+      quantity: number;
+      note: string;
+    },
+  ): Promise<{
+    id: string;
+    number: number;
+    total: Prisma.Decimal;
+    currency: string;
+  }> {
+    await lockShopProducts(tx, [input.productId]);
+    const [settings, store, product, variant] = await Promise.all([
+      tx.shopSettings.findUniqueOrThrow({ where: { id: 'default' } }),
+      tx.store.findUniqueOrThrow({
+        where: { id: input.storeId },
+        select: { isActive: true },
+      }),
+      tx.shopProduct.findUnique({
+        where: { id: input.productId },
+        include: CART_INCLUDE.product.include,
+      }),
+      input.variantId
+        ? tx.shopProductVariant.findUnique({ where: { id: input.variantId } })
+        : Promise.resolve(null),
+    ]);
+    if (!store.isActive)
+      throw new AutoOrderFailure(
+        'ACCOUNT_SUSPENDED',
+        'Your account is suspended. Contact Zomaal support.',
+      );
+    if (!product || (input.variantId && !variant))
+      throw new AutoOrderFailure(
+        'SHOP_ITEM_REMOVED',
+        'This item is no longer in the Zomaal Shop.',
+      );
+    const now = new Date();
+    const row: CartRow = {
+      id: 'auto-order',
+      storeId: input.storeId,
+      productId: product.id,
+      variantId: variant?.id ?? null,
+      quantity: input.quantity,
+      createdAt: now,
+      updatedAt: now,
+      product,
+      variant,
+    };
+    const [line] = this.cart.evaluate([row]);
+    switch (line.problem) {
+      case 'UNAVAILABLE':
+        throw new AutoOrderFailure(
+          'SHOP_ITEM_UNAVAILABLE',
+          'This item is not on sale in the Zomaal Shop right now.',
+        );
+      case 'VARIANT_REQUIRED':
+        throw new AutoOrderFailure(
+          'VARIANT_REQUIRED',
+          'This Shop item now comes in variants. Add the variant you use to your packaging.',
+        );
+      case 'OUT_OF_STOCK':
+      case 'INSUFFICIENT_STOCK':
+        throw new AutoOrderFailure(
+          'OUT_OF_STOCK',
+          line.stock > 0
+            ? `The Zomaal Shop only has ${line.stock} left, fewer than the ${input.quantity} to order.`
+            : 'This item is out of stock in the Zomaal Shop.',
+        );
+      default:
+        break;
+    }
+    if (!settings.codEnabled)
+      throw new AutoOrderFailure(
+        'COD_DISABLED',
+        'Cash on Delivery is currently unavailable.',
+      );
+    const cod = await this.codRestriction(input.storeId, settings, tx);
+    if (cod.restricted)
+      throw new AutoOrderFailure(
+        'COD_RESTRICTED',
+        `Cash on Delivery is paused for your account after ${cod.cancellations} cancelled orders in the last ${cod.windowDays} days.`,
+      );
+    const address = await this.addresses.defaultFor(input.storeId, tx);
+    if (!address)
+      throw new AutoOrderFailure(
+        'ADDRESS_REQUIRED',
+        'Add a delivery address in the Zomaal Shop so Auto Order can deliver.',
+      );
+
+    const pricing = priceOrder({
+      lines: [{ unitPrice: line.unitPrice, quantity: input.quantity }],
+      settings,
+      promo: null,
+    });
+    const lineTotal = line.unitPrice.times(input.quantity).toDecimalPlaces(2);
+    for (const [field, value] of Object.entries({
+      subtotal: pricing.subtotal,
+      deliveryFee: pricing.deliveryFee,
+      total: pricing.total,
+      lineTotal,
+    }))
+      assertPersistedMoney(value, field);
+
+    try {
+      await this.reserveStock(tx, [line]);
+    } catch (error) {
+      if (error instanceof ConflictException)
+        throw new AutoOrderFailure(
+          'OUT_OF_STOCK',
+          'This item is out of stock in the Zomaal Shop.',
+        );
+      throw error;
+    }
+    return tx.shopOrder.create({
+      data: {
+        storeId: input.storeId,
+        placedByUserId: null,
+        paymentMethod: ShopPaymentMethod.COD,
+        currency: settings.currency,
+        subtotal: pricing.subtotal,
+        discount: pricing.discount,
+        deliveryFee: pricing.deliveryFee,
+        total: pricing.total,
+        shipLabel: address.label,
+        shipName: address.fullName,
+        shipPhone: address.phone,
+        shipCountry: address.country,
+        shipCity: address.city,
+        shipDistrict: address.district,
+        shipAddress: address.address,
+        note: input.note,
+        items: {
+          create: [
+            {
+              productId: product.id,
+              variantId: variant?.id ?? null,
+              productName: product.name,
+              variantLabel: variantLabel(variant),
+              unitLabel: product.unitLabel,
+              imageUrl: product.images[0]
+                ? imageUrl(product.images[0].id)
+                : null,
+              unitPrice: line.unitPrice,
+              quantity: input.quantity,
+              lineTotal,
+            },
+          ],
+        },
+      },
+      select: { id: true, number: true, total: true, currency: true },
+    });
   }
 
   // Conditional decrements: the update only matches while enough stock

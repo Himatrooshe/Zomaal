@@ -1,3 +1,4 @@
+import { signalPackagingStockChanged } from '../common/packaging-stock-signal';
 import { isOrderTransaction } from '../prisma/order-transaction';
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import {
@@ -156,6 +157,8 @@ export class OrderStockService {
       }
       await this.setStatus(line.id, OrderLineStockStatus.DELIVERED);
     }
+    // Packaging was used up: let Auto Order re-check this store.
+    signalPackagingStockChanged(order.storeId);
   }
 
   async releaseOrder(orderId: string): Promise<void> {

@@ -11,11 +11,22 @@ import {
   InventoryMovementType,
   MediaAssetPurpose,
   MediaAssetStatus,
+  PackagingAutoOrderStatus,
   PackagingUnit,
   Prisma,
+  ShopOrderStatus,
+  ShopProductStatus,
 } from '@prisma/client';
+import { signalPackagingStockChanged } from '../common/packaging-stock-signal';
 import { PrismaService } from '../prisma/prisma.service';
+import { orderNumberLabel } from '../zomaal-shop/shop-pricing.util';
+import {
+  removedLink,
+  resolvePackagingShopLinks,
+  type PackagingShopLink,
+} from './packaging-shop-link.util';
 import type {
+  AddShopPackagingDto,
   CreatePackagingDto,
   PackagingListQueryDto,
   PackagingSource,
@@ -24,7 +35,9 @@ import type {
 } from './dto/packaging.dto';
 import type {
   OwnedPackagingMaterialResponseDto,
+  PackagingAutoOrderStateDto,
   PackagingMaterialDetailResponseDto,
+  PackagingSummaryResponseDto,
 } from './dto/packaging-response.dto';
 import { MediaService } from './media.service';
 import { WarehouseStoreService } from './warehouse-store.service';
@@ -37,6 +50,45 @@ const MATERIAL_INCLUDE = {
 type MaterialRow = Prisma.PackagingMaterialGetPayload<{
   include: typeof MATERIAL_INCLUDE;
 }>;
+
+const OPEN_SHOP_ORDER_STATUSES: ShopOrderStatus[] = [
+  ShopOrderStatus.PENDING,
+  ShopOrderStatus.CONFIRMED,
+  ShopOrderStatus.SHIPPED,
+];
+
+const VARIANT_SELECT = {
+  id: true,
+  title: true,
+  productCode: true,
+  optionValues: {
+    select: {
+      value: {
+        select: {
+          value: true,
+          position: true,
+          option: { select: { name: true, position: true } },
+        },
+      },
+    },
+  },
+} satisfies Prisma.WarehouseVariantSelect;
+
+type VariantRow = Prisma.WarehouseVariantGetPayload<{
+  select: typeof VARIANT_SELECT;
+}>;
+
+function toVariantSummary(v: VariantRow) {
+  return {
+    id: v.id,
+    title: v.title,
+    productCode: v.productCode,
+    options: v.optionValues
+      .map((ov) => ov.value)
+      .sort((a, b) => a.option.position - b.option.position)
+      .map((value) => ({ name: value.option.name, value: value.value })),
+  };
+}
 
 export interface DeliveredPackagingPurchase {
   zomaalShopVariantId: string;
@@ -83,8 +135,12 @@ export class PackagingService {
       include: MATERIAL_INCLUDE,
       orderBy: { name: 'asc' },
     });
+    const links = await resolvePackagingShopLinks(
+      this.prisma,
+      materials.map((m) => m.zomaalShopVariantId),
+    );
     return materials
-      .map(toListItem)
+      .map((m) => toListItem(m, links))
       .filter(
         (item) => !query.stockStatus || item.stockStatus === query.stockStatus,
       );
@@ -96,6 +152,170 @@ export class PackagingService {
   ): Promise<PackagingMaterialDetailResponseDto> {
     const store = await this.stores.requireStore(userId);
     return this.detail(store.id, id);
+  }
+
+  /** Auto Packaging header: chip counts and the "N items need reordering" banner. */
+  async summary(userId: string): Promise<PackagingSummaryResponseDto> {
+    const store = await this.stores.requireStore(userId);
+    const materials = await this.prisma.packagingMaterial.findMany({
+      where: { storeId: store.id, isActive: true },
+      select: {
+        minimumLevel: true,
+        autoOrderEnabled: true,
+        inventoryItem: {
+          select: {
+            balances: {
+              select: { onHand: true, reserved: true, damaged: true },
+            },
+          },
+        },
+      },
+    });
+    const counts = { IN_STOCK: 0, LOW_STOCK: 0, OUT_OF_STOCK: 0 };
+    for (const m of materials) {
+      const available = (m.inventoryItem?.balances ?? []).reduce(
+        (sum, b) => sum + b.onHand - b.reserved - b.damaged,
+        0,
+      );
+      counts[packagingStockStatus(available, m.minimumLevel)] += 1;
+    }
+    return {
+      total: materials.length,
+      inStock: counts.IN_STOCK,
+      lowStock: counts.LOW_STOCK,
+      outOfStock: counts.OUT_OF_STOCK,
+      needsReorder: counts.LOW_STOCK + counts.OUT_OF_STOCK,
+      autoOrderEnabled: materials.filter((m) => m.autoOrderEnabled).length,
+    };
+  }
+
+  /**
+   * "Add to my packaging" from the Zomaal Shop before buying: a SHOP
+   * packaging item with 0 stock, keyed like the delivery credit (variant id,
+   * else product id), so a later delivery adds stock to this same item.
+   * Re-adding returns the existing item (and restores an archived one).
+   */
+  async addFromShop(
+    userId: string,
+    dto: AddShopPackagingDto,
+  ): Promise<PackagingMaterialDetailResponseDto & { created: boolean }> {
+    const store = await this.stores.requireStore(userId);
+    const product = await this.prisma.shopProduct.findFirst({
+      where: {
+        id: dto.shopProductId,
+        status: ShopProductStatus.ACTIVE,
+        category: { isActive: true },
+      },
+      select: {
+        id: true,
+        name: true,
+        sku: true,
+        images: {
+          orderBy: { sortOrder: 'asc' },
+          take: 1,
+          select: { objectName: true },
+        },
+        variants: {
+          where: { isActive: true },
+          select: { id: true, sku: true },
+        },
+      },
+    });
+    if (!product) throw new NotFoundException('Shop product not found');
+    let catalogId = product.id;
+    let sku = product.sku;
+    if (product.variants.length > 0) {
+      const variant = product.variants.find((v) => v.id === dto.shopVariantId);
+      if (!variant) {
+        throw new BadRequestException(
+          dto.shopVariantId
+            ? 'This variant is not available for the product.'
+            : 'Choose a variant (shopVariantId) for this product.',
+        );
+      }
+      catalogId = variant.id;
+      sku = variant.sku ?? product.sku;
+    } else if (dto.shopVariantId) {
+      throw new BadRequestException('This product has no variants.');
+    }
+
+    const result = await this.prisma
+      .$transaction(
+        async (tx) => {
+          const existing = await tx.packagingMaterial.findUnique({
+            where: {
+              storeId_zomaalShopVariantId: {
+                storeId: store.id,
+                zomaalShopVariantId: catalogId,
+              },
+            },
+            select: { id: true, isActive: true },
+          });
+          if (existing?.isActive) return { id: existing.id, created: false };
+          const location = await tx.warehouseLocation.upsert({
+            where: { storeId_code: { storeId: store.id, code: 'MAIN' } },
+            create: {
+              storeId: store.id,
+              code: 'MAIN',
+              name: 'Main Warehouse',
+              isDefault: true,
+            },
+            update: {},
+          });
+          const material = await tx.packagingMaterial.upsert({
+            where: {
+              storeId_zomaalShopVariantId: {
+                storeId: store.id,
+                zomaalShopVariantId: catalogId,
+              },
+            },
+            create: {
+              storeId: store.id,
+              zomaalShopVariantId: catalogId,
+              name: product.name,
+              sku,
+              imageObjectName: product.images[0]?.objectName ?? null,
+            },
+            update: { isActive: true },
+            select: { id: true },
+          });
+          await tx.inventoryItem.upsert({
+            where: { packagingMaterialId: material.id },
+            create: {
+              storeId: store.id,
+              kind: InventoryItemKind.PACKAGING_MATERIAL,
+              packagingMaterialId: material.id,
+              balances: { create: { locationId: location.id, onHand: 0 } },
+            },
+            update: {},
+          });
+          return { id: material.id, created: !existing };
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      )
+      .catch(async (error: unknown) => {
+        // Two taps at once: the loser hits the unique key; return the winner.
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === 'P2002' || error.code === 'P2034')
+        ) {
+          const winner = await this.prisma.packagingMaterial.findUnique({
+            where: {
+              storeId_zomaalShopVariantId: {
+                storeId: store.id,
+                zomaalShopVariantId: catalogId,
+              },
+            },
+            select: { id: true },
+          });
+          if (winner) return { id: winner.id, created: false };
+        }
+        throw error;
+      });
+    return {
+      ...(await this.detail(store.id, result.id)),
+      created: result.created,
+    };
   }
 
   /** "Add packaging item": packaging the merchant bought outside Zomaal Shop. */
@@ -217,6 +437,7 @@ export class PackagingService {
       return currentImage;
     });
 
+    if (dto.minimumLevel !== undefined) signalPackagingStockChanged(store.id);
     if (dto.imageUploadId !== undefined && previousImage) {
       await this.media
         .deleteAttachedAsset(previousImage.id)
@@ -276,8 +497,22 @@ export class PackagingService {
           where: { product: { deletedAt: null } },
           select: {
             quantityPerUnit: true,
-            product: { select: { id: true, name: true } },
-            variant: { select: { id: true, title: true } },
+            product: {
+              select: {
+                id: true,
+                name: true,
+                media: {
+                  orderBy: { position: 'asc' },
+                  take: 1,
+                  select: { id: true },
+                },
+                variants: {
+                  orderBy: [{ isDefault: 'desc' }, { position: 'asc' }],
+                  select: VARIANT_SELECT,
+                },
+              },
+            },
+            variant: { select: VARIANT_SELECT },
           },
           orderBy: { product: { name: 'asc' } },
         },
@@ -285,17 +520,85 @@ export class PackagingService {
     });
     if (!material) throw new NotFoundException('Packaging not found');
     const balances = material.inventoryItem?.balances ?? [];
+    const links = await resolvePackagingShopLinks(this.prisma, [
+      material.zomaalShopVariantId,
+    ]);
     return {
-      ...toListItem(material),
+      ...toListItem(material, links),
       reserved: balances.reduce((sum, b) => sum + b.reserved, 0),
       damaged: balances.reduce((sum, b) => sum + b.damaged, 0),
       products: material.requirements.map((r) => ({
         productId: r.product.id,
         productName: r.product.name,
+        imageUrl: r.product.media[0]
+          ? `/warehouse/media/${r.product.media[0].id}/content`
+          : null,
         variantId: r.variant?.id ?? null,
         variantTitle: r.variant?.title ?? null,
         quantityPerUnit: r.quantityPerUnit,
+        variants: (r.variant ? [r.variant] : r.product.variants).map(
+          toVariantSummary,
+        ),
       })),
+      autoOrderState: await this.autoOrderState(material),
+    };
+  }
+
+  private async autoOrderState(material: {
+    id: string;
+    autoOrderEnabled: boolean;
+    autoOrderQuantity: number | null;
+    zomaalShopVariantId: string | null;
+  }): Promise<PackagingAutoOrderStateDto> {
+    const [open, last] = await Promise.all([
+      this.prisma.packagingAutoOrder.findFirst({
+        where: {
+          packagingMaterialId: material.id,
+          status: PackagingAutoOrderStatus.PLACED,
+          shopOrder: { status: { in: OPEN_SHOP_ORDER_STATUSES } },
+        },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          shopOrder: { select: { id: true, number: true, status: true } },
+        },
+      }),
+      this.prisma.packagingAutoOrder.findFirst({
+        where: { packagingMaterialId: material.id },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          shopOrder: { select: { id: true, number: true, status: true } },
+        },
+      }),
+    ]);
+    const order = (a: typeof open) =>
+      a?.shopOrder
+        ? {
+            id: a.shopOrder.id,
+            orderNumber: orderNumberLabel(a.shopOrder.number),
+            status: a.shopOrder.status,
+          }
+        : null;
+    return {
+      supported: !!material.zomaalShopVariantId,
+      enabled: material.autoOrderEnabled,
+      quantity: material.autoOrderQuantity,
+      openOrder: open
+        ? {
+            ...order(open)!,
+            quantity: open.quantity,
+            placedAt: open.createdAt.toISOString(),
+          }
+        : null,
+      lastAttempt: last
+        ? {
+            status: last.status,
+            quantity: last.quantity,
+            failureCode: last.failureCode,
+            failureMessage: last.failureMessage,
+            order: order(last),
+            createdAt: last.createdAt.toISOString(),
+          }
+        : null,
     };
   }
 
@@ -327,7 +630,7 @@ export class PackagingService {
     }
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
-        return await this.prisma.$transaction(
+        const movement = await this.prisma.$transaction(
           async (tx) => {
             const location = await tx.warehouseLocation.upsert({
               where: { storeId_code: { storeId, code: 'MAIN' } },
@@ -412,6 +715,8 @@ export class PackagingService {
           },
           { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
         );
+        signalPackagingStockChanged(storeId);
+        return movement;
       } catch (error) {
         if (!isWriteConflict(error) || attempt === 3) throw error;
       }
@@ -429,7 +734,10 @@ export function packagingStockStatus(
   return 'IN_STOCK';
 }
 
-function toListItem(material: MaterialRow): OwnedPackagingMaterialResponseDto {
+function toListItem(
+  material: MaterialRow,
+  links: Map<string, PackagingShopLink>,
+): OwnedPackagingMaterialResponseDto {
   const balances = material.inventoryItem?.balances ?? [];
   const onHand = balances.reduce((sum, b) => sum + b.onHand, 0);
   const available = balances.reduce(
@@ -457,6 +765,13 @@ function toListItem(material: MaterialRow): OwnedPackagingMaterialResponseDto {
     lowStockAlert: material.lowStockAlert,
     stockStatus: packagingStockStatus(available, material.minimumLevel),
     usedInProducts: material._count.requirements,
+    shop: material.zomaalShopVariantId
+      ? (links.get(material.zomaalShopVariantId) ?? removedLink())
+      : null,
+    autoOrder: {
+      enabled: material.autoOrderEnabled,
+      quantity: material.autoOrderQuantity,
+    },
     createdAt: material.createdAt.toISOString(),
     updatedAt: material.updatedAt.toISOString(),
   };

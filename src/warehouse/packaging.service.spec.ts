@@ -20,6 +20,9 @@ function materialRow(overrides: Record<string, unknown> = {}) {
     unit: 'PIECES',
     minimumLevel: 10,
     lowStockAlert: true,
+    autoOrderEnabled: false,
+    autoOrderQuantity: null,
+    autoOrderArmedAt: null,
     isActive: true,
     createdAt: new Date('2026-10-01T00:00:00.000Z'),
     updatedAt: new Date('2026-10-02T00:00:00.000Z'),
@@ -63,6 +66,10 @@ function buildPrisma(overrides: Record<string, unknown> = {}) {
       findMany: jest.fn().mockResolvedValue([]),
     },
     mediaAsset: { findUnique: jest.fn().mockResolvedValue(null) },
+    shopProductVariant: { findMany: jest.fn().mockResolvedValue([]) },
+    shopProduct: { findMany: jest.fn().mockResolvedValue([]) },
+    shopSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+    packagingAutoOrder: { findFirst: jest.fn().mockResolvedValue(null) },
     $transaction: jest
       .fn()
       .mockImplementation((callback: (client: typeof tx) => unknown) =>

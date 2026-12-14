@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BillingModule } from '../billing/billing.module';
 import { CurrencyModule } from '../currency/currency.module';
 import { WarehouseModule } from '../warehouse/warehouse.module';
 import { ShopController } from './shop.controller';
@@ -10,6 +11,12 @@ import { CheckoutService } from './checkout.service';
 import { ShopOrdersService } from './shop-orders.service';
 import { ShopSettingsService } from './shop-settings.service';
 import { PurchasesService } from './purchases.service';
+import {
+  PackagingAutoOrderController,
+  PackagingAutoOrderSchedulerController,
+} from './packaging-auto-order.controller';
+import { PackagingAutoOrderSchedulerGuard } from './packaging-auto-order-scheduler.guard';
+import { PackagingAutoOrderService } from './packaging-auto-order.service';
 
 /**
  * Merchant side of the Zomaal Shop plus the Purchases module. The admin
@@ -18,8 +25,13 @@ import { PurchasesService } from './purchases.service';
  * in one place.
  */
 @Module({
-  imports: [WarehouseModule, CurrencyModule],
-  controllers: [ShopController, PurchasesController],
+  imports: [WarehouseModule, CurrencyModule, BillingModule],
+  controllers: [
+    ShopController,
+    PurchasesController,
+    PackagingAutoOrderController,
+    PackagingAutoOrderSchedulerController,
+  ],
   providers: [
     StorefrontService,
     CartService,
@@ -28,6 +40,8 @@ import { PurchasesService } from './purchases.service';
     ShopOrdersService,
     ShopSettingsService,
     PurchasesService,
+    PackagingAutoOrderService,
+    PackagingAutoOrderSchedulerGuard,
   ],
   exports: [ShopOrdersService, ShopSettingsService],
 })

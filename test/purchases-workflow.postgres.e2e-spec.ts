@@ -422,12 +422,18 @@ postgres('Purchases audit regressions with PostgreSQL', () => {
       unitPrice: 20,
     });
     expect(a.groupKey).not.toBe(b.groupKey);
-    const list = await service.list(storeId);
-    const groups = list.items.filter((x) =>
-      x.key.startsWith(`p_${f.packagingMaterialId}`),
+    // The list shows one card per purchase; each still carries its
+    // currency-qualified group key for the legacy grouped view.
+    const list = await service.list(
+      { storeId, baseCurrency: 'MAD' },
+      { limit: 100 },
     );
-    expect(groups).toHaveLength(2);
-    expect(groups.map((x) => x.totalCost).sort()).toEqual(['10.00', '20.00']);
+    const cards = list.items.filter(
+      (x) => x.packagingMaterialId === f.packagingMaterialId,
+    );
+    expect(cards).toHaveLength(2);
+    expect(new Set(cards.map((x) => x.groupKey)).size).toBe(2);
+    expect(cards.map((x) => x.totalCost).sort()).toEqual(['10.00', '20.00']);
     expect(list.summary.totalSpent).toBeNull();
     expect((await service.group(storeId, a.groupKey)).totalCost).toBe('10.00');
     const legacy = await service.group(storeId, `p_${f.packagingMaterialId}`);
@@ -690,5 +696,287 @@ postgres('Purchases audit regressions with PostgreSQL', () => {
         .salaryPaymentId,
     ).toBeNull();
     await media.deleteAttachedAsset(id);
+  });
+  async function upload(path: 'images' | 'receipts', foreign = false) {
+    let req = request(server).post(`/purchases/${path}`);
+    if (foreign) req = req.set('x-foreign', '1');
+    const response = await req
+      .attach(path === 'images' ? 'image' : 'receipt', png, {
+        filename: 'qa.png',
+        contentType: 'image/png',
+      })
+      .expect(201);
+    return (response.body as { id: string }).id;
+  }
+
+  it('PUR-07 Add Purchase by name keeps photo and receipt private and never touches stock', async () => {
+    const movementsBefore = await db.inventoryMovement.count({
+      where: { inventoryItem: { storeId } },
+    });
+    const image = await upload('images');
+    const receiptId = await upload('receipts');
+    const created = await request(server)
+      .post('/purchases')
+      .send({
+        productName: 'QA bubble wrap',
+        quantity: 4,
+        unitPrice: 2.5,
+        purchaseDate: '2026-01-01',
+        timezone: 'Asia/Dubai',
+        imageAssetId: image,
+        receiptAssetId: receiptId,
+        supplierName: 'QA supplier',
+      })
+      .expect(201);
+    const p = created.body as PurchaseResponse & Record<string, unknown>;
+    expect(p).toMatchObject({
+      itemType: 'OTHER',
+      tab: 'EXTERNAL',
+      sourceLabel: 'External',
+      stockAdded: false,
+      totalCost: '10.00',
+      currency: 'MAD',
+      purchaseDate: '2025-12-31T20:00:00.000Z',
+      supplierName: 'QA supplier',
+      imageUrl: `/purchases/${p.id}/image`,
+      receiptImageUrl: `/purchases/${p.id}/receipt`,
+    });
+    expect(
+      await db.inventoryMovement.count({
+        where: { inventoryItem: { storeId } },
+      }),
+    ).toBe(movementsBefore);
+    const expense = await db.expense.findUniqueOrThrow({
+      where: { id: p.expenseId },
+    });
+    expect(expense.title).toBe('Purchase — QA bubble wrap');
+    expect(expense.spentAt.toISOString()).toBe('2025-12-31T20:00:00.000Z');
+    expect(
+      await db.mediaAsset.findUniqueOrThrow({ where: { id: image } }),
+    ).toMatchObject({
+      status: 'ATTACHED',
+      purpose: 'PURCHASE_IMAGE',
+      merchantPurchaseId: p.id,
+      expiresAt: null,
+    });
+
+    const detail = await request(server).get(`/purchases/${p.id}`).expect(200);
+    expect(detail.body).toMatchObject({
+      id: p.id,
+      quantity: 4,
+      unitPrice: '2.50',
+    });
+    await request(server)
+      .get(`/purchases/${p.id}/image`)
+      .expect(200)
+      .expect('Content-Type', /image\/png/);
+    await request(server)
+      .get(`/purchases/${p.id}/receipt`)
+      .expect(200)
+      .expect('Content-Type', /image\/png/);
+    await request(server)
+      .get(`/purchases/${p.id}`)
+      .set('x-foreign', '1')
+      .expect(404);
+    await request(server)
+      .get(`/purchases/${p.id}/image`)
+      .set('x-foreign', '1')
+      .expect(404);
+
+    // The photo can't be reused, stock can't be added by name, a name is needed.
+    const base = { quantity: 1, unitPrice: 1, purchaseDate: '2026-01-01' };
+    await request(server)
+      .post('/purchases')
+      .send({ ...base, productName: 'Again', imageAssetId: image })
+      .expect(400);
+    await request(server)
+      .post('/purchases')
+      .send({ ...base, productName: 'Stock', addToStock: true })
+      .expect(400);
+    await request(server).post('/purchases').send(base).expect(400);
+    await request(server)
+      .post('/purchases')
+      .send({
+        ...base,
+        productName: 'Foreign photo',
+        imageAssetId: await upload('images', true),
+      })
+      .expect(400);
+  });
+
+  it('PUR-08 edits the name and photo, and deleting removes photo, receipt and expense', async () => {
+    const first = await upload('images');
+    const p = (
+      await request(server)
+        .post('/purchases')
+        .send({
+          productName: 'QA labels',
+          quantity: 2,
+          unitPrice: 5,
+          purchaseDate: '2026-02-01',
+          imageAssetId: first,
+          receiptAssetId: await upload('receipts'),
+        })
+        .expect(201)
+    ).body as PurchaseResponse;
+    const second = await upload('images');
+    const edited = await request(server)
+      .patch(`/purchases/${p.id}`)
+      .send({
+        productName: 'QA thermal labels',
+        imageAssetId: second,
+        quantity: 3,
+      })
+      .expect(200);
+    expect(edited.body).toMatchObject({
+      productName: 'QA thermal labels',
+      totalCost: '15.00',
+      stockAdded: false,
+    });
+    expect(await db.mediaAsset.findUnique({ where: { id: first } })).toBeNull();
+    expect(
+      (await db.expense.findUniqueOrThrow({ where: { id: p.expenseId } }))
+        .title,
+    ).toBe('Purchase — QA thermal labels');
+    await request(server)
+      .patch(`/purchases/${p.id}`)
+      .send({ imageAssetId: null })
+      .expect(200)
+      .expect((res) =>
+        expect((res.body as { imageUrl: unknown }).imageUrl).toBeNull(),
+      );
+    expect(
+      await db.mediaAsset.findUnique({ where: { id: second } }),
+    ).toBeNull();
+
+    await request(server).delete(`/purchases/${p.id}`).expect(200);
+    expect(
+      await db.merchantPurchase.findUnique({ where: { id: p.id } }),
+    ).toBeNull();
+    expect(
+      await db.expense.findUnique({ where: { id: p.expenseId } }),
+    ).toBeNull();
+    expect(
+      await db.mediaAsset.count({ where: { expenseId: p.expenseId } }),
+    ).toBe(0);
+  });
+
+  it('PUR-09 lists one card per purchase with store-currency totals, tab counts and Dubai days', async () => {
+    const user = await db.user.create({
+      data: { phone: `purchases-list-${randomUUID()}` },
+    });
+    extraUsers.push(user.id);
+    const other = await db.store.create({
+      data: {
+        userId: user.id,
+        ownerName: 'QA',
+        businessName: 'Purchases list test',
+        address: 'Test',
+        city: 'Test',
+        country: 'MA',
+        baseCurrency: 'MAD',
+      },
+    });
+    const own = {
+      storeId: other.id,
+      userId: user.id,
+      baseCurrency: 'MAD',
+    } as never;
+    const svc = service;
+    await svc.create(own, {
+      productName: 'Box A',
+      quantity: 2,
+      unitPrice: 10,
+      purchaseDate: '2026-03-10',
+      timezone: 'Asia/Dubai',
+    });
+    await svc.create(own, {
+      productName: 'Box B',
+      quantity: 1,
+      unitPrice: 5,
+      purchaseDate: '2026-03-11',
+      timezone: 'Asia/Dubai',
+    });
+    // An In App row priced in USD; its expense holds the store-currency amount.
+    const { categoryId } = await db.expense.findFirstOrThrow({
+      where: { storeId: other.id },
+      select: { categoryId: true },
+    });
+    const expense = await db.expense.create({
+      data: {
+        storeId: other.id,
+        categoryId,
+        title: 'Purchase — Shop box',
+        amount: '95',
+        paymentMethod: 'CASH',
+        spentAt: new Date('2026-03-10T08:00:00.000Z'),
+      },
+    });
+    await db.merchantPurchase.create({
+      data: {
+        storeId: other.id,
+        source: 'SHOP',
+        productName: 'Shop box',
+        unitLabel: 'piece',
+        quantity: 3,
+        unitPrice: '3',
+        totalCost: '9',
+        currency: 'USD',
+        purchaseDate: new Date('2026-03-10T08:00:00.000Z'),
+        expenseId: expense.id,
+      },
+    });
+
+    const all = await svc.list({ storeId: other.id, baseCurrency: 'MAD' }, {});
+    expect(all.items).toHaveLength(3);
+    expect(all.summary).toMatchObject({
+      totalPurchaseCost: '120.00',
+      currency: 'MAD',
+      itemCount: 6,
+      purchaseCount: 3,
+      unconvertedCount: 0,
+      counts: { all: 3, external: 2, inApp: 1 },
+    });
+
+    const day = await svc.list(
+      { storeId: other.id, baseCurrency: 'MAD' },
+      { from: '2026-03-10', to: '2026-03-10', timezone: 'Asia/Dubai' },
+    );
+    expect(day.items.map((i) => i.productName).sort()).toEqual([
+      'Box A',
+      'Shop box',
+    ]);
+    expect(day.summary.counts).toEqual({ all: 2, external: 1, inApp: 1 });
+    expect(day.summary.totalPurchaseCost).toBe('115.00');
+
+    const inApp = await svc.list(
+      { storeId: other.id, baseCurrency: 'MAD' },
+      { tab: 'IN_APP' },
+    );
+    expect(inApp.items).toHaveLength(1);
+    expect(inApp.summary).toMatchObject({
+      totalPurchaseCost: '95.00',
+      itemCount: 3,
+    });
+
+    const page = await svc.list(
+      { storeId: other.id, baseCurrency: 'MAD' },
+      { limit: 2, page: 2 },
+    );
+    expect(page.items).toHaveLength(1);
+    expect(page.pagination).toEqual({
+      total: 3,
+      page: 2,
+      limit: 2,
+      totalPages: 2,
+    });
+
+    await request(server)
+      .get(
+        '/purchases?tab=EXTERNAL&from=2026-03-10&to=2026-03-10&timezone=Asia/Dubai',
+      )
+      .expect(200);
+    await request(server).get('/purchases?from=2026-02-30').expect(400);
+    await request(server).get('/purchases?timezone=Mars/Base').expect(400);
   });
 });

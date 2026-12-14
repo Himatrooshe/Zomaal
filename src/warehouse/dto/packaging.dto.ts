@@ -174,3 +174,45 @@ export class UpdatePackagingDto extends SupplierNamesDto {
   @IsUUID()
   imageUploadId?: string | null;
 }
+
+/** Auto Order quantity cap: the Shop's per-line maximum. */
+export const AUTO_ORDER_MAX_QUANTITY = 10_000;
+
+export class AddShopPackagingDto {
+  @ApiProperty({
+    format: 'uuid',
+    description: 'Zomaal Shop product (GET /shop/products).',
+  })
+  @IsUUID()
+  shopProductId: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Required when the Shop product has variants.',
+  })
+  @ValidateIf(isPresent)
+  @IsUUID()
+  shopVariantId?: string;
+}
+
+export class UpdatePackagingAutoOrderDto {
+  @ApiProperty({
+    description:
+      'Auto Order switch. When on and available stock reaches the minimum level, Zomaal places a Cash on Delivery Shop order for quantity.',
+  })
+  @IsBoolean()
+  enabled: boolean;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: AUTO_ORDER_MAX_QUANTITY,
+    example: 1,
+    description:
+      'How many to order each time (Shop units). Required to turn Auto Order on; kept when turning it off if omitted.',
+  })
+  @ValidateIf(isPresent)
+  @IsInt()
+  @Min(1)
+  @Max(AUTO_ORDER_MAX_QUANTITY)
+  quantity?: number;
+}

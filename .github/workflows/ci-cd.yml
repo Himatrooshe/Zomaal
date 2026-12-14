@@ -215,10 +215,10 @@ jobs:
           PURCHASES_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: npm run test:e2e -- --runInBand purchases-workflow.postgres
 
-      - name: Verify packaging retry, stock validation and owner alert outbox in PostgreSQL
+      - name: Verify packaging retry, stock validation, owner alert outbox and Shop Auto Order in PostgreSQL
         env:
           PACKAGING_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
-        run: npm run test:e2e -- --runInBand packaging-workflow.postgres
+        run: npm run test:e2e -- --runInBand "packaging-(workflow|auto-order).postgres"
 
       - name: Verify Expenses receipts, idempotency and financial totals in PostgreSQL
         env:

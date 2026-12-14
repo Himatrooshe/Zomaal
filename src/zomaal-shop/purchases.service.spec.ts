@@ -32,6 +32,7 @@ function purchaseRow(data: Data) {
     expense: data.expenseId
       ? { id: data.expenseId, paymentMethod: 'CASH', receiptUrl: null }
       : null,
+    image: (data.image as { id: string } | undefined) ?? null,
   };
 }
 
@@ -49,13 +50,18 @@ function build() {
     incoming: 0,
   };
   const findPurchase = jest.fn<Promise<Data | null>, []>();
+  let created: Data = {};
   const prisma = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
     merchantPurchase: {
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: findPurchase,
-      create: jest.fn(({ data }: { data: Data }) =>
-        Promise.resolve(purchaseRow(data)),
-      ),
+      groupBy: jest.fn().mockResolvedValue([]),
+      create: jest.fn(({ data }: { data: Data }) => {
+        created = data;
+        return Promise.resolve(purchaseRow(data));
+      }),
+      findUniqueOrThrow: jest.fn(() => Promise.resolve(purchaseRow(created))),
       update: jest.fn(async ({ data }: { data: Data }) =>
         purchaseRow({ ...(await findPurchase()), ...data }),
       ),
@@ -80,6 +86,7 @@ function build() {
     },
     mediaAsset: {
       findUnique: jest.fn().mockResolvedValue(null),
+      findFirst: jest.fn().mockResolvedValue(null),
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
@@ -115,133 +122,250 @@ const cable = {
   variants: [{ id: 'var-1', inventoryItem: { id: 'inv-1' } }],
 };
 
-describe('PurchasesService.list grouping', () => {
-  it('groups a delivered shop product and a since-deleted one separately, and keeps currencies apart', async () => {
-    const { service, prisma } = build();
-    prisma.merchantPurchase.findMany.mockResolvedValue([
-      {
-        source: MerchantPurchaseSource.SHOP,
-        shopProductId: 'p1',
-        warehouseProductId: null,
-        productName: 'Shirt',
-        unitLabel: 'piece',
-        imageUrl: null,
-        quantity: 2,
-        unitPrice: new Prisma.Decimal(100),
-        totalCost: new Prisma.Decimal(200),
-        currency: 'MAD',
-        purchaseDate: new Date('2026-01-01'),
-      },
-      {
-        source: MerchantPurchaseSource.SHOP,
-        shopProductId: 'p1',
-        warehouseProductId: null,
-        productName: 'Shirt',
-        unitLabel: 'piece',
-        imageUrl: null,
-        quantity: 1,
-        unitPrice: new Prisma.Decimal(100),
-        totalCost: new Prisma.Decimal(100),
-        currency: 'MAD',
-        purchaseDate: new Date('2026-02-01'),
-      },
-      {
-        source: MerchantPurchaseSource.SHOP,
-        shopProductId: null, // product since deleted from the shop
-        warehouseProductId: null,
-        productName: 'Old Product',
-        unitLabel: 'piece',
-        imageUrl: null,
-        quantity: 1,
-        unitPrice: new Prisma.Decimal(50),
-        totalCost: new Prisma.Decimal(50),
-        currency: 'USD',
-        purchaseDate: new Date('2026-01-15'),
-      },
-    ]);
-
-    const result = await service.list('store-1', {});
-    expect(result.summary.productCount).toBe(2);
-    expect(result.summary.purchaseCount).toBe(3);
-    expect(result.summary.totalItems).toBe(4);
-    // Two currencies present => no single totalSpent/currency figure.
-    expect(result.summary.totalSpent).toBeNull();
-    expect(result.summary.totalSpentByCurrency).toEqual(
-      expect.arrayContaining([
-        { currency: 'MAD', amount: '300.00' },
-        { currency: 'USD', amount: '50.00' },
-      ]),
-    );
-    const shirtGroup = result.items.find(
-      (i: { key: string }) => i.key === 's_p1~MAD',
-    );
-    expect(shirtGroup).toBeDefined();
-    expect(shirtGroup?.totalQuantity).toBe(3);
-    expect(shirtGroup?.totalCost).toBe('300.00');
-    expect(shirtGroup?.purchaseCount).toBe(2);
-    expect(shirtGroup?.itemType).toBe('PACKAGING');
+function listRow(data: Data) {
+  return purchaseRow({
+    unitLabel: 'piece',
+    quantity: 1,
+    unitPrice: new Prisma.Decimal(10),
+    totalCost: new Prisma.Decimal(10),
+    currency: 'MAD',
+    productName: 'Box',
+    ...data,
   });
+}
 
-  it('reports a single currency total and groups manual packaging by material', async () => {
+describe('PurchasesService.list', () => {
+  const totals = [
+    {
+      source: MerchantPurchaseSource.SHOP,
+      count: 3,
+      quantity: BigInt(4),
+      // A Shop order priced in USD counts its store-currency expense amount.
+      total: new Prisma.Decimal('350.5'),
+      unconverted: 0,
+    },
+    {
+      source: MerchantPurchaseSource.MANUAL,
+      count: 2,
+      quantity: BigInt(8),
+      total: new Prisma.Decimal(56),
+      unconverted: 0,
+    },
+  ];
+
+  it('returns one card per purchase with Total Purchase Cost and tab counts', async () => {
     const { service, prisma } = build();
+    prisma.$queryRaw.mockResolvedValue(totals);
     prisma.merchantPurchase.findMany.mockResolvedValue([
-      {
-        source: MerchantPurchaseSource.MANUAL,
-        shopProductId: null,
-        warehouseProductId: 'wp1',
-        packagingMaterialId: null,
-        productName: 'Cable',
-        unitLabel: 'piece',
-        imageUrl: null,
-        quantity: 5,
-        unitPrice: new Prisma.Decimal(10),
-        totalCost: new Prisma.Decimal(50),
-        currency: 'MAD',
-        purchaseDate: new Date(),
-      },
-      {
-        source: MerchantPurchaseSource.MANUAL,
-        shopProductId: null,
-        warehouseProductId: null,
-        packagingMaterialId: 'pm1',
-        productName: 'Tape',
-        unitLabel: 'roll',
-        imageUrl: null,
-        quantity: 3,
-        unitPrice: new Prisma.Decimal(2),
-        totalCost: new Prisma.Decimal(6),
-        currency: 'MAD',
-        purchaseDate: new Date(),
-      },
+      listRow({
+        id: 'a',
+        source: MerchantPurchaseSource.SHOP,
+        shopProductId: 'p1',
+      }),
+      listRow({ id: 'b', productName: 'Tape', image: { id: 'img-1' } }),
     ]);
-    const result = await service.list('store-1', {});
-    expect(result.summary.totalSpent).toBe('56.00');
-    expect(result.summary.currency).toBe('MAD');
+    prisma.merchantPurchase.groupBy.mockResolvedValue([
+      { currency: 'MAD', _sum: { totalCost: new Prisma.Decimal(100) } },
+      { currency: 'USD', _sum: { totalCost: new Prisma.Decimal(20) } },
+    ]);
+
+    const result = await service.list(ACCESS, {});
+
+    expect(result.summary).toMatchObject({
+      totalPurchaseCost: '406.50',
+      currency: 'MAD',
+      itemCount: 12,
+      purchaseCount: 5,
+      unconvertedCount: 0,
+      counts: { all: 5, external: 2, inApp: 3 },
+      // Previous fields stay for older builds.
+      totalSpent: null,
+      totalItems: 12,
+    });
+    expect(result.items).toHaveLength(2);
     expect(result.items[0]).toMatchObject({
-      key: 'm_wp1~MAD',
-      itemType: 'PRODUCT',
-      sourceLabel: 'Manual',
-      quantityLabel: '5 piece',
-      lastBoxPrice: '10.00',
-      editable: true,
+      id: 'a',
+      tab: 'IN_APP',
+      sourceLabel: 'In App',
+      itemType: 'PACKAGING',
+      editable: false,
     });
     expect(result.items[1]).toMatchObject({
-      key: 'p_pm1~MAD',
-      itemType: 'PACKAGING',
-      quantityLabel: '3 roll',
+      id: 'b',
+      tab: 'EXTERNAL',
+      sourceLabel: 'External',
+      itemType: 'OTHER',
+      imageUrl: '/purchases/b/image',
+    });
+    expect(result.pagination).toEqual({
+      total: 5,
+      page: 1,
+      limit: 50,
+      totalPages: 1,
     });
   });
 
-  it('maps Figma tab FROM_SHOP to source=SHOP', async () => {
+  it('EXTERNAL limits rows and the total but keeps every tab count', async () => {
     const { service, prisma } = build();
-    await service.list('store-1', { tab: 'FROM_SHOP' });
+    prisma.$queryRaw.mockResolvedValue(totals);
+    const result = await service.list(ACCESS, { tab: 'EXTERNAL' });
     expect(firstArg(prisma.merchantPurchase.findMany)).toMatchObject({
-      where: { storeId: 'store-1', source: MerchantPurchaseSource.SHOP },
+      where: { storeId: 'store-1', source: MerchantPurchaseSource.MANUAL },
+    });
+    expect(result.summary).toMatchObject({
+      totalPurchaseCost: '56.00',
+      itemCount: 8,
+      purchaseCount: 2,
+      counts: { all: 5, external: 2, inApp: 3 },
+    });
+  });
+
+  it('keeps the old tab names as aliases', async () => {
+    const { service, prisma } = build();
+    await service.list(ACCESS, { tab: 'FROM_SHOP' });
+    await service.list(ACCESS, { tab: 'IN_APP' });
+    await service.list(ACCESS, { tab: 'MANUAL' });
+    const sources = (
+      prisma.merchantPurchase.findMany.mock.calls as Data[][]
+    ).map((c) => (c[0].where as Data).source);
+    expect(sources).toEqual([
+      MerchantPurchaseSource.SHOP,
+      MerchantPurchaseSource.SHOP,
+      MerchantPurchaseSource.MANUAL,
+    ]);
+  });
+
+  it('filters calendar days in the phone timezone (Asia/Dubai, UTC+4)', async () => {
+    const { service, prisma } = build();
+    await service.list(ACCESS, {
+      from: '2026-03-10',
+      to: '2026-03-10',
+      timezone: 'Asia/Dubai',
+    });
+    expect(firstArg(prisma.merchantPurchase.findMany)).toMatchObject({
+      where: {
+        purchaseDate: {
+          gte: new Date('2026-03-09T20:00:00.000Z'),
+          lt: new Date('2026-03-10T20:00:00.000Z'),
+        },
+      },
+    });
+  });
+
+  it('rejects from after to', async () => {
+    const { service } = build();
+    await expect(
+      service.list(ACCESS, { from: '2026-03-11', to: '2026-03-10' }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('is an empty 200 for a store without purchases', async () => {
+    const { service } = build();
+    const result = await service.list(ACCESS, {});
+    expect(result.items).toEqual([]);
+    expect(result.summary).toMatchObject({
+      totalPurchaseCost: '0.00',
+      itemCount: 0,
+      counts: { all: 0, external: 0, inApp: 0 },
+      totalSpent: '0.00',
     });
   });
 });
 
-describe('PurchasesService.create (manual)', () => {
+describe('PurchasesService.create (Add Purchase by name)', () => {
+  it('records name, photo and receipt as a cost only, without touching stock', async () => {
+    const { service, prisma } = build();
+    const result = await service.create(ACCESS, {
+      productName: '  Tape rolls  ',
+      quantity: 3,
+      unitPrice: 2.5,
+      purchaseDate: '2026-01-01',
+      timezone: 'Asia/Dubai',
+      imageAssetId: 'img-1',
+      receiptAssetId: 'receipt-1',
+      supplierName: 'Market stall',
+    });
+
+    expect(firstArg(prisma.merchantPurchase.create)).toMatchObject({
+      data: {
+        productName: 'Tape rolls',
+        warehouseProductId: null,
+        warehouseVariantId: null,
+        packagingMaterialId: null,
+        stockAdded: false,
+        supplierName: 'Market stall',
+        unitLabel: 'piece',
+        // 1 January in Dubai starts at 20:00 UTC the day before.
+        purchaseDate: new Date('2025-12-31T20:00:00.000Z'),
+      },
+    });
+    expect(firstArg(prisma.expense.create)).toMatchObject({
+      data: {
+        title: 'Purchase — Tape rolls',
+        amount: new Prisma.Decimal('7.5'),
+      },
+    });
+    const attaches = (prisma.mediaAsset.updateMany.mock.calls as Data[][]).map(
+      (c) => c[0],
+    );
+    const attachOf = (id: string) =>
+      attaches.find((a) => (a.where as Data | undefined)?.id === id);
+    expect(attachOf('receipt-1')).toMatchObject({
+      where: { purpose: 'RECEIPT' },
+    });
+    expect(attachOf('img-1')).toMatchObject({
+      where: { purpose: 'PURCHASE_IMAGE' },
+      data: { merchantPurchaseId: 'mp-new' },
+    });
+    expect(prisma.inventoryMovement.create).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      itemType: 'OTHER',
+      tab: 'EXTERNAL',
+      stockAdded: false,
+      totalCost: '7.50',
+    });
+  });
+
+  it('refuses to add stock for a purchase recorded by name', async () => {
+    const { service } = build();
+    await expect(
+      service.create(ACCESS, {
+        productName: 'Tape',
+        quantity: 1,
+        unitPrice: 1,
+        purchaseDate: '2026-01-01',
+        addToStock: true,
+      }),
+    ).rejects.toThrow(/can’t add stock/);
+  });
+
+  it('needs a name when no item is linked', async () => {
+    const { service } = build();
+    await expect(
+      service.create(ACCESS, {
+        quantity: 1,
+        unitPrice: 1,
+        purchaseDate: '2026-01-01',
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects an expired or foreign photo upload', async () => {
+    const { service, prisma } = build();
+    prisma.mediaAsset.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      service.create(ACCESS, {
+        productName: 'Tape',
+        quantity: 1,
+        unitPrice: 1,
+        purchaseDate: '2026-01-01',
+        imageAssetId: 'img-x',
+      }),
+    ).rejects.toThrow(/Upload it again/);
+  });
+});
+
+describe('PurchasesService.create (legacy item link)', () => {
   it('rejects bundles — purchases are recorded for the products inside them', async () => {
     const { service, prisma } = build();
     prisma.warehouseProduct.findFirst.mockResolvedValue({
@@ -502,6 +626,77 @@ describe('PurchasesService editing rules', () => {
     await service.update('store-1', 'mp1', { quantity: 9 });
     await service.remove('store-1', 'mp1');
     expect(prisma.inventoryMovement.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('PurchasesService editing a purchase recorded by name', () => {
+  const named = {
+    id: 'mp2',
+    storeId: 'store-1',
+    source: MerchantPurchaseSource.MANUAL,
+    warehouseProductId: null,
+    warehouseVariantId: null,
+    packagingMaterialId: null,
+    productName: 'Tape',
+    unitLabel: 'piece',
+    quantity: 2,
+    unitPrice: new Prisma.Decimal(10),
+    purchaseDate: new Date('2026-01-01'),
+    notes: null,
+    stockAdded: false,
+    expenseId: 'expense-2',
+    createdByUserId: 'user-1',
+    currency: 'MAD',
+    supplierName: null,
+    invoiceNumber: null,
+  };
+
+  it('renames it and keeps the expense title in step', async () => {
+    const { service, prisma } = build();
+    prisma.merchantPurchase.findFirst.mockResolvedValue(named);
+    const result = await service.update('store-1', 'mp2', {
+      productName: 'Bubble wrap',
+      supplierName: 'Any supplier',
+    });
+    expect(firstArg(prisma.expense.update)).toMatchObject({
+      data: { title: 'Purchase — Bubble wrap' },
+    });
+    expect(result).toMatchObject({
+      productName: 'Bubble wrap',
+      supplierName: 'Any supplier',
+    });
+    expect(prisma.inventoryMovement.create).not.toHaveBeenCalled();
+  });
+
+  it('replaces the photo and deletes the old one after saving', async () => {
+    const { service, prisma, media } = build();
+    prisma.merchantPurchase.findFirst.mockResolvedValue(named);
+    prisma.mediaAsset.findUnique.mockImplementation(
+      ({ where }: { where: Data }) =>
+        Promise.resolve(where.merchantPurchaseId ? { id: 'img-old' } : null),
+    );
+    await service.update('store-1', 'mp2', { imageAssetId: 'img-new' });
+    expect(prisma.mediaAsset.update).toHaveBeenCalledWith({
+      where: { id: 'img-old' },
+      data: { merchantPurchaseId: null },
+    });
+    expect(firstArg(prisma.mediaAsset.updateMany)).toMatchObject({
+      where: { id: 'img-new', purpose: 'PURCHASE_IMAGE' },
+      data: { merchantPurchaseId: 'mp2' },
+    });
+    expect(media.deleteAttachedAsset).toHaveBeenCalledWith('img-old');
+  });
+
+  it('does not rename a purchase linked to a product', async () => {
+    const { service, prisma } = build();
+    prisma.merchantPurchase.findFirst.mockResolvedValue({
+      ...named,
+      warehouseProductId: 'wp1',
+      warehouseVariantId: 'var-1',
+    });
+    await expect(
+      service.update('store-1', 'mp2', { productName: 'Other' }),
+    ).rejects.toThrow(BadRequestException);
   });
 });
 
