@@ -35,6 +35,7 @@ function setup(
     shipmentStatus?: string;
     templateStatus?: string;
     enabled?: boolean;
+    campaignEnabled?: boolean;
     connectionStatus?: string;
     price?: Prisma.Decimal | null;
     debitOk?: boolean;
@@ -67,6 +68,11 @@ function setup(
       findUnique: jest
         .fn()
         .mockResolvedValue({ enabled: opts.enabled ?? true }),
+    },
+    whatsAppCampaignAlertSetting: {
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ enabled: opts.campaignEnabled ?? true }),
     },
     whatsAppTemplate: {
       findUnique: jest
@@ -116,8 +122,18 @@ function setup(
     balance as unknown as WhatsAppBalanceService,
     connections as unknown as WhatsAppConnectionService,
   );
-  return { service, updates, balance, meta, connections };
+  return { service, updates, balance, meta, connections, prisma };
 }
+
+const campaignLaunch = {
+  kind: 'CAMPAIGN_LAUNCH',
+  trigger: null,
+  orderId: null,
+  adsCampaignId: 'campaign-1',
+  templateName: 'zomaal_campaign_launched',
+  recipientPhone: '+10000000001',
+  variables: ['Campaign', 'Meta', 'Store'],
+};
 
 describe('WhatsAppDispatchService.processOne', () => {
   it('charges, sends and marks SENT', async () => {
@@ -225,5 +241,58 @@ describe('WhatsAppDispatchService.processOne', () => {
     const { service, balance } = setup({ message: { status: 'SENT' } });
     await expect(service.processOne('msg-1')).resolves.toBe('skipped');
     expect(balance.getPrice).not.toHaveBeenCalled();
+  });
+});
+
+describe('WhatsAppDispatchService.processOne — campaign launch alerts', () => {
+  it('charges the balance and sends to the owner without order checks', async () => {
+    const { service, updates, balance, meta, prisma } = setup({
+      message: campaignLaunch,
+    });
+    await expect(service.processOne('msg-1')).resolves.toBe('sent');
+    expect(balance.debitForMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: D(0.5), currency: 'MAD' }),
+    );
+    expect(meta.sendTemplate).toHaveBeenCalledWith('token', 'phone-1', {
+      to: '+10000000001',
+      templateName: 'zomaal_campaign_launched',
+      language: 'fr',
+      bodyParameters: ['Campaign', 'Meta', 'Store'],
+    });
+    expect(prisma.ecommerceOrderDispatch.findUnique).not.toHaveBeenCalled();
+    expect(prisma.whatsAppStatusSetting.findUnique).not.toHaveBeenCalled();
+    expect(updates.at(-1)).toMatchObject({ status: 'SENT' });
+  });
+
+  it.each([
+    [{ campaignEnabled: false }, 'SKIPPED', 'AUTOMATION_DISABLED'],
+    [{ connectionStatus: 'DISCONNECTED' }, 'SKIPPED', 'NOT_CONNECTED'],
+    [{ templateStatus: 'PENDING' }, 'FAILED', 'TEMPLATE_NOT_APPROVED'],
+    [{ price: null }, 'FAILED', 'PRICING_NOT_SET'],
+    [{ debitOk: false }, 'FAILED', 'INSUFFICIENT_BALANCE'],
+    [
+      { message: { ...campaignLaunch, recipientPhone: '' } },
+      'SKIPPED',
+      'OWNER_PHONE_MISSING',
+    ],
+  ])('%p -> %s %s', async (opts, status, code) => {
+    const { service, updates, meta } = setup({
+      ...opts,
+      message: { ...campaignLaunch, ...(opts as { message?: object }).message },
+    });
+    await service.processOne('msg-1');
+    expect(updates.at(-1)).toMatchObject({ status, errorCode: code });
+    expect(meta.sendTemplate).not.toHaveBeenCalled();
+  });
+
+  it('refunds the charge when Meta rejects the alert', async () => {
+    const send = jest
+      .fn()
+      .mockRejectedValue(
+        new MetaGraphError('Undeliverable', 400, 131026, null),
+      );
+    const { service, balance } = setup({ send, message: campaignLaunch });
+    await expect(service.processOne('msg-1')).resolves.toBe('failed');
+    expect(balance.refundMessage).toHaveBeenCalledWith('store-1', 'msg-1');
   });
 });

@@ -160,6 +160,13 @@ class PaginationDto {
   @ApiProperty() totalPages!: number;
 }
 
+export class NotificationTabCountsDto {
+  @ApiProperty() all!: number;
+  @ApiProperty() critical!: number;
+  @ApiProperty() warning!: number;
+  @ApiProperty() inventory!: number;
+}
+
 export class NotificationListResponseDto {
   @ApiProperty({
     type: [NotificationResponseDto],
@@ -170,16 +177,18 @@ export class NotificationListResponseDto {
   @ApiProperty({ description: 'Unread across all tabs for the calling user.' })
   unreadCount!: number;
 
+  @ApiProperty({
+    type: NotificationTabCountsDto,
+    description:
+      'Total per filter chip (All / Critical / Warning / Inventory) for the calling user, with the same `unreadOnly` filter as the list. Inventory overlaps the severity tabs.',
+  })
+  counts!: NotificationTabCountsDto;
+
   @ApiProperty({ type: PaginationDto })
   pagination!: PaginationDto;
 }
 
-export class UnreadCountResponseDto {
-  @ApiProperty() all!: number;
-  @ApiProperty() critical!: number;
-  @ApiProperty() warning!: number;
-  @ApiProperty() inventory!: number;
-}
+export class UnreadCountResponseDto extends NotificationTabCountsDto {}
 
 export class MarkAllReadResponseDto {
   @ApiProperty() marked!: number;

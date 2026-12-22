@@ -19,6 +19,7 @@ import {
 import type {
   NotificationListResponseDto,
   NotificationResponseDto,
+  NotificationTabCountsDto,
   UnreadCountResponseDto,
 } from './dto/notification.dto';
 
@@ -136,15 +137,19 @@ export class NotificationsService {
   ): Promise<NotificationListResponseDto> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
-    const where: Prisma.NotificationWhereInput = {
+    // Every tab shares these filters; the chips count each tab with them.
+    const baseWhere: Prisma.NotificationWhereInput = {
       ...this.visibleWhere(access),
-      ...tabWhere(query.tab ?? 'ALL'),
       ...(query.unreadOnly
         ? { reads: { none: { userId: access.userId } } }
         : {}),
     };
+    const where: Prisma.NotificationWhereInput = {
+      ...baseWhere,
+      ...tabWhere(query.tab ?? 'ALL'),
+    };
 
-    const [rows, total, unreadCount] = await Promise.all([
+    const [rows, total, unreadCount, counts] = await Promise.all([
       this.prisma.notification.findMany({
         where,
         include: {
@@ -157,23 +162,32 @@ export class NotificationsService {
       }),
       this.prisma.notification.count({ where }),
       this.countUnread(access),
+      this.tabCounts(baseWhere),
     ]);
 
     return {
       items: rows.map(toResponse),
       unreadCount,
+      counts,
       pagination: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
   }
 
   async unreadCounts(access: StoreAccess): Promise<UnreadCountResponseDto> {
-    // Group once so all badges share a snapshot. Inventory overlaps severity tabs.
+    return this.tabCounts({
+      ...this.visibleWhere(access),
+      reads: { none: { userId: access.userId } },
+    });
+  }
+
+  /** Count per tab in one query so all chips share a snapshot. */
+  private async tabCounts(
+    where: Prisma.NotificationWhereInput,
+  ): Promise<NotificationTabCountsDto> {
+    // Inventory overlaps the severity tabs, so tabs do not add up to All.
     const groups = await this.prisma.notification.groupBy({
       by: ['severity', 'category'],
-      where: {
-        ...this.visibleWhere(access),
-        reads: { none: { userId: access.userId } },
-      },
+      where,
       _count: { _all: true },
     });
     const counts = { all: 0, critical: 0, warning: 0, inventory: 0 };

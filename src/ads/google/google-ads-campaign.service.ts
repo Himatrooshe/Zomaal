@@ -33,6 +33,15 @@ export class GoogleAdsCampaignService {
 
   async refreshAndList(userId: string, connectionId: string) {
     const connection = await this.requireOwnedConnection(userId, connectionId);
+    await this.refreshCampaigns(connection);
+    return this.list(userId, connectionId);
+  }
+
+  /**
+   * Mirrors Google's live campaign list into AdsCampaign for one connection.
+   * Shared by the "Select Campaigns" refresh and scheduled discovery.
+   */
+  async refreshCampaigns(connection: AdsConnection): Promise<number> {
     const live = await this.callGoogle(connection, (token) =>
       this.googleApi.listCampaigns(token, connection.externalAdvertiserId),
     );
@@ -71,8 +80,7 @@ export class GoogleAdsCampaignService {
       where: { id: connection.id },
       data: { lastVerifiedAt: new Date() },
     });
-
-    return this.list(userId, connectionId);
+    return live.length;
   }
 
   async list(userId: string, connectionId: string) {

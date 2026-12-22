@@ -21,9 +21,8 @@ import {
 } from './meta-whatsapp-api.service';
 import { requireWhatsAppOwner } from './whatsapp-access.util';
 import {
-  TEMPLATE_EXAMPLE_VALUES,
+  ALL_WHATSAPP_TEMPLATES,
   WHATSAPP_LANGUAGES,
-  WHATSAPP_TEMPLATES,
   WhatsAppTemplateStatus,
   type WhatsAppLanguage,
 } from './whatsapp.constants';
@@ -285,7 +284,7 @@ export class WhatsAppConnectionService {
     const byKey = new Map(remote.map((t) => [`${t.name}:${t.language}`, t]));
     const summary: ProvisionSummary = { total: 0, submitted: 0, failed: 0 };
 
-    for (const definition of Object.values(WHATSAPP_TEMPLATES)) {
+    for (const definition of ALL_WHATSAPP_TEMPLATES) {
       for (const language of WHATSAPP_LANGUAGES) {
         summary.total++;
         const key = { storeId, name: definition.name, language };
@@ -310,7 +309,7 @@ export class WhatsAppConnectionService {
                 name: definition.name,
                 language,
                 body: definition.bodies[language],
-                exampleValues: TEMPLATE_EXAMPLE_VALUES[language],
+                exampleValues: definition.exampleValues[language],
               },
             );
             summary.submitted++;
@@ -331,7 +330,12 @@ export class WhatsAppConnectionService {
         }
         await this.prisma.whatsAppTemplate.upsert({
           where: { storeId_name_language: key },
-          create: { ...key, trigger: definition.trigger, ...state },
+          create: {
+            ...key,
+            kind: definition.kind,
+            trigger: definition.trigger,
+            ...state,
+          },
           update: state,
         });
       }

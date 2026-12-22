@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   Prisma,
   WhatsAppConnectionStatus,
+  WhatsAppMessageKind,
   WhatsAppMessageStatus,
 } from '@prisma/client';
 import { StoreAccessService } from '../access/store-access.service';
@@ -9,15 +10,18 @@ import { PrismaService } from '../prisma/prisma.service';
 import { requireWhatsAppOwner } from './whatsapp-access.util';
 import { WhatsAppBalanceService } from './whatsapp-balance.service';
 import {
+  last30DaysRange,
+  resolveWhatsAppRange,
+  todayRange,
+  type WhatsAppRangeInput,
+} from './whatsapp-range.util';
+import {
   WHATSAPP_TRIGGERS,
   renderTemplateBody,
   templateDefinitionByName,
   templateVariables,
   type WhatsAppLanguage,
 } from './whatsapp.constants';
-
-const DAY_MS = 86_400_000;
-const MAX_RANGE_DAYS = 366;
 
 // Reached Meta and were charged (status can advance past SENT afterwards).
 const SENT_STATUSES: WhatsAppMessageStatus[] = [
@@ -28,6 +32,7 @@ const SENT_STATUSES: WhatsAppMessageStatus[] = [
 
 export interface MessagesQuery {
   status?: WhatsAppMessageStatus;
+  kind?: WhatsAppMessageKind;
   trigger?: string;
   page: number;
   limit: number;
@@ -41,27 +46,32 @@ export class WhatsAppInsightsService {
     private readonly balance: WhatsAppBalanceService,
   ) {}
 
-  async dashboard(userId: string) {
+  async dashboard(userId: string, range: WhatsAppRangeInput = {}) {
     const access = await requireWhatsAppOwner(this.storeAccess, userId);
     const currency = access.baseCurrency;
-    const dayStart = new Date();
-    dayStart.setUTCHours(0, 0, 0, 0);
+    const now = new Date();
+    const timezone = range.timezone || 'UTC';
+    // Validates the timezone before it is used for "today".
+    const period = resolveWhatsAppRange(range, todayRange, now);
+    const day = todayRange(timezone, now);
 
-    const [connection, balance, price, today, scheduled] = await Promise.all([
-      this.prisma.whatsAppConnection.findUnique({
-        where: { storeId: access.storeId },
-        select: { status: true },
-      }),
-      this.balance.getBalance(access.storeId, currency),
-      this.balance.getPrice(currency),
-      this.statusCounts(access.storeId, dayStart, new Date()),
-      this.prisma.whatsAppMessage.count({
-        where: {
-          storeId: access.storeId,
-          status: WhatsAppMessageStatus.SCHEDULED,
-        },
-      }),
-    ]);
+    const [connection, balance, price, today, inPeriod, scheduled] =
+      await Promise.all([
+        this.prisma.whatsAppConnection.findUnique({
+          where: { storeId: access.storeId },
+          select: { status: true },
+        }),
+        this.balance.getBalance(access.storeId, currency),
+        this.balance.getPrice(currency),
+        this.statusCounts(access.storeId, day.start, day.end),
+        this.statusCounts(access.storeId, period.start, period.end),
+        this.prisma.whatsAppMessage.count({
+          where: {
+            storeId: access.storeId,
+            status: WhatsAppMessageStatus.SCHEDULED,
+          },
+        }),
+      ]);
 
     return {
       connectionStatus: connection?.status ?? null,
@@ -84,6 +94,17 @@ export class WhatsAppInsightsService {
         failed: today.failed,
         cost: today.cost,
       },
+      period: {
+        from: period.start.toISOString(),
+        to: period.end.toISOString(),
+        timezone: period.timezone,
+        sent: inPeriod.sent,
+        delivered: inPeriod.delivered,
+        read: inPeriod.read,
+        failed: inPeriod.failed,
+        skipped: inPeriod.skipped,
+        cost: inPeriod.cost,
+      },
     };
   }
 
@@ -105,6 +126,7 @@ export class WhatsAppInsightsService {
     const where: Prisma.WhatsAppMessageWhereInput = {
       storeId: access.storeId,
       ...(query.status ? { status: query.status } : {}),
+      ...(query.kind ? { kind: query.kind } : {}),
       ...(query.trigger
         ? { trigger: query.trigger as (typeof WHATSAPP_TRIGGERS)[number] }
         : {}),
@@ -115,7 +137,16 @@ export class WhatsAppInsightsService {
         orderBy: { createdAt: 'desc' },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
-        include: { order: { select: { id: true, orderName: true } } },
+        include: {
+          order: { select: { id: true, orderName: true } },
+          adsCampaign: {
+            select: {
+              id: true,
+              name: true,
+              connection: { select: { platform: true } },
+            },
+          },
+        },
       }),
       this.prisma.whatsAppMessage.count({ where }),
     ]);
@@ -129,6 +160,7 @@ export class WhatsAppInsightsService {
           ] ?? null;
         return {
           id: m.id,
+          kind: m.kind,
           trigger: m.trigger,
           status: m.status,
           recipientPhone: m.recipientPhone || null,
@@ -137,6 +169,13 @@ export class WhatsAppInsightsService {
           text: body ? renderTemplateBody(body, variables) : null,
           order: m.order
             ? { id: m.order.id, orderName: m.order.orderName }
+            : null,
+          campaign: m.adsCampaign
+            ? {
+                id: m.adsCampaign.id,
+                name: m.adsCampaign.name,
+                platform: m.adsCampaign.connection.platform,
+              }
             : null,
           cost: m.cost?.toFixed(2) ?? null,
           currency: m.currency,
@@ -159,38 +198,30 @@ export class WhatsAppInsightsService {
     };
   }
 
-  async analytics(userId: string, from?: string, to?: string) {
+  async analytics(userId: string, range: WhatsAppRangeInput = {}) {
     const access = await requireWhatsAppOwner(this.storeAccess, userId);
-    const end = to ? parseDate(to, 'to') : new Date();
-    const start = from
-      ? parseDate(from, 'from')
-      : new Date(end.getTime() - 30 * DAY_MS);
-    if (start >= end) {
-      throw new BadRequestException('from must be before to');
-    }
-    if (end.getTime() - start.getTime() > MAX_RANGE_DAYS * DAY_MS) {
-      throw new BadRequestException(
-        `The range can cover at most ${MAX_RANGE_DAYS} days`,
-      );
-    }
+    const { start, end, timezone } = resolveWhatsAppRange(
+      range,
+      last30DaysRange,
+    );
 
     const [totals, byTrigger, daily] = await Promise.all([
       this.statusCounts(access.storeId, start, end),
       this.prisma.whatsAppMessage.groupBy({
-        by: ['trigger', 'status'],
+        by: ['kind', 'trigger', 'status'],
         where: { storeId: access.storeId, createdAt: { gte: start, lt: end } },
         _count: { _all: true },
       }),
       this.prisma.$queryRaw<
         Array<{
-          day: Date;
+          day: string;
           sent: bigint;
           delivered: bigint;
           failed: bigint;
           cost: Prisma.Decimal | null;
         }>
       >`
-        SELECT date_trunc('day', "createdAt") AS day,
+        SELECT to_char(date_trunc('day', ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${timezone}), 'YYYY-MM-DD') AS day,
           COUNT(*) FILTER (WHERE "status" IN ('SENT','DELIVERED','READ')) AS sent,
           COUNT(*) FILTER (WHERE "status" IN ('DELIVERED','READ')) AS delivered,
           COUNT(*) FILTER (WHERE "status" = 'FAILED') AS failed,
@@ -201,14 +232,12 @@ export class WhatsAppInsightsService {
         GROUP BY 1 ORDER BY 1`,
     ]);
 
-    const triggers = WHATSAPP_TRIGGERS.map((trigger) => {
-      const rows = byTrigger.filter((r) => r.trigger === trigger);
+    const outcome = (rows: typeof byTrigger) => {
       const count = (statuses: WhatsAppMessageStatus[]) =>
         rows
           .filter((r) => statuses.includes(r.status))
           .reduce((sum, r) => sum + r._count._all, 0);
       return {
-        trigger,
         sent: count(SENT_STATUSES),
         delivered: count([
           WhatsAppMessageStatus.DELIVERED,
@@ -217,11 +246,22 @@ export class WhatsAppInsightsService {
         failed: count([WhatsAppMessageStatus.FAILED]),
         skipped: count([WhatsAppMessageStatus.SKIPPED]),
       };
-    });
+    };
+    const triggers = WHATSAPP_TRIGGERS.map((trigger) => ({
+      trigger,
+      ...outcome(
+        byTrigger.filter(
+          (r) =>
+            r.kind === WhatsAppMessageKind.SHIPMENT_STATUS &&
+            r.trigger === trigger,
+        ),
+      ),
+    }));
 
     return {
       from: start.toISOString(),
       to: end.toISOString(),
+      timezone,
       currency: access.baseCurrency,
       totals: {
         ...totals,
@@ -235,8 +275,11 @@ export class WhatsAppInsightsService {
             : null,
       },
       byTrigger: triggers,
+      campaignLaunch: outcome(
+        byTrigger.filter((r) => r.kind === WhatsAppMessageKind.CAMPAIGN_LAUNCH),
+      ),
       daily: daily.map((d) => ({
-        date: d.day.toISOString().slice(0, 10),
+        date: d.day,
         sent: Number(d.sent),
         delivered: Number(d.delivered),
         failed: Number(d.failed),
@@ -271,12 +314,4 @@ export class WhatsAppInsightsService {
       cost: (cost._sum.cost ?? new Prisma.Decimal(0)).toFixed(2),
     };
   }
-}
-
-function parseDate(value: string, field: string): Date {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    throw new BadRequestException(`${field} must be an ISO 8601 date`);
-  }
-  return date;
 }

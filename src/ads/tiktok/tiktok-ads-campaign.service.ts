@@ -1,5 +1,10 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { AdsConnectionStatus, AdsPlatform, Prisma } from '@prisma/client';
+import {
+  AdsConnectionStatus,
+  AdsPlatform,
+  Prisma,
+  type AdsConnection,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AdsConnectionService } from '../ads-connection.service';
 import { TikTokAdsApiService } from './tiktok-ads-api.service';
@@ -20,9 +25,20 @@ export class TikTokAdsCampaignService {
 
   async refreshAndList(userId: string, connectionId: string) {
     const connection = await this.requireOwnedConnection(userId, connectionId);
+    await this.refreshCampaigns(connection);
+    return this.list(userId, connectionId);
+  }
+
+  /**
+   * Mirrors TikTok's live campaign list into AdsCampaign for one connection.
+   * Shared by the "Select Campaigns" refresh and scheduled discovery.
+   */
+  async refreshCampaigns(connection: AdsConnection): Promise<number> {
     const accessToken = await this.connections.getAccessToken(connection);
 
-    let liveCampaigns;
+    let liveCampaigns: Awaited<
+      ReturnType<TikTokAdsApiService['listCampaigns']>
+    >;
     try {
       liveCampaigns = await this.tiktokApi.listCampaigns(
         accessToken,
@@ -69,8 +85,7 @@ export class TikTokAdsCampaignService {
       where: { id: connection.id },
       data: { lastVerifiedAt: new Date() },
     });
-
-    return this.list(userId, connectionId);
+    return liveCampaigns.length;
   }
 
   async list(userId: string, connectionId: string) {

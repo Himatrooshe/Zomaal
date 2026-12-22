@@ -16,9 +16,9 @@ export class AppInfoController {
 
   @Get('info')
   @ApiOperation({
-    summary: 'About this App + Privacy Policy links',
+    summary: 'Settings → About: Privacy Policy, About this App and Support',
     description:
-      'Public endpoint for the Settings → About section. Returns configured URLs and app version. Missing URLs are null — the client should hide those rows rather than invent content.',
+      'Public endpoint for the Settings → About section. Returns the app version and the configured links, About text and support contacts. Anything not configured is null — the client should hide those rows rather than invent content.',
   })
   @ApiOkResponse({
     description: 'App metadata and legal links.',

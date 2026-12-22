@@ -30,26 +30,42 @@ import {
   Prisma,
   WhatsAppBalanceEntryType,
   WhatsAppConnectionStatus,
+  WhatsAppMessageKind,
   WhatsAppMessageStatus,
 } from '@prisma/client';
 import { StoreAccessService } from '../../access/store-access.service';
+import { calendarDay } from '../../common/calendar-date.util';
 import { GLOBAL_VALIDATION_PIPE_OPTIONS } from '../../common/validation-pipe.options';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   ConnectWhatsAppDto,
   PageQueryDto,
+  UpdateCampaignLaunchDto,
   UpdateStatusSettingDto,
   UpdateWhatsAppConnectionDto,
   WhatsAppAnalyticsQueryDto,
+  WhatsAppDashboardQueryDto,
   WhatsAppMessagesQueryDto,
 } from '../dto/whatsapp.dto';
 import { requireWhatsAppOwner } from '../whatsapp-access.util';
-import { TEMPLATE_VARIABLES } from '../whatsapp-settings.service';
 import {
+  last30DaysRange,
+  resolveWhatsAppRange,
+  todayRange,
+} from '../whatsapp-range.util';
+import {
+  CAMPAIGN_LAUNCH_VARIABLES,
+  TEMPLATE_VARIABLES,
+} from '../whatsapp-settings.service';
+import {
+  ALL_WHATSAPP_TEMPLATES,
+  CAMPAIGN_LAUNCH_TEMPLATE,
   CUSTOMER_NAME_FALLBACK,
   WHATSAPP_LANGUAGES,
   WHATSAPP_TEMPLATES,
   WHATSAPP_TRIGGERS,
+  WHATSAPP_TRIGGER_DISPLAY_ORDER,
+  WHATSAPP_TRIGGER_LABELS,
   WhatsAppTemplateStatus,
   isWhatsAppTrigger,
   renderTemplateBody,
@@ -74,7 +90,8 @@ import {
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
-const MAX_RANGE_DAYS = 366;
+const MOCK_TEMPLATE_TOTAL =
+  ALL_WHATSAPP_TEMPLATES.length * WHATSAPP_LANGUAGES.length;
 const DEFAULT_LOW_BALANCE_MESSAGES = 20;
 /** The minimal request the interceptor hands over. */
 export interface MockRequest {
@@ -99,6 +116,7 @@ interface MockStoreState {
   connection: MockConnectionState | null;
   language: WhatsAppLanguage;
   settings: Map<WhatsAppTrigger, { enabled: boolean; delayMinutes: number }>;
+  campaignLaunch: { enabled: boolean; enabledAt: Date | null };
 }
 
 interface MockStore {
@@ -161,9 +179,16 @@ export class WhatsAppMockService implements OnModuleInit {
         dto,
       );
     },
+    updateCampaignLaunch: async (req) => {
+      const dto = await validateBody(UpdateCampaignLaunchDto, req.body);
+      return this.updateCampaignLaunch(await this.store(req), dto);
+    },
     listTemplates: async (req) => this.listTemplates(await this.store(req)),
     syncTemplates: async (req) => this.syncTemplates(await this.store(req)),
-    dashboard: async (req) => this.dashboard(await this.store(req)),
+    dashboard: async (req) => {
+      const query = await validateQuery(WhatsAppDashboardQueryDto, req.query);
+      return this.dashboard(await this.store(req), query);
+    },
     balanceHistory: async (req) => {
       const query = await validateQuery(PageQueryDto, req.query);
       return this.balanceHistory(await this.store(req), query);
@@ -198,7 +223,7 @@ export class WhatsAppMockService implements OnModuleInit {
       connectedAt: new Date(),
       disconnectedAt: null,
     };
-    const total = WHATSAPP_TRIGGERS.length * WHATSAPP_LANGUAGES.length;
+    const total = MOCK_TEMPLATE_TOTAL;
     return {
       ...this.serializeConnection(store),
       templates: { total, submitted: total, failed: 0 },
@@ -254,14 +279,25 @@ export class WhatsAppMockService implements OnModuleInit {
 
   private listStatusSettings(store: MockStore) {
     const language = store.state.language;
+    const campaign = store.state.campaignLaunch;
     return {
       language,
       variables: TEMPLATE_VARIABLES,
-      data: WHATSAPP_TRIGGERS.map((trigger) => {
+      campaignLaunch: {
+        enabled: campaign.enabled,
+        enabledAt: campaign.enabledAt?.toISOString() ?? null,
+        recipientConfigured: true,
+        variables: CAMPAIGN_LAUNCH_VARIABLES,
+        templateName: CAMPAIGN_LAUNCH_TEMPLATE.name,
+        templateStatus: this.campaignTemplateState(store).status,
+        body: CAMPAIGN_LAUNCH_TEMPLATE.bodies[language],
+      },
+      data: WHATSAPP_TRIGGER_DISPLAY_ORDER.map((trigger) => {
         const setting = store.state.settings.get(trigger);
         const template = WHATSAPP_TEMPLATES[trigger];
         return {
           trigger,
+          label: WHATSAPP_TRIGGER_LABELS[trigger],
           enabled: setting?.enabled ?? false,
           delayMinutes: setting?.delayMinutes ?? 0,
           templateName: template.name,
@@ -295,16 +331,42 @@ export class WhatsAppMockService implements OnModuleInit {
     )!;
   }
 
+  private updateCampaignLaunch(store: MockStore, dto: UpdateCampaignLaunchDto) {
+    const current = store.state.campaignLaunch;
+    store.state.campaignLaunch = {
+      enabled: dto.enabled,
+      enabledAt: dto.enabled ? (current.enabledAt ?? new Date()) : null,
+    };
+    return this.listStatusSettings(store).campaignLaunch;
+  }
+
+  /** A newly added template: still waiting for Meta in the preview. */
+  private campaignTemplateState(store: MockStore) {
+    return store.state.connection
+      ? {
+          status: WhatsAppTemplateStatus.PENDING as string,
+          rejectedReason: null as string | null,
+          submitted: true,
+        }
+      : {
+          status: WhatsAppTemplateStatus.NOT_SUBMITTED as string,
+          rejectedReason: null as string | null,
+          submitted: false,
+        };
+  }
+
   private listTemplates(store: MockStore) {
     const updatedAt = store.state.connection?.connectedAt.toISOString() ?? null;
     return {
       variables: TEMPLATE_VARIABLES,
-      data: WHATSAPP_TRIGGERS.flatMap((trigger) => {
-        const template = WHATSAPP_TEMPLATES[trigger];
+      data: ALL_WHATSAPP_TEMPLATES.flatMap((template) => {
         return WHATSAPP_LANGUAGES.map((language) => {
-          const state = this.templateState(store, trigger, language);
+          const state = template.trigger
+            ? this.templateState(store, template.trigger, language)
+            : this.campaignTemplateState(store);
           return {
-            trigger,
+            kind: template.kind,
+            trigger: template.trigger,
             name: template.name,
             language,
             body: template.bodies[language],
@@ -324,7 +386,7 @@ export class WhatsAppMockService implements OnModuleInit {
       );
     }
     return {
-      total: WHATSAPP_TRIGGERS.length * WHATSAPP_LANGUAGES.length,
+      total: MOCK_TEMPLATE_TOTAL,
       submitted: 0,
       failed: 0,
     };
@@ -355,12 +417,15 @@ export class WhatsAppMockService implements OnModuleInit {
 
   // ---------- dashboard, balance, messages, analytics ----------
 
-  private dashboard(store: MockStore) {
+  private dashboard(store: MockStore, query: WhatsAppDashboardQueryDto) {
     const now = new Date();
-    const dayStart = new Date(now);
-    dayStart.setUTCHours(0, 0, 0, 0);
+    const period = resolveWhatsAppRange(query, todayRange, now);
+    const day = todayRange(period.timezone, now);
     const rows = this.buildMessages(store, now);
-    const today = countStatuses(rows.filter((m) => m.createdAt >= dayStart));
+    const inRange = (start: Date, end: Date) =>
+      rows.filter((m) => m.createdAt >= start && m.createdAt < end);
+    const today = countStatuses(inRange(day.start, day.end));
+    const inPeriod = countStatuses(inRange(period.start, period.end));
     const price = new Prisma.Decimal(MOCK_PRICE_PER_MESSAGE);
     const balance = this.ledger(store, now).balance;
     return {
@@ -382,6 +447,12 @@ export class WhatsAppMockService implements OnModuleInit {
         failed: today.failed,
         cost: today.cost,
       },
+      period: {
+        from: period.start.toISOString(),
+        to: period.end.toISOString(),
+        timezone: period.timezone,
+        ...inPeriod,
+      },
     };
   }
 
@@ -398,10 +469,12 @@ export class WhatsAppMockService implements OnModuleInit {
   }
 
   private messages(store: MockStore, query: WhatsAppMessagesQueryDto) {
-    const { page = 1, limit = 20, status, trigger } = query;
+    const { page = 1, limit = 20, status, trigger, kind } = query;
     const rows = this.buildMessages(store, new Date()).filter(
       (m) =>
-        (!status || m.status === status) && (!trigger || m.trigger === trigger),
+        (!status || m.status === status) &&
+        (!trigger || m.trigger === trigger) &&
+        (!kind || m.kind === kind),
     );
     const total = rows.length;
     return {
@@ -416,16 +489,10 @@ export class WhatsAppMockService implements OnModuleInit {
   }
 
   private analytics(store: MockStore, query: WhatsAppAnalyticsQueryDto) {
-    const end = query.to ? new Date(query.to) : new Date();
-    const start = query.from
-      ? new Date(query.from)
-      : new Date(end.getTime() - 30 * DAY_MS);
-    if (start >= end) throw new BadRequestException('from must be before to');
-    if (end.getTime() - start.getTime() > MAX_RANGE_DAYS * DAY_MS) {
-      throw new BadRequestException(
-        `The range can cover at most ${MAX_RANGE_DAYS} days`,
-      );
-    }
+    const { start, end, timezone } = resolveWhatsAppRange(
+      query,
+      last30DaysRange,
+    );
 
     const rows = this.buildMessages(store, new Date()).filter(
       (m) => m.createdAt >= start && m.createdAt < end,
@@ -433,12 +500,15 @@ export class WhatsAppMockService implements OnModuleInit {
     const totals = countStatuses(rows);
     const days = new Map<string, MockMessageRow[]>();
     for (const row of rows) {
-      const day = row.createdAt.toISOString().slice(0, 10);
+      const day = calendarDay(row.createdAt, timezone)
+        .toISOString()
+        .slice(0, 10);
       days.set(day, [...(days.get(day) ?? []), row]);
     }
     return {
       from: start.toISOString(),
       to: end.toISOString(),
+      timezone,
       currency: store.currency,
       totals: {
         ...totals,
@@ -461,6 +531,17 @@ export class WhatsAppMockService implements OnModuleInit {
           skipped: counts.skipped,
         };
       }),
+      campaignLaunch: (() => {
+        const counts = countStatuses(
+          rows.filter((m) => m.kind === WhatsAppMessageKind.CAMPAIGN_LAUNCH),
+        );
+        return {
+          sent: counts.sent,
+          delivered: counts.delivered,
+          failed: counts.failed,
+          skipped: counts.skipped,
+        };
+      })(),
       daily: [...days.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([date, dayRows]) => {
@@ -566,6 +647,7 @@ export class WhatsAppMockService implements OnModuleInit {
             [WhatsAppTrigger, { enabled: boolean; delayMinutes: number }]
           >,
         ),
+        campaignLaunch: { enabled: false, enabledAt: null },
       };
       this.stateByStore.set(access.storeId, state);
     }
@@ -580,6 +662,7 @@ export class WhatsAppMockService implements OnModuleInit {
 
 interface MockMessageRow {
   id: string;
+  kind: WhatsAppMessageKind;
   trigger: WhatsAppTrigger;
   status: WhatsAppMessageStatus;
   recipientPhone: string | null;
@@ -587,6 +670,7 @@ interface MockMessageRow {
   language: string;
   text: string;
   order: { id: string; orderName: string };
+  campaign: null;
   cost: string | null;
   currency: string;
   errorCode: string | null;
@@ -628,6 +712,7 @@ function toMessageRow(
   const template = WHATSAPP_TEMPLATES[spec.trigger];
   return {
     id: spec.id,
+    kind: WhatsAppMessageKind.SHIPMENT_STATUS,
     trigger: spec.trigger,
     status: spec.status,
     recipientPhone: spec.recipientPhone,
@@ -639,6 +724,7 @@ function toMessageRow(
       store.storeName,
     ]),
     order: { id: mockOrderId(spec.id), orderName: spec.orderName },
+    campaign: null,
     cost: reachedMeta ? MOCK_PRICE_PER_MESSAGE : null,
     currency: store.currency,
     errorCode: spec.errorCode ?? null,

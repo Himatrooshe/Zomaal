@@ -1,10 +1,55 @@
-import { Module, Global } from '@nestjs/common';
+import {
+  Global,
+  Inject,
+  Injectable,
+  Logger,
+  Module,
+  OnApplicationShutdown,
+} from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { createClient } from 'redis';
+
+type ClosableRedisClient = Pick<
+  ReturnType<typeof createClient>,
+  'isOpen' | 'isReady' | 'close' | 'destroy'
+>;
 import { REDIS_CLIENT } from './redis.constants';
 import { RateLimitService } from './rate-limit.service';
 
 export { REDIS_CLIENT };
+
+/**
+ * Closes the shared client when the app stops (SIGTERM on Cloud Run,
+ * app.close() in tests). Without it the socket, or a pending reconnect,
+ * keeps the Node process alive.
+ */
+@Injectable()
+export class RedisShutdownService implements OnApplicationShutdown {
+  private readonly logger = new Logger(RedisShutdownService.name);
+
+  constructor(
+    @Inject(REDIS_CLIENT) private readonly client: ClosableRedisClient,
+  ) {}
+
+  async onApplicationShutdown(): Promise<void> {
+    if (!this.client.isOpen) return;
+    // Still reconnecting: nothing to flush, and close() would wait for a
+    // connection that may never come.
+    if (!this.client.isReady) {
+      this.client.destroy();
+      return;
+    }
+    try {
+      // Graceful: lets in-flight commands finish first.
+      await this.client.close();
+    } catch (error) {
+      this.logger.warn(
+        `Redis close failed (${error instanceof Error ? error.message : 'unknown error'}); destroying the socket`,
+      );
+      this.client.destroy();
+    }
+  }
+}
 
 @Global()
 @Module({
@@ -84,6 +129,7 @@ export { REDIS_CLIENT };
       inject: [ConfigService],
     },
     RateLimitService,
+    RedisShutdownService,
   ],
   exports: [REDIS_CLIENT, RateLimitService],
 })

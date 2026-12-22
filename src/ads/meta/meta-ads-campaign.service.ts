@@ -37,6 +37,15 @@ export class MetaAdsCampaignService {
 
   async refreshAndList(userId: string, connectionId: string) {
     const connection = await this.requireOwnedConnection(userId, connectionId);
+    await this.refreshCampaigns(connection);
+    return this.list(userId, connectionId);
+  }
+
+  /**
+   * Mirrors Meta's live campaign list into AdsCampaign for one connection.
+   * Shared by the "Select Campaigns" refresh and scheduled discovery.
+   */
+  async refreshCampaigns(connection: AdsConnection): Promise<number> {
     const live = await this.callMeta(connection, (token) =>
       this.metaApi.listCampaigns(
         token,
@@ -81,8 +90,7 @@ export class MetaAdsCampaignService {
       where: { id: connection.id },
       data: { lastVerifiedAt: new Date() },
     });
-
-    return this.list(userId, connectionId);
+    return live.length;
   }
 
   async list(userId: string, connectionId: string) {

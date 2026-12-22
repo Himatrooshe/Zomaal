@@ -15,6 +15,16 @@ export class AppInfoService {
       termsOfServiceUrl:
         this.config.get<string>('TERMS_OF_SERVICE_URL') || null,
       supportEmail: this.config.get<string>('SUPPORT_EMAIL') || null,
+      supportPhone: this.text('SUPPORT_PHONE'),
+      supportWhatsApp: this.text('SUPPORT_WHATSAPP'),
+      helpCenterUrl: this.text('HELP_CENTER_URL'),
+      dataDeletionUrl: this.text('DATA_DELETION_URL'),
+      aboutText: this.text('ABOUT_APP_TEXT'),
     };
+  }
+
+  /** Trimmed config value, or null when unset or blank. */
+  private text(key: string): string | null {
+    return this.config.get<string>(key)?.trim() || null;
   }
 }

@@ -1087,43 +1087,44 @@ model Store {
   // Users who currently have this store selected in Settings.
   activeForUsers User[] @relation("ActiveStore")
 
-  shopifyConnection       ShopifyConnection?
-  shopifyOAuthStates      ShopifyOAuthState[]
-  youCanConnection        YouCanConnection?
-  youCanOAuthStates       YouCanOAuthState[]
-  lightfunnelsConnection  LightfunnelsConnection?
-  lightfunnelsOAuthStates LightfunnelsOAuthState[]
-  ecommerceConnections    EcommerceConnection[]
-  warehouseCategories     ProductCategory[]
-  warehouseProducts       WarehouseProduct[]
-  warehouseVariants       WarehouseVariant[]
-  warehouseLocations      WarehouseLocation[]
-  inventoryItems          InventoryItem[]
-  inventoryBarcodes       InventoryBarcode[]
-  mediaAssets             MediaAsset[]
-  packagingMaterials      PackagingMaterial[]
-  packagingAutoOrders     PackagingAutoOrder[]
-  adsConnections          AdsConnection[]
-  adsBusinessAccounts     AdsBusinessAccount[]
-  roles                   Role[]
-  staffMembers            StaffMember[]
-  expenseCategories       ExpenseCategory[]
-  expenses                Expense[]
-  customers               Customer[]
-  blacklistSettings       BlacklistSettings?
-  duplicateOrderReviews   DuplicateOrderReview[]
-  blacklistedOrders       BlacklistedOrder[]
-  shopFavorites           ShopFavorite[]
-  shopCartItems           ShopCartItem[]
-  shopAddresses           ShopAddress[]
-  shopOrders              ShopOrder[]
-  purchases               MerchantPurchase[]
-  notifications           Notification[]
-  whatsAppConnection      WhatsAppConnection?
-  whatsAppTemplates       WhatsAppTemplate[]
-  whatsAppStatusSettings  WhatsAppStatusSetting[]
-  whatsAppMessages        WhatsAppMessage[]
-  whatsAppBalanceEntries  WhatsAppBalanceEntry[]
+  shopifyConnection            ShopifyConnection?
+  shopifyOAuthStates           ShopifyOAuthState[]
+  youCanConnection             YouCanConnection?
+  youCanOAuthStates            YouCanOAuthState[]
+  lightfunnelsConnection       LightfunnelsConnection?
+  lightfunnelsOAuthStates      LightfunnelsOAuthState[]
+  ecommerceConnections         EcommerceConnection[]
+  warehouseCategories          ProductCategory[]
+  warehouseProducts            WarehouseProduct[]
+  warehouseVariants            WarehouseVariant[]
+  warehouseLocations           WarehouseLocation[]
+  inventoryItems               InventoryItem[]
+  inventoryBarcodes            InventoryBarcode[]
+  mediaAssets                  MediaAsset[]
+  packagingMaterials           PackagingMaterial[]
+  packagingAutoOrders          PackagingAutoOrder[]
+  adsConnections               AdsConnection[]
+  adsBusinessAccounts          AdsBusinessAccount[]
+  roles                        Role[]
+  staffMembers                 StaffMember[]
+  expenseCategories            ExpenseCategory[]
+  expenses                     Expense[]
+  customers                    Customer[]
+  blacklistSettings            BlacklistSettings?
+  duplicateOrderReviews        DuplicateOrderReview[]
+  blacklistedOrders            BlacklistedOrder[]
+  shopFavorites                ShopFavorite[]
+  shopCartItems                ShopCartItem[]
+  shopAddresses                ShopAddress[]
+  shopOrders                   ShopOrder[]
+  purchases                    MerchantPurchase[]
+  notifications                Notification[]
+  whatsAppConnection           WhatsAppConnection?
+  whatsAppTemplates            WhatsAppTemplate[]
+  whatsAppStatusSettings       WhatsAppStatusSetting[]
+  whatsAppMessages             WhatsAppMessage[]
+  whatsAppBalanceEntries       WhatsAppBalanceEntry[]
+  whatsAppCampaignAlertSetting WhatsAppCampaignAlertSetting?
 
   // Courier accounts and parcels belong to the store, not the owner account.
   senditConnection         SenditConnection?
@@ -2396,7 +2397,9 @@ model AdsCampaign {
   product         WarehouseProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
   productLinkedAt DateTime?
 
-  metrics AdsMetricSnapshot[]
+  metrics          AdsMetricSnapshot[]
+  // Owner "Campaign Launch" WhatsApp alerts that point at this campaign.
+  whatsAppMessages WhatsAppMessage[]
 
   @@unique([connectionId, externalCampaignId])
   @@index([connectionId, tracked])
@@ -2960,16 +2963,18 @@ model WhatsAppConnection {
 // Zomaal's pre-approved template, provisioned into the merchant's WhatsApp
 // Business account. Meta approves each name + language separately.
 model WhatsAppTemplate {
-  id             String                 @id @default(uuid())
-  trigger        ShippingShipmentStatus
+  id             String                  @id @default(uuid())
+  kind           WhatsAppMessageKind     @default(SHIPMENT_STATUS)
+  // Courier status for SHIPMENT_STATUS templates; null for owner alerts.
+  trigger        ShippingShipmentStatus?
   name           String
   language       String
   // PENDING | APPROVED | REJECTED | PAUSED | DISABLED | NOT_SUBMITTED
-  status         String                 @default("NOT_SUBMITTED")
+  status         String                  @default("NOT_SUBMITTED")
   metaTemplateId String?
   rejectedReason String?
-  createdAt      DateTime               @default(now())
-  updatedAt      DateTime               @updatedAt
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
 
   storeId String
   store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
@@ -3002,43 +3007,67 @@ enum WhatsAppMessageStatus {
   SKIPPED
 }
 
+// SHIPMENT_STATUS messages go to the order's customer. CAMPAIGN_LAUNCH
+// messages go to the store owner when the ads sync finds a new campaign.
+enum WhatsAppMessageKind {
+  SHIPMENT_STATUS
+  CAMPAIGN_LAUNCH
+}
+
 model WhatsAppMessage {
-  id                String                 @id @default(uuid())
-  trigger           ShippingShipmentStatus
+  id                String                  @id @default(uuid())
+  kind              WhatsAppMessageKind     @default(SHIPMENT_STATUS)
+  // Courier status for SHIPMENT_STATUS messages; null for owner alerts.
+  trigger           ShippingShipmentStatus?
   templateName      String
   language          String
   recipientPhone    String
   // Template variables in order: customer name, order number, store name.
   variables         Json
-  status            WhatsAppMessageStatus  @default(SCHEDULED)
+  status            WhatsAppMessageStatus   @default(SCHEDULED)
   sendAfter         DateTime
   // Send attempts; transient Meta errors are retried a few times.
-  attempts          Int                    @default(0)
+  attempts          Int                     @default(0)
   sentAt            DateTime?
   deliveredAt       DateTime?
   readAt            DateTime?
   failedAt          DateTime?
-  providerMessageId String?                @unique
+  providerMessageId String?                 @unique
   // Why it failed or was skipped, e.g. INSUFFICIENT_BALANCE, STATUS_CHANGED.
   errorCode         String?
   errorMessage      String?
-  cost              Decimal?               @db.Decimal(20, 4)
+  cost              Decimal?                @db.Decimal(20, 4)
   currency          String
-  // `${orderId}:${trigger}` — one message per order per courier status.
+  // `${orderId}:${trigger}` — one message per order per courier status;
+  // `campaign-launch:${adsCampaignId}` — one owner alert per new campaign.
   idempotencyKey    String
   rawPayload        Json?
-  createdAt         DateTime               @default(now())
-  updatedAt         DateTime               @updatedAt
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
 
-  storeId String
-  store   Store           @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  orderId String?
-  order   EcommerceOrder? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  storeId       String
+  store         Store           @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  orderId       String?
+  order         EcommerceOrder? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  adsCampaignId String?
+  adsCampaign   AdsCampaign?    @relation(fields: [adsCampaignId], references: [id], onDelete: SetNull)
 
   @@unique([storeId, idempotencyKey])
   @@index([status, sendAfter])
   @@index([storeId, createdAt])
   @@index([storeId, status, createdAt])
+  @@index([adsCampaignId])
+}
+
+// "Campaign Launch" toggle on Status Settings. Only campaigns the ads sync
+// first stores after enabledAt alert, so turning it on never replays old ones.
+model WhatsAppCampaignAlertSetting {
+  storeId   String    @id
+  store     Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  enabled   Boolean   @default(false)
+  enabledAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 }
 
 enum WhatsAppBalanceEntryType {

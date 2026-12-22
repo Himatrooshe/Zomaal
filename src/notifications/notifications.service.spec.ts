@@ -330,6 +330,47 @@ describe('NotificationsService', () => {
         reads: { none: { userId: 'owner-1' } },
       });
     });
+
+    it('returns the total per filter chip, ignoring the selected tab', async () => {
+      const { service, prisma } = build();
+      prisma.notification.groupBy.mockResolvedValue([
+        { severity: 'CRITICAL', category: 'INVENTORY', _count: { _all: 2 } },
+        { severity: 'WARNING', category: 'INVENTORY', _count: { _all: 3 } },
+        { severity: 'WARNING', category: 'SALES', _count: { _all: 1 } },
+        { severity: 'INFO', category: 'BILLING', _count: { _all: 4 } },
+      ]);
+
+      const result = await service.list(STAFF, { tab: 'CRITICAL' });
+
+      expect(result.counts).toEqual({
+        all: 10,
+        critical: 2,
+        warning: 4,
+        inventory: 5,
+      });
+      type WhereCall = [{ where: Record<string, unknown> }];
+      // The list is filtered to Critical; the chip totals are not.
+      const listWhere = (
+        prisma.notification.count.mock.calls[0] as WhereCall
+      )[0].where;
+      expect(listWhere).toHaveProperty('severity', 'CRITICAL');
+      const where = (prisma.notification.groupBy.mock.calls[0] as WhereCall)[0]
+        .where;
+      expect(where).not.toHaveProperty('severity');
+      expect(where).not.toHaveProperty('reads');
+    });
+
+    it('applies unreadOnly to the chip totals too', async () => {
+      const { service, prisma } = build();
+      await service.list(OWNER, { unreadOnly: true });
+      const [{ where }] = prisma.notification.groupBy.mock.calls[0] as [
+        { where: unknown },
+      ];
+      expect(where).toEqual({
+        storeId: 'store-1',
+        reads: { none: { userId: 'owner-1' } },
+      });
+    });
   });
 
   describe('unreadCounts', () => {

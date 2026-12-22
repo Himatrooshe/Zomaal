@@ -37,6 +37,7 @@ import { ApiErrorDto } from '../common/dto/api-error.dto';
 import {
   ConnectWhatsAppDto,
   PageQueryDto,
+  UpdateCampaignLaunchDto,
   UpdateStatusSettingDto,
   UpdateWhatsAppConnectionDto,
   WhatsAppAnalyticsQueryDto,
@@ -45,6 +46,8 @@ import {
   WhatsAppConfigResponseDto,
   WhatsAppConnectResponseDto,
   WhatsAppConnectionResponseDto,
+  WhatsAppCampaignLaunchSettingDto,
+  WhatsAppDashboardQueryDto,
   WhatsAppDashboardResponseDto,
   WhatsAppDisconnectResponseDto,
   WhatsAppMessagesQueryDto,
@@ -164,6 +167,22 @@ export class WhatsAppController {
     return this.settings.listStatusSettings(user.userId);
   }
 
+  // Declared before status-settings/:trigger so Express matches it first.
+  @Put('status-settings/campaign-launch')
+  @ApiOperation({
+    summary: 'Turn the owner Campaign Launch WhatsApp alert on/off',
+    description:
+      'When on, the owner gets one WhatsApp message for each new ad campaign the ads sync finds (never on re-sync, never for campaigns that existed before it was turned on). Turning it on submits the alert template to Meta if it was never submitted; nothing is sent until Meta approves it. Each alert is charged to the WhatsApp balance.',
+  })
+  @ApiOkResponse({ type: WhatsAppCampaignLaunchSettingDto })
+  @ApiBadRequestResponse({ type: ApiErrorDto })
+  updateCampaignLaunch(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: UpdateCampaignLaunchDto,
+  ) {
+    return this.settings.updateCampaignLaunch(user.userId, dto.enabled);
+  }
+
   @Put('status-settings/:trigger')
   @ApiOperation({
     summary: 'Turn one status message on/off or change its delay',
@@ -203,10 +222,17 @@ export class WhatsAppController {
 
   @Get('dashboard')
   @Header('Cache-Control', 'private, no-store')
-  @ApiOperation({ summary: 'Balance, price per message and today’s counts' })
+  @ApiOperation({
+    summary:
+      'Balance, price per message, and counts for today and the date filter',
+  })
   @ApiOkResponse({ type: WhatsAppDashboardResponseDto })
-  dashboard(@CurrentUser() user: JwtPayload) {
-    return this.insights.dashboard(user.userId);
+  @ApiBadRequestResponse({ type: ApiErrorDto })
+  dashboard(
+    @CurrentUser() user: JwtPayload,
+    @Query() query: WhatsAppDashboardQueryDto,
+  ) {
+    return this.insights.dashboard(user.userId, query);
   }
 
   @Get('balance/history')
@@ -236,6 +262,7 @@ export class WhatsAppController {
   ) {
     return this.insights.messages(user.userId, {
       status: query.status,
+      kind: query.kind,
       trigger: query.trigger,
       page: query.page ?? 1,
       limit: query.limit ?? 20,
@@ -245,7 +272,8 @@ export class WhatsAppController {
   @Get('analytics')
   @Header('Cache-Control', 'private, no-store')
   @ApiOperation({
-    summary: 'Sent / delivered / read / failed and cost over a range',
+    summary:
+      'Sent / delivered / read / failed and balance used for the date filter',
   })
   @ApiOkResponse({ type: WhatsAppAnalyticsResponseDto })
   @ApiBadRequestResponse({ type: ApiErrorDto })
@@ -253,6 +281,6 @@ export class WhatsAppController {
     @CurrentUser() user: JwtPayload,
     @Query() query: WhatsAppAnalyticsQueryDto,
   ) {
-    return this.insights.analytics(user.userId, query.from, query.to);
+    return this.insights.analytics(user.userId, query);
   }
 }

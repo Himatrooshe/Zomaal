@@ -129,7 +129,7 @@ describe('WhatsAppMockService (temporary preview data)', () => {
     expect(connected).toMatchObject({
       connected: true,
       connection: { status: 'ACTIVE', verifiedName: 'Test Store' },
-      templates: { total: 24, submitted: 24, failed: 0 },
+      templates: { total: 27, submitted: 27, failed: 0 },
     });
     const after = await call<Page<TemplateRow>>(service, 'listTemplates');
     const statuses = after.data.map((t) => t.status);
@@ -210,6 +210,38 @@ describe('WhatsAppMockService (temporary preview data)', () => {
     await expect(
       call(service, 'analytics', { query: { from: 'yesterday' } }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('serves the Figma status rows and the campaign launch toggle', async () => {
+    const service = build({ WHATSAPP_MOCK_DATA: 'true' });
+    const list = await call<{
+      data: Array<{ trigger: string; label: string }>;
+      campaignLaunch: { enabled: boolean };
+    }>(service, 'listStatusSettings');
+    expect(list.data.map((s) => s.label)).toEqual([
+      'Order Received',
+      'In Transit',
+      'Distributed',
+      'In delivery',
+      'Reschedule',
+      'Canceled',
+      'Denied',
+      'Delivered',
+    ]);
+    expect(list.campaignLaunch.enabled).toBe(false);
+    const toggled = await call<{ enabled: boolean; enabledAt: string | null }>(
+      service,
+      'updateCampaignLaunch',
+      { body: { enabled: true } },
+    );
+    expect(toggled.enabled).toBe(true);
+    expect(typeof toggled.enabledAt).toBe('string');
+    await expect(
+      call(service, 'updateCampaignLaunch', { body: {} }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      call(service, 'dashboard', { query: { timezone: 'Asia/Dubai' } }),
+    ).resolves.toMatchObject({ period: { timezone: 'Asia/Dubai' } });
   });
 
   it('remembers status settings per store in memory', async () => {

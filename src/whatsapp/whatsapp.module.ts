@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { MetaWhatsAppApiService } from './meta-whatsapp-api.service';
 import { WhatsAppBalanceService } from './whatsapp-balance.service';
+import { WhatsAppCampaignAlertService } from './whatsapp-campaign-alert.service';
 import { WhatsAppConnectionService } from './whatsapp-connection.service';
 import { WhatsAppController } from './whatsapp.controller';
 import { WhatsAppDispatchService } from './whatsapp-dispatch.service';
@@ -30,6 +31,7 @@ import { WhatsAppWebhookService } from './whatsapp-webhook.service';
     WhatsAppSettingsService,
     WhatsAppInsightsService,
     WhatsAppDispatchService,
+    WhatsAppCampaignAlertService,
     WhatsAppWebhookService,
     WhatsAppSchedulerGuard,
     // TEMPORARY frontend preview data (WHATSAPP_MOCK_DATA) — remove with src/whatsapp/mock/.

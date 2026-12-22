@@ -1,5 +1,6 @@
 import {
   Controller,
+  Logger,
   Header,
   HttpCode,
   HttpStatus,
@@ -12,17 +13,36 @@ import {
   type DispatchSummary,
 } from './whatsapp-dispatch.service';
 import { WhatsAppSchedulerGuard } from './whatsapp-scheduler.guard';
+import {
+  WhatsAppCampaignAlertService,
+  type CampaignAlertSummary,
+} from './whatsapp-campaign-alert.service';
 
 @ApiExcludeController()
 @UseGuards(WhatsAppSchedulerGuard)
 @Controller('internal/whatsapp')
 export class WhatsAppSchedulerController {
-  constructor(private readonly dispatch: WhatsAppDispatchService) {}
+  private readonly logger = new Logger(WhatsAppSchedulerController.name);
+
+  constructor(
+    private readonly dispatch: WhatsAppDispatchService,
+    private readonly campaignAlerts: WhatsAppCampaignAlertService,
+  ) {}
 
   @Post('dispatch')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
-  run(): Promise<DispatchSummary> {
-    return this.dispatch.runDue();
+  async run(): Promise<
+    DispatchSummary & { campaignAlerts: CampaignAlertSummary | null }
+  > {
+    // Queue new-campaign alerts first so this same run can send them. A
+    // failure here must never stop customer messages from going out.
+    const campaignAlerts = await this.campaignAlerts
+      .enqueueNew()
+      .catch((err: Error) => {
+        this.logger.error(`Campaign launch alerts failed: ${err.message}`);
+        return null;
+      });
+    return { ...(await this.dispatch.runDue()), campaignAlerts };
   }
 }

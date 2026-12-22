@@ -35,3 +35,12 @@ Use the routes and exact schemas in OpenAPI. Handle loading, empty, success, val
 ## Current API integration notes
 
 Use the production OpenAPI for `/whatsapp/config`, connect/connection, templates/sync, status-settings, dashboard, balance/history, messages and analytics. Owner access and the WhatsApp plan gate apply. If `X-Zomaal-Mock-Data: true` or config `mock: true` appears, label it as synthetic preview: it proves no message, balance transaction or Meta connection. The optional preview implementation is documented in module context; its current production enablement was not inspected in this refresh. Never count preview responses as live completion. Owner inventory alerts are a separate outbox; see Packaging for BLOCKED/UNKNOWN handling.
+
+## December 2026 updates (S8)
+
+- **Date filter.** `GET /whatsapp/dashboard` and `GET /whatsapp/analytics` accept `from`, `to` (`YYYY-MM-DD`, inclusive calendar days) and `timezone` (phone IANA zone). The dashboard keeps `today` and adds `period` for the selected range (today when no dates are sent). Full timestamps keep their earlier meaning (`to` exclusive).
+- **Message volume removed.** Analytics `daily` is deprecated and kept only for older clients. Do not build UI on it.
+- **Status Settings.** Each `data` row has a `label` (Order Received, In Transit, Distributed, In delivery, Reschedule, Canceled, Denied, Delivered) and comes in display order. Do not hardcode labels.
+- **Campaign Launch alert.** `campaignLaunch` on `GET /whatsapp/status-settings`; toggle with `PUT /whatsapp/status-settings/campaign-launch` `{ "enabled": true }`. It sends the owner one WhatsApp message per new ad campaign the scheduled ads sync finds (never on re-sync, never for campaigns that existed before it was turned on, never for an ad account's first import). It uses the new `zomaal_campaign_launched` template, which Meta must approve (`templateStatus`), and each alert is charged to the WhatsApp balance. When `recipientConfigured` is false the owner's account phone cannot receive alerts. Alerts show in `GET /whatsapp/messages?kind=CAMPAIGN_LAUNCH` (with `campaign`) and in analytics `campaignLaunch`.
+- **Notification chips.** `GET /notifications` returns `counts` (total per All / Critical / Warning / Inventory, with the same `unreadOnly` filter). `GET /notifications/unread-count` still returns unread badges.
+- **Settings → About.** `GET /app/info` also returns `supportPhone`, `supportWhatsApp`, `helpCenterUrl`, `dataDeletionUrl` and `aboutText`. Hide any row whose value is null.

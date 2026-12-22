@@ -41,4 +41,48 @@ export class AppInfoResponseDto {
     type: String,
   })
   supportEmail: string | null;
+
+  @ApiProperty({
+    description:
+      'Support phone number (E.164). Null until configured; hide the row then.',
+    example: '+00000000000',
+    nullable: true,
+    type: String,
+  })
+  supportPhone: string | null;
+
+  @ApiProperty({
+    description:
+      'Support WhatsApp number (E.164) for a wa.me link. Null until configured.',
+    example: '+00000000000',
+    nullable: true,
+    type: String,
+  })
+  supportWhatsApp: string | null;
+
+  @ApiProperty({
+    description: 'Public Help Center URL. Null until configured.',
+    example: 'https://example.com/help',
+    nullable: true,
+    type: String,
+  })
+  helpCenterUrl: string | null;
+
+  @ApiProperty({
+    description:
+      'Public account/data deletion instructions URL. Null until configured.',
+    example: 'https://example.com/data-deletion/',
+    nullable: true,
+    type: String,
+  })
+  dataDeletionUrl: string | null;
+
+  @ApiProperty({
+    description:
+      'Short About this App text, shown as is. Null until configured; the app should not ship its own copy.',
+    example: 'About text configured by Zomaal.',
+    nullable: true,
+    type: String,
+  })
+  aboutText: string | null;
 }

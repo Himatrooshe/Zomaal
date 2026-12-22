@@ -20698,7 +20698,7 @@ paths:
         - Warehouse Packaging
   /app/info:
     get:
-      description: Public endpoint for the Settings → About section. Returns configured URLs and app version. Missing URLs are null — the client should hide those rows rather than invent content.
+      description: Public endpoint for the Settings → About section. Returns the app version and the configured links, About text and support contacts. Anything not configured is null — the client should hide those rows rather than invent content.
       operationId: AppInfo_getInfo
       parameters: []
       responses:
@@ -20708,7 +20708,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AppInfoResponseDto'
-      summary: About this App + Privacy Policy links
+      summary: 'Settings → About: Privacy Policy, About this App and Support'
       tags:
         - App
   /notifications/evaluate:
@@ -21131,6 +21131,47 @@ paths:
       summary: Which courier statuses send a message, and after what delay
       tags:
         - WhatsApp
+  /whatsapp/status-settings/campaign-launch:
+    put:
+      description: When on, the owner gets one WhatsApp message for each new ad campaign the ads sync finds (never on re-sync, never for campaigns that existed before it was turned on). Turning it on submits the alert template to Meta if it was never submitted; nothing is sent until Meta approves it. Each alert is charged to the WhatsApp balance.
+      operationId: WhatsApp_updateCampaignLaunch
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCampaignLaunchDto'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhatsAppCampaignLaunchSettingDto'
+        '400':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: Caller is not the store owner, or the plan has no WhatsApp.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Turn the owner Campaign Launch WhatsApp alert on/off
+      tags:
+        - WhatsApp
   /whatsapp/status-settings/{trigger}:
     put:
       operationId: WhatsApp_updateStatusSetting
@@ -21250,7 +21291,29 @@ paths:
   /whatsapp/dashboard:
     get:
       operationId: WhatsApp_dashboard
-      parameters: []
+      parameters:
+        - name: from
+          required: false
+          in: query
+          description: Start of the date filter. YYYY-MM-DD is a calendar day in `timezone` (inclusive); a full ISO 8601 timestamp is used as is (inclusive).
+          schema:
+            example: '2026-01-01'
+            type: string
+        - name: to
+          required: false
+          in: query
+          description: End of the date filter. YYYY-MM-DD is a calendar day in `timezone` (inclusive, the whole day); a full ISO 8601 timestamp is exclusive.
+          schema:
+            example: '2026-01-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: Phone IANA timezone. Sets calendar-day boundaries for date-only `from`/`to`, "today" and the daily buckets.
+          schema:
+            default: UTC
+            example: UTC
+            type: string
       responses:
         '200':
           description: ''
@@ -21258,6 +21321,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WhatsAppDashboardResponseDto'
+        '400':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -21272,7 +21341,7 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Balance, price per message and today’s counts
+      summary: Balance, price per message, and counts for today and the date filter
       tags:
         - WhatsApp
   /whatsapp/balance/history:
@@ -21335,6 +21404,15 @@ paths:
               - READ
               - FAILED
               - SKIPPED
+        - name: kind
+          required: false
+          in: query
+          description: 'SHIPMENT_STATUS: customer courier updates. CAMPAIGN_LAUNCH: owner alerts for new ad campaigns.'
+          schema:
+            type: string
+            enum:
+              - SHIPMENT_STATUS
+              - CAMPAIGN_LAUNCH
         - name: trigger
           required: false
           in: query
@@ -21395,14 +21473,24 @@ paths:
         - name: from
           required: false
           in: query
-          description: ISO 8601 start (inclusive). Defaults to 30 days before `to`.
+          description: Start of the date filter. YYYY-MM-DD is a calendar day in `timezone` (inclusive); a full ISO 8601 timestamp is used as is (inclusive).
           schema:
+            example: '2026-01-01'
             type: string
         - name: to
           required: false
           in: query
-          description: ISO 8601 end (exclusive). Defaults to now.
+          description: End of the date filter. YYYY-MM-DD is a calendar day in `timezone` (inclusive, the whole day); a full ISO 8601 timestamp is exclusive.
           schema:
+            example: '2026-01-31'
+            type: string
+        - name: timezone
+          required: false
+          in: query
+          description: Phone IANA timezone. Sets calendar-day boundaries for date-only `from`/`to`, "today" and the daily buckets.
+          schema:
+            default: UTC
+            example: UTC
             type: string
       responses:
         '200':
@@ -21431,7 +21519,7 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Sent / delivered / read / failed and cost over a range
+      summary: Sent / delivered / read / failed and balance used for the date filter
       tags:
         - WhatsApp
   /webhooks/whatsapp:
@@ -38346,6 +38434,31 @@ components:
           description: Support contact email. Null until configured.
           example: support@example.com
           nullable: true
+        supportPhone:
+          type: string
+          description: Support phone number (E.164). Null until configured; hide the row then.
+          example: '+00000000000'
+          nullable: true
+        supportWhatsApp:
+          type: string
+          description: Support WhatsApp number (E.164) for a wa.me link. Null until configured.
+          example: '+00000000000'
+          nullable: true
+        helpCenterUrl:
+          type: string
+          description: Public Help Center URL. Null until configured.
+          example: https://example.com/help
+          nullable: true
+        dataDeletionUrl:
+          type: string
+          description: Public account/data deletion instructions URL. Null until configured.
+          example: https://example.com/data-deletion/
+          nullable: true
+        aboutText:
+          type: string
+          description: Short About this App text, shown as is. Null until configured; the app should not ship its own copy.
+          example: About text configured by Zomaal.
+          nullable: true
       required:
         - appName
         - version
@@ -38353,6 +38466,11 @@ components:
         - aboutUrl
         - termsOfServiceUrl
         - supportEmail
+        - supportPhone
+        - supportWhatsApp
+        - helpCenterUrl
+        - dataDeletionUrl
+        - aboutText
     NotificationResponseDto:
       type: object
       properties:
@@ -38439,6 +38557,22 @@ components:
         - isRead
         - readAt
         - createdAt
+    NotificationTabCountsDto:
+      type: object
+      properties:
+        all:
+          type: number
+        critical:
+          type: number
+        warning:
+          type: number
+        inventory:
+          type: number
+      required:
+        - all
+        - critical
+        - warning
+        - inventory
     NotificationListResponseDto:
       type: object
       properties:
@@ -38450,11 +38584,16 @@ components:
         unreadCount:
           type: number
           description: Unread across all tabs for the calling user.
+        counts:
+          description: Total per filter chip (All / Critical / Warning / Inventory) for the calling user, with the same `unreadOnly` filter as the list. Inventory overlaps the severity tabs.
+          allOf:
+            - $ref: '#/components/schemas/NotificationTabCountsDto'
         pagination:
           $ref: '#/components/schemas/PaginationDto'
       required:
         - items
         - unreadCount
+        - counts
         - pagination
     UnreadCountResponseDto:
       type: object
@@ -38675,6 +38814,49 @@ components:
       required:
         - disconnected
         - cancelledMessages
+    WhatsAppCampaignLaunchSettingDto:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        enabledAt:
+          type: string
+          nullable: true
+          description: When alerts were turned on. Only campaigns found after this are announced.
+        recipientConfigured:
+          type: boolean
+          description: False when the owner's account phone is missing, invalid or the same as the connected WhatsApp number; alerts are then skipped.
+        variables:
+          example:
+            - campaign_name
+            - ad_platform
+            - store_name
+          type: array
+          items:
+            type: string
+        templateName:
+          type: string
+        templateStatus:
+          type: string
+          enum:
+            - NOT_SUBMITTED
+            - PENDING
+            - APPROVED
+            - REJECTED
+            - PAUSED
+            - DISABLED
+          description: Alerts are only sent once Meta has APPROVED the template.
+        body:
+          type: string
+          description: Template text with {{1}} campaign name, {{2}} ad platform, {{3}} store name.
+      required:
+        - enabled
+        - enabledAt
+        - recipientConfigured
+        - variables
+        - templateName
+        - templateStatus
+        - body
     WhatsAppStatusSettingDto:
       type: object
       properties:
@@ -38689,6 +38871,9 @@ components:
             - CANCELLED
             - REFUSED
             - DELIVERED
+        label:
+          type: string
+          description: Name to show for this status, e.g. "Order Received" for PICKED_UP.
         enabled:
           type: boolean
         delayMinutes:
@@ -38710,6 +38895,7 @@ components:
           description: Template text with {{1}} customer name, {{2}} order number, {{3}} store name.
       required:
         - trigger
+        - label
         - enabled
         - delayMinutes
         - templateName
@@ -38732,14 +38918,28 @@ components:
           type: array
           items:
             type: string
+        campaignLaunch:
+          description: Campaign Notification → Campaign Launch (for the store owner). Each alert is charged like any other message.
+          allOf:
+            - $ref: '#/components/schemas/WhatsAppCampaignLaunchSettingDto'
         data:
+          description: Shipment Status rows, in display order.
           type: array
           items:
             $ref: '#/components/schemas/WhatsAppStatusSettingDto'
       required:
         - language
         - variables
+        - campaignLaunch
         - data
+    UpdateCampaignLaunchDto:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Send the owner a WhatsApp alert when the ads sync finds a new campaign.
+      required:
+        - enabled
     UpdateStatusSettingDto:
       type: object
       properties:
@@ -38754,6 +38954,11 @@ components:
     WhatsAppTemplateDto:
       type: object
       properties:
+        kind:
+          type: string
+          enum:
+            - SHIPMENT_STATUS
+            - CAMPAIGN_LAUNCH
         trigger:
           type: string
           enum:
@@ -38765,6 +38970,8 @@ components:
             - CANCELLED
             - REFUSED
             - DELIVERED
+          nullable: true
+          description: Null for CAMPAIGN_LAUNCH.
         name:
           type: string
         language:
@@ -38791,6 +38998,7 @@ components:
           type: string
           nullable: true
       required:
+        - kind
         - trigger
         - name
         - language
@@ -38832,6 +39040,41 @@ components:
         - read
         - failed
         - cost
+    WhatsAppPeriodDto:
+      type: object
+      properties:
+        sent:
+          type: number
+        delivered:
+          type: number
+        read:
+          type: number
+        failed:
+          type: number
+        cost:
+          type: string
+          example: '0.00'
+        from:
+          type: string
+          description: Inclusive start (ISO 8601).
+        to:
+          type: string
+          description: Exclusive end (ISO 8601).
+        timezone:
+          type: string
+          example: UTC
+        skipped:
+          type: number
+      required:
+        - sent
+        - delivered
+        - read
+        - failed
+        - cost
+        - from
+        - to
+        - timezone
+        - skipped
     WhatsAppDashboardResponseDto:
       type: object
       properties:
@@ -38862,9 +39105,13 @@ components:
           type: number
           description: Messages waiting for their delay.
         today:
-          description: Since 00:00 UTC.
+          description: The current calendar day in `timezone` (UTC by default).
           allOf:
             - $ref: '#/components/schemas/WhatsAppTodayDto'
+        period:
+          description: Counts for the date filter (`from`/`to`); today when no dates are sent.
+          allOf:
+            - $ref: '#/components/schemas/WhatsAppPeriodDto'
       required:
         - connectionStatus
         - connected
@@ -38875,6 +39122,7 @@ components:
         - lowBalance
         - scheduled
         - today
+        - period
     WhatsAppMessageOrderDto:
       type: object
       properties:
@@ -38886,11 +39134,34 @@ components:
       required:
         - id
         - orderName
+    WhatsAppMessageCampaignDto:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        platform:
+          type: string
+          enum:
+            - TIKTOK
+            - META
+            - GOOGLE
+            - SNAPCHAT
+      required:
+        - id
+        - name
+        - platform
     WhatsAppMessageDto:
       type: object
       properties:
         id:
           type: string
+        kind:
+          type: string
+          enum:
+            - SHIPMENT_STATUS
+            - CAMPAIGN_LAUNCH
         trigger:
           type: string
           enum:
@@ -38902,6 +39173,8 @@ components:
             - CANCELLED
             - REFUSED
             - DELIVERED
+          nullable: true
+          description: Courier status; null for CAMPAIGN_LAUNCH messages.
         status:
           type: string
           enum:
@@ -38928,6 +39201,12 @@ components:
           type: object
           allOf:
             - $ref: '#/components/schemas/WhatsAppMessageOrderDto'
+        campaign:
+          nullable: true
+          description: The new campaign a CAMPAIGN_LAUNCH alert is about.
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/WhatsAppMessageCampaignDto'
         cost:
           type: string
           nullable: true
@@ -38936,7 +39215,7 @@ components:
         errorCode:
           type: string
           nullable: true
-          description: e.g. INSUFFICIENT_BALANCE, STATUS_CHANGED, NO_VALID_PHONE, TEMPLATE_NOT_APPROVED, or a Meta error code.
+          description: e.g. INSUFFICIENT_BALANCE, STATUS_CHANGED, NO_VALID_PHONE, TEMPLATE_NOT_APPROVED, OWNER_PHONE_MISSING, SENDER_IS_RECIPIENT, or a Meta error code.
         errorMessage:
           type: string
           nullable: true
@@ -38958,6 +39237,7 @@ components:
           type: string
       required:
         - id
+        - kind
         - trigger
         - status
         - recipientPhone
@@ -38965,6 +39245,7 @@ components:
         - language
         - text
         - order
+        - campaign
         - cost
         - currency
         - errorCode
@@ -39023,6 +39304,14 @@ components:
     AnalyticsTriggerDto:
       type: object
       properties:
+        sent:
+          type: number
+        delivered:
+          type: number
+        failed:
+          type: number
+        skipped:
+          type: number
         trigger:
           type: string
           enum:
@@ -39034,6 +39323,15 @@ components:
             - CANCELLED
             - REFUSED
             - DELIVERED
+      required:
+        - sent
+        - delivered
+        - failed
+        - skipped
+        - trigger
+    AnalyticsOutcomeDto:
+      type: object
+      properties:
         sent:
           type: number
         delivered:
@@ -39043,7 +39341,6 @@ components:
         skipped:
           type: number
       required:
-        - trigger
         - sent
         - delivered
         - failed
@@ -39074,27 +39371,42 @@ components:
       properties:
         from:
           type: string
+          description: Inclusive start (ISO 8601).
         to:
           type: string
+          description: Exclusive end (ISO 8601).
+        timezone:
+          type: string
+          example: UTC
         currency:
           type: string
         totals:
-          $ref: '#/components/schemas/AnalyticsTotalsDto'
+          description: All messages, including campaign launch alerts. `cost` is the balance used.
+          allOf:
+            - $ref: '#/components/schemas/AnalyticsTotalsDto'
         byTrigger:
+          description: Customer shipment status messages per courier status.
           type: array
           items:
             $ref: '#/components/schemas/AnalyticsTriggerDto'
+        campaignLaunch:
+          description: Owner alerts for new ad campaigns.
+          allOf:
+            - $ref: '#/components/schemas/AnalyticsOutcomeDto'
         daily:
-          description: UTC days.
+          deprecated: true
+          description: Per calendar day in `timezone`. The app no longer shows the Message volume chart; kept for older clients.
           type: array
           items:
             $ref: '#/components/schemas/AnalyticsDayDto'
       required:
         - from
         - to
+        - timezone
         - currency
         - totals
         - byTrigger
+        - campaignLaunch
         - daily
     BillingInvoiceListResponseDto:
       type: object

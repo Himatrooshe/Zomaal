@@ -27,6 +27,9 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     rawBody: true,
   });
+  // Cloud Run sends SIGTERM before stopping an instance; run the shutdown
+  // hooks (e.g. closing Redis) instead of leaving sockets to be cut.
+  app.enableShutdownHooks();
   const configService = app.get(ConfigService);
 
   // Zomaal Shop admin panel: plain server-rendered Handlebars views

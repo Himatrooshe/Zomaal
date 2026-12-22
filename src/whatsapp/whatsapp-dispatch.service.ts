@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   Prisma,
   WhatsAppConnectionStatus,
+  WhatsAppMessageKind,
   WhatsAppMessageStatus,
   type WhatsAppMessage,
 } from '@prisma/client';
@@ -186,19 +187,32 @@ export class WhatsAppDispatchService {
   }
 
   private async preflight(message: WhatsAppMessage) {
-    const [connection, setting, template] = await Promise.all([
+    const isCampaignLaunch =
+      message.kind === WhatsAppMessageKind.CAMPAIGN_LAUNCH;
+    const [connection, enabled, template] = await Promise.all([
       this.prisma.whatsAppConnection.findUnique({
         where: { storeId: message.storeId },
       }),
-      this.prisma.whatsAppStatusSetting.findUnique({
-        where: {
-          storeId_trigger: {
-            storeId: message.storeId,
-            trigger: message.trigger,
-          },
-        },
-        select: { enabled: true },
-      }),
+      isCampaignLaunch
+        ? this.prisma.whatsAppCampaignAlertSetting
+            .findUnique({
+              where: { storeId: message.storeId },
+              select: { enabled: true },
+            })
+            .then((s) => s?.enabled ?? false)
+        : message.trigger
+          ? this.prisma.whatsAppStatusSetting
+              .findUnique({
+                where: {
+                  storeId_trigger: {
+                    storeId: message.storeId,
+                    trigger: message.trigger,
+                  },
+                },
+                select: { enabled: true },
+              })
+              .then((s) => s?.enabled ?? false)
+          : Promise.resolve(false),
       this.prisma.whatsAppTemplate.findUnique({
         where: {
           storeId_name_language: {
@@ -222,23 +236,35 @@ export class WhatsAppDispatchService {
         'WhatsApp is not connected for this store',
       );
     }
-    if (!setting?.enabled) {
+    if (!enabled) {
       throw new StopSend(
         'SKIPPED',
         'AUTOMATION_DISABLED',
-        'This status message was turned off before it was sent',
+        isCampaignLaunch
+          ? 'Campaign launch alerts were turned off before it was sent'
+          : 'This status message was turned off before it was sent',
       );
     }
-    if (!message.orderId) {
-      throw new StopSend('SKIPPED', 'ORDER_REMOVED', 'The order was deleted');
-    }
-    const currentStatus = await this.currentShipmentStatus(message.orderId);
-    if (currentStatus !== message.trigger) {
-      throw new StopSend(
-        'SKIPPED',
-        'STATUS_CHANGED',
-        `The parcel moved to ${currentStatus ?? 'an unknown status'} before the message was due`,
-      );
+    if (isCampaignLaunch) {
+      if (!message.recipientPhone) {
+        throw new StopSend(
+          'SKIPPED',
+          'OWNER_PHONE_MISSING',
+          'The store owner has no valid phone number for WhatsApp alerts',
+        );
+      }
+    } else {
+      if (!message.orderId) {
+        throw new StopSend('SKIPPED', 'ORDER_REMOVED', 'The order was deleted');
+      }
+      const currentStatus = await this.currentShipmentStatus(message.orderId);
+      if (currentStatus !== message.trigger) {
+        throw new StopSend(
+          'SKIPPED',
+          'STATUS_CHANGED',
+          `The parcel moved to ${currentStatus ?? 'an unknown status'} before the message was due`,
+        );
+      }
     }
     if (template?.status !== WhatsAppTemplateStatus.APPROVED) {
       throw new StopSend(

@@ -45,54 +45,7 @@ export class SnapchatAdsService {
 
   async list(userId: string, id: string, refresh = false) {
     const connection = await this.owned(userId, id);
-    if (refresh) {
-      const campaigns = await this.provider(connection, (token) =>
-        this.api.campaigns(token, connection.externalAdvertiserId),
-      );
-      await this.prisma.$transaction(async (tx) => {
-        const stillActive = await tx.adsConnection.findFirst({
-          where: { id, status: AdsConnectionStatus.ACTIVE },
-        });
-        if (!stillActive)
-          throw new ConflictException(
-            'Snapchat was disconnected during refresh',
-          );
-        for (const row of campaigns) {
-          const data = {
-            name: row.name,
-            status: row.status,
-            objective: row.objective,
-            budget: row.budget === null ? null : new Prisma.Decimal(row.budget),
-            startDate: row.startDate,
-            endDate: row.endDate,
-            currency: connection.currency,
-          };
-          await tx.adsCampaign.upsert({
-            where: {
-              connectionId_externalCampaignId: {
-                connectionId: id,
-                externalCampaignId: row.id,
-              },
-            },
-            create: { connectionId: id, externalCampaignId: row.id, ...data },
-            update: data,
-          });
-        }
-        // The provider's complete list no longer includes these entities. Keep
-        // their financial history; do not claim they are still live campaigns.
-        await tx.adsCampaign.updateMany({
-          where: {
-            connectionId: id,
-            externalCampaignId: { notIn: campaigns.map((c) => c.id) },
-          },
-          data: { status: 'UNAVAILABLE' },
-        });
-        await tx.adsConnection.update({
-          where: { id },
-          data: { lastVerifiedAt: new Date() },
-        });
-      });
-    }
+    if (refresh) await this.refreshCampaigns(connection);
     const campaigns = await this.prisma.adsCampaign.findMany({
       where: { connectionId: id },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
@@ -107,6 +60,59 @@ export class SnapchatAdsService {
         rawPayload: undefined,
       })),
     };
+  }
+
+  /**
+   * Mirrors Snapchat's complete campaign list into AdsCampaign for one
+   * connection. Shared by the campaign-list refresh and scheduled discovery.
+   */
+  async refreshCampaigns(connection: AdsConnection): Promise<number> {
+    const id = connection.id;
+    const campaigns = await this.provider(connection, (token) =>
+      this.api.campaigns(token, connection.externalAdvertiserId),
+    );
+    await this.prisma.$transaction(async (tx) => {
+      const stillActive = await tx.adsConnection.findFirst({
+        where: { id, status: AdsConnectionStatus.ACTIVE },
+      });
+      if (!stillActive)
+        throw new ConflictException('Snapchat was disconnected during refresh');
+      for (const row of campaigns) {
+        const data = {
+          name: row.name,
+          status: row.status,
+          objective: row.objective,
+          budget: row.budget === null ? null : new Prisma.Decimal(row.budget),
+          startDate: row.startDate,
+          endDate: row.endDate,
+          currency: connection.currency,
+        };
+        await tx.adsCampaign.upsert({
+          where: {
+            connectionId_externalCampaignId: {
+              connectionId: id,
+              externalCampaignId: row.id,
+            },
+          },
+          create: { connectionId: id, externalCampaignId: row.id, ...data },
+          update: data,
+        });
+      }
+      // The provider's complete list no longer includes these entities. Keep
+      // their financial history; do not claim they are still live campaigns.
+      await tx.adsCampaign.updateMany({
+        where: {
+          connectionId: id,
+          externalCampaignId: { notIn: campaigns.map((c) => c.id) },
+        },
+        data: { status: 'UNAVAILABLE' },
+      });
+      await tx.adsConnection.update({
+        where: { id },
+        data: { lastVerifiedAt: new Date() },
+      });
+    });
+    return campaigns.length;
   }
 
   async select(userId: string, id: string, ids: string[]) {

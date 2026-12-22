@@ -1,4 +1,4 @@
-import { ShippingShipmentStatus } from '@prisma/client';
+import { ShippingShipmentStatus, WhatsAppMessageKind } from '@prisma/client';
 
 export const WHATSAPP_LANGUAGES = ['en', 'ar', 'fr'] as const;
 export type WhatsAppLanguage = (typeof WHATSAPP_LANGUAGES)[number];
@@ -15,6 +15,30 @@ export const WHATSAPP_TRIGGERS = [
   ShippingShipmentStatus.DELIVERED,
 ] as const;
 export type WhatsAppTrigger = (typeof WHATSAPP_TRIGGERS)[number];
+
+/** Names shown on the Status Settings screen. */
+export const WHATSAPP_TRIGGER_LABELS: Record<WhatsAppTrigger, string> = {
+  PICKED_UP: 'Order Received',
+  IN_TRANSIT: 'In Transit',
+  AT_WAREHOUSE: 'Distributed',
+  OUT_FOR_DELIVERY: 'In delivery',
+  POSTPONED: 'Reschedule',
+  CANCELLED: 'Canceled',
+  REFUSED: 'Denied',
+  DELIVERED: 'Delivered',
+};
+
+/** Order of the Shipment Status rows on the Status Settings screen. */
+export const WHATSAPP_TRIGGER_DISPLAY_ORDER: readonly WhatsAppTrigger[] = [
+  ShippingShipmentStatus.PICKED_UP,
+  ShippingShipmentStatus.IN_TRANSIT,
+  ShippingShipmentStatus.AT_WAREHOUSE,
+  ShippingShipmentStatus.OUT_FOR_DELIVERY,
+  ShippingShipmentStatus.POSTPONED,
+  ShippingShipmentStatus.CANCELLED,
+  ShippingShipmentStatus.REFUSED,
+  ShippingShipmentStatus.DELIVERED,
+];
 
 export function isWhatsAppTrigger(
   status: string | null | undefined,
@@ -38,10 +62,18 @@ export const RETRY_DELAY_MINUTES = 5;
 export const SENDING_STALE_MINUTES = 10;
 
 export interface WhatsAppTemplateDefinition {
-  trigger: WhatsAppTrigger;
+  kind: WhatsAppMessageKind;
+  /** Courier status for shipment templates; null for owner alerts. */
+  trigger: WhatsAppTrigger | null;
   name: string;
-  /** Body per language. {{1}} customer name, {{2}} order number, {{3}} store name. */
+  /** Body per language. Shipment: {{1}} customer name, {{2}} order number, {{3}} store name. */
   bodies: Record<WhatsAppLanguage, string>;
+  /** Sample values Meta requires when a template with variables is submitted. */
+  exampleValues: Record<WhatsAppLanguage, string[]>;
+}
+
+export interface WhatsAppShipmentTemplateDefinition extends WhatsAppTemplateDefinition {
+  trigger: WhatsAppTrigger;
 }
 
 /** Used for {{1}} when the order has no customer name. */
@@ -51,12 +83,23 @@ export const CUSTOMER_NAME_FALLBACK: Record<WhatsAppLanguage, string> = {
   fr: 'cher client',
 };
 
+/** Sample values Meta requires when a template with variables is submitted. */
+export const TEMPLATE_EXAMPLE_VALUES: Record<WhatsAppLanguage, string[]> = {
+  en: ['Customer', '#1001', 'Store'],
+  ar: ['العميل', '#1001', 'المتجر'],
+  fr: ['Client', '#1001', 'Boutique'],
+};
+
+const SHIPMENT = WhatsAppMessageKind.SHIPMENT_STATUS;
+
 export const WHATSAPP_TEMPLATES: Record<
   WhatsAppTrigger,
-  WhatsAppTemplateDefinition
+  WhatsAppShipmentTemplateDefinition
 > = {
   PICKED_UP: {
     trigger: 'PICKED_UP',
+    kind: SHIPMENT,
+    exampleValues: TEMPLATE_EXAMPLE_VALUES,
     name: 'zomaal_order_picked_up',
     bodies: {
       en: 'Hello {{1}}, your order {{2}} from {{3}} has been picked up by the courier and is on its way.',
@@ -66,6 +109,8 @@ export const WHATSAPP_TEMPLATES: Record<
   },
   AT_WAREHOUSE: {
     trigger: 'AT_WAREHOUSE',
+    kind: SHIPMENT,
+    exampleValues: TEMPLATE_EXAMPLE_VALUES,
     name: 'zomaal_order_at_warehouse',
     bodies: {
       en: "Hello {{1}}, your order {{2}} from {{3}} has arrived at the courier's warehouse and will be shipped soon.",
@@ -75,6 +120,8 @@ export const WHATSAPP_TEMPLATES: Record<
   },
   IN_TRANSIT: {
     trigger: 'IN_TRANSIT',
+    kind: SHIPMENT,
+    exampleValues: TEMPLATE_EXAMPLE_VALUES,
     name: 'zomaal_order_in_transit',
     bodies: {
       en: 'Hello {{1}}, your order {{2}} from {{3}} is in transit to your city.',
@@ -84,6 +131,8 @@ export const WHATSAPP_TEMPLATES: Record<
   },
   OUT_FOR_DELIVERY: {
     trigger: 'OUT_FOR_DELIVERY',
+    kind: SHIPMENT,
+    exampleValues: TEMPLATE_EXAMPLE_VALUES,
     name: 'zomaal_order_out_for_delivery',
     bodies: {
       en: 'Hello {{1}}, your order {{2}} from {{3}} is out for delivery today. Please keep your phone available for the courier.',
@@ -93,6 +142,8 @@ export const WHATSAPP_TEMPLATES: Record<
   },
   POSTPONED: {
     trigger: 'POSTPONED',
+    kind: SHIPMENT,
+    exampleValues: TEMPLATE_EXAMPLE_VALUES,
     name: 'zomaal_order_postponed',
     bodies: {
       en: 'Hello {{1}}, the delivery of your order {{2}} from {{3}} has been postponed. The courier will contact you to arrange a new time.',
@@ -102,6 +153,8 @@ export const WHATSAPP_TEMPLATES: Record<
   },
   CANCELLED: {
     trigger: 'CANCELLED',
+    kind: SHIPMENT,
+    exampleValues: TEMPLATE_EXAMPLE_VALUES,
     name: 'zomaal_order_cancelled',
     bodies: {
       en: 'Hello {{1}}, the delivery of your order {{2}} from {{3}} has been cancelled. Please contact the store if you have any questions.',
@@ -111,6 +164,8 @@ export const WHATSAPP_TEMPLATES: Record<
   },
   REFUSED: {
     trigger: 'REFUSED',
+    kind: SHIPMENT,
+    exampleValues: TEMPLATE_EXAMPLE_VALUES,
     name: 'zomaal_order_refused',
     bodies: {
       en: 'Hello {{1}}, the courier reported that your order {{2}} from {{3}} was refused. If this is a mistake, please contact the store.',
@@ -120,6 +175,8 @@ export const WHATSAPP_TEMPLATES: Record<
   },
   DELIVERED: {
     trigger: 'DELIVERED',
+    kind: SHIPMENT,
+    exampleValues: TEMPLATE_EXAMPLE_VALUES,
     name: 'zomaal_order_delivered',
     bodies: {
       en: 'Hello {{1}}, your order {{2}} from {{3}} has been delivered. Thank you for shopping with us!',
@@ -129,12 +186,34 @@ export const WHATSAPP_TEMPLATES: Record<
   },
 };
 
-/** Sample values Meta requires when a template with variables is submitted. */
-export const TEMPLATE_EXAMPLE_VALUES: Record<WhatsAppLanguage, string[]> = {
-  en: ['Customer', '#1001', 'Store'],
-  ar: ['العميل', '#1001', 'المتجر'],
-  fr: ['Client', '#1001', 'Boutique'],
+/**
+ * Owner alert for a campaign the ads sync found for the first time.
+ * {{1}} campaign name, {{2}} ad platform, {{3}} store name. A new template:
+ * Meta must approve it in each language before anything is sent.
+ */
+export const CAMPAIGN_LAUNCH_TEMPLATE: WhatsAppTemplateDefinition = {
+  kind: WhatsAppMessageKind.CAMPAIGN_LAUNCH,
+  trigger: null,
+  name: 'zomaal_campaign_launched',
+  bodies: {
+    en: 'New campaign detected: {{1}} on {{2}} for {{3}}. Open Zomaal to link your product and start tracking it.',
+    ar: 'تم رصد حملة جديدة: {{1}} على {{2}} لمتجر {{3}}. افتح Zomaal لربط منتجك وبدء تتبعها.',
+    fr: 'Nouvelle campagne détectée : {{1}} sur {{2}} pour {{3}}. Ouvrez Zomaal pour lier votre produit et commencer le suivi.',
+  },
+  exampleValues: {
+    en: ['Campaign', 'Meta', 'Store'],
+    ar: ['الحملة', 'Meta', 'المتجر'],
+    fr: ['Campagne', 'Meta', 'Boutique'],
+  },
 };
+
+/** Every template Zomaal provisions into a merchant's WhatsApp account. */
+export const ALL_WHATSAPP_TEMPLATES: readonly WhatsAppTemplateDefinition[] = [
+  ...Object.values(WHATSAPP_TEMPLATES),
+  CAMPAIGN_LAUNCH_TEMPLATE,
+];
+
+export const CAMPAIGN_LAUNCH_IDEMPOTENCY_PREFIX = 'campaign-launch:';
 
 export function renderTemplateBody(
   body: string,
@@ -157,7 +236,5 @@ export function templateVariables(value: unknown): string[] {
 export function templateDefinitionByName(
   name: string,
 ): WhatsAppTemplateDefinition | null {
-  return (
-    Object.values(WHATSAPP_TEMPLATES).find((def) => def.name === name) ?? null
-  );
+  return ALL_WHATSAPP_TEMPLATES.find((def) => def.name === name) ?? null;
 }
