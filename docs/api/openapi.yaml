@@ -19281,7 +19281,7 @@ paths:
               schema:
                 type: array
                 items:
-                  type: object
+                  $ref: '#/components/schemas/ShopCategoryDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19301,6 +19301,7 @@ paths:
         - Zomaal Shop
   /shop/products:
     get:
+      description: Shop grid, category lists and the Search screen. search splits into words; each must match name, description, SKU, an option SKU or category name. Filter with categoryId and inStock; page with page/pageSize. No match returns 200 with empty items.
       operationId: Shop_products
       parameters:
         - name: categoryId
@@ -19312,9 +19313,15 @@ paths:
         - name: search
           required: false
           in: query
-          description: Case-insensitive match on product name.
+          description: Search screen text. Split into words; every word must match the product name, description, SKU, an option SKU or the category name (case-insensitive).
           schema:
             type: string
+        - name: inStock
+          required: false
+          in: query
+          description: true = only products that can be bought now (stock > 0, or any active option in stock). false or omitted = all.
+          schema:
+            type: boolean
         - name: sort
           required: false
           in: query
@@ -19348,7 +19355,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopProductPageDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19363,7 +19370,7 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Browse/search products (paginated)
+      summary: Browse and search products (paginated)
       tags:
         - Zomaal Shop
   /shop/products/popular:
@@ -19378,7 +19385,7 @@ paths:
               schema:
                 type: array
                 items:
-                  type: object
+                  $ref: '#/components/schemas/ShopProductCardDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19411,7 +19418,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopProductDetailDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19447,7 +19454,7 @@ paths:
               schema:
                 type: array
                 items:
-                  type: object
+                  $ref: '#/components/schemas/ShopProductCardDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19480,7 +19487,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopFavoriteStateDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19512,7 +19519,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopFavoriteStateDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19532,7 +19539,7 @@ paths:
         - Zomaal Shop
   /shop/cart:
     get:
-      description: Prices and stock are re-checked live; lines that can no longer be bought carry a `problem`.
+      description: Prices and stock are re-checked live; lines that can no longer be bought carry a `problem`. autoOrder is the Auto Order card state.
       operationId: Shop_getCart
       parameters: []
       responses:
@@ -19541,7 +19548,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopCartDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19568,7 +19575,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopCartDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19602,7 +19609,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopCartDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19647,7 +19654,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopCartDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19679,7 +19686,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopCartDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19699,6 +19706,7 @@ paths:
         - Zomaal Shop
   /shop/addresses:
     get:
+      description: Checkout Shipping Address picker. Send the chosen id as addressId to checkout preview and POST /shop/orders.
       operationId: Shop_listAddresses
       parameters: []
       responses:
@@ -19709,7 +19717,7 @@ paths:
               schema:
                 type: array
                 items:
-                  type: object
+                  $ref: '#/components/schemas/ShopAddressDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19742,7 +19750,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopAddressDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19781,7 +19789,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopAddressDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19813,7 +19821,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopMessageDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19868,7 +19876,7 @@ paths:
         - Zomaal Shop
   /shop/orders:
     post:
-      description: 'Atomic: claims the cart, reserves stock, and uses the promo in one transaction. A double-submit cannot create two orders.'
+      description: 'Atomic: claims the cart, reserves stock, and uses the promo in one transaction. A double-submit cannot create two orders. Cash on Delivery only. Optional autoOrder carries the My Cart Auto Order card; it is applied when the order is delivered. The app then shows Order Placed Successfully.'
       operationId: Shop_placeOrder
       parameters: []
       requestBody:
@@ -19883,7 +19891,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopOrderDetailDto'
+        '400':
+          description: Empty cart, no address, or Auto Order without Min Stock Level.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19914,17 +19928,18 @@ paths:
       tags:
         - Zomaal Shop
     get:
-      description: 'Figma My Orders: filter with tab (All / Processing / Shipped / Delivered / Cancelled) and optional product-name search.'
+      description: 'Figma My Orders: filter with tab (All / Pending / Processing / Shipped / Delivered / Cancelled). No orders returns 200 with []. Cards show "Check details"; canCancel / canOrderAgain drive the detail buttons.'
       operationId: Shop_listOrders
       parameters:
         - name: tab
           required: false
           in: query
-          description: Figma My Orders tabs. Prefer this over status. PROCESSING covers PENDING and CONFIRMED.
+          description: 'Figma My Orders filters. Prefer this over status. PENDING = PENDING; PROCESSING = CONFIRMED (since the Pending filter was added, it no longer includes PENDING). Counts: GET /shop/orders/counts.'
           schema:
             type: string
             enum:
               - ALL
+              - PENDING
               - PROCESSING
               - SHIPPED
               - DELIVERED
@@ -19944,7 +19959,7 @@ paths:
         - name: search
           required: false
           in: query
-          description: Case-insensitive match on item product name (Figma search).
+          description: Case-insensitive match on item product name. The My Orders search bar was removed; kept for older app builds.
           schema:
             type: string
       responses:
@@ -19955,7 +19970,7 @@ paths:
               schema:
                 type: array
                 items:
-                  type: object
+                  $ref: '#/components/schemas/ShopOrderListItemDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -19973,23 +19988,18 @@ paths:
       summary: My Zomaal Shop orders
       tags:
         - Zomaal Shop
-  /shop/orders/{id}:
+  /shop/orders/counts:
     get:
-      description: 'Figma Order track: items, totals, address, payment, trackingNumber, and statusSteps timeline.'
-      operationId: Shop_orderDetail
-      parameters:
-        - name: id
-          required: true
-          in: path
-          schema:
-            type: string
+      description: Number of orders behind each My Orders filter.
+      operationId: Shop_orderCounts
+      parameters: []
       responses:
         '200':
           description: ''
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopOrderCountsDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -20004,7 +20014,47 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Order details / Order track
+      summary: My Orders filter counts
+      tags:
+        - Zomaal Shop
+  /shop/orders/{id}:
+    get:
+      description: Items, status, subtotal, delivery fee, promo discount, total and delivery address. PENDING shows "Cancel order" (canCancel); every other status shows "Order again" (canOrderAgain).
+      operationId: Shop_orderDetail
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopOrderDetailDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: Missing shop.view / shop.purchase permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Order Details
       tags:
         - Zomaal Shop
   /shop/orders/{id}/cancel:
@@ -20029,7 +20079,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ShopOrderDetailDto'
         '401':
           description: Missing or invalid Zomaal access token.
           content:
@@ -20051,6 +20101,52 @@ paths:
       security:
         - bearer: []
       summary: Cancel a pending order
+      tags:
+        - Zomaal Shop
+  /shop/orders/{id}/reorder:
+    post:
+      description: Puts the order's items back in the cart at today's prices and stock, added to what is already there. Lines no longer available, out of stock, or now needing a size/color are skipped; lines with less stock are reduced. Each line reports what happened so the app can tell the merchant. Not for PENDING orders.
+      operationId: Shop_reorder
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShopReorderResultDto'
+        '401':
+          description: Missing or invalid Zomaal access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: Missing shop.view / shop.purchase permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '404':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: The order is still PENDING.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: Order again
       tags:
         - Zomaal Shop
   /purchases:
@@ -37860,6 +37956,435 @@ components:
         - balance
         - currency
         - replayed
+    ShopCategoryDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        productCount:
+          type: number
+          description: Visible products in the category.
+        imageUrl:
+          type: string
+          nullable: true
+      required:
+        - id
+        - name
+        - productCount
+        - imageUrl
+    ShopCategoryRefDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+        - id
+        - name
+    ShopProductCardDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        category:
+          $ref: '#/components/schemas/ShopCategoryRefDto'
+        price:
+          type: string
+          example: '0.00'
+          description: Sale price; for products with options, the cheapest active option.
+        compareAtPrice:
+          type: string
+          example: '0.00'
+          nullable: true
+        priceFrom:
+          type: boolean
+          description: true when options have different prices.
+        currency:
+          type: string
+          example: XXX
+        unitLabel:
+          type: string
+          example: piece
+        imageUrl:
+          type: string
+          nullable: true
+        inStock:
+          type: boolean
+        hasVariants:
+          type: boolean
+        isFavorite:
+          type: boolean
+      required:
+        - id
+        - name
+        - category
+        - price
+        - compareAtPrice
+        - priceFrom
+        - currency
+        - unitLabel
+        - imageUrl
+        - inStock
+        - hasVariants
+        - isFavorite
+    ShopProductPageDto:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopProductCardDto'
+        page:
+          type: number
+        pageSize:
+          type: number
+        total:
+          type: number
+        hasMore:
+          type: boolean
+      required:
+        - items
+        - page
+        - pageSize
+        - total
+        - hasMore
+    ShopProductColorDto:
+      type: object
+      properties:
+        name:
+          type: string
+        hex:
+          type: string
+          nullable: true
+      required:
+        - name
+        - hex
+    ShopProductVariantDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+          nullable: true
+        size:
+          type: string
+          nullable: true
+        color:
+          type: string
+          nullable: true
+        colorHex:
+          type: string
+          nullable: true
+        price:
+          type: string
+          example: '0.00'
+        compareAtPrice:
+          type: string
+          example: '0.00'
+          nullable: true
+        stock:
+          type: number
+        inStock:
+          type: boolean
+      required:
+        - id
+        - label
+        - size
+        - color
+        - colorHex
+        - price
+        - compareAtPrice
+        - stock
+        - inStock
+    ShopProductSpecDto:
+      type: object
+      properties:
+        label:
+          type: string
+        value:
+          type: string
+      required:
+        - label
+        - value
+    ShopProductDetailDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        category:
+          $ref: '#/components/schemas/ShopCategoryRefDto'
+        currency:
+          type: string
+          example: XXX
+        unitLabel:
+          type: string
+          example: piece
+        price:
+          type: string
+          example: '0.00'
+        compareAtPrice:
+          type: string
+          example: '0.00'
+          nullable: true
+        stock:
+          type: number
+        inStock:
+          type: boolean
+        images:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopProductImageDto'
+        imageUrl:
+          type: string
+          nullable: true
+        hasVariants:
+          type: boolean
+        sizes:
+          type: array
+          items:
+            type: string
+        colors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopProductColorDto'
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopProductVariantDto'
+        specifications:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopProductSpecDto'
+        isFavorite:
+          type: boolean
+        quantityInCart:
+          type: number
+          description: Units of this product already in the cart.
+      required:
+        - id
+        - name
+        - description
+        - category
+        - currency
+        - unitLabel
+        - price
+        - compareAtPrice
+        - stock
+        - inStock
+        - images
+        - imageUrl
+        - hasVariants
+        - sizes
+        - colors
+        - variants
+        - specifications
+        - isFavorite
+        - quantityInCart
+    ShopFavoriteStateDto:
+      type: object
+      properties:
+        productId:
+          type: string
+          format: uuid
+        isFavorite:
+          type: boolean
+      required:
+        - productId
+        - isFavorite
+    ShopCartProductDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        unitLabel:
+          type: string
+          example: piece
+        imageUrl:
+          type: string
+          nullable: true
+      required:
+        - id
+        - name
+        - unitLabel
+        - imageUrl
+    ShopCartVariantDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+          nullable: true
+      required:
+        - id
+        - label
+    ShopCartLineDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Cart item ID.
+        product:
+          $ref: '#/components/schemas/ShopCartProductDto'
+        variant:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/ShopCartVariantDto'
+        unitPrice:
+          type: string
+          example: '0.00'
+          description: Live price.
+        compareAtPrice:
+          type: string
+          example: '0.00'
+          nullable: true
+        quantity:
+          type: number
+        lineTotal:
+          type: string
+          example: '0.00'
+        compareAtLineTotal:
+          type: string
+          example: '0.00'
+          nullable: true
+        currency:
+          type: string
+          example: XXX
+        stock:
+          type: number
+        problem:
+          type: string
+          nullable: true
+          enum:
+            - UNAVAILABLE
+            - VARIANT_REQUIRED
+            - OUT_OF_STOCK
+            - INSUFFICIENT_STOCK
+          description: Why this line cannot be bought right now; null when fine.
+      required:
+        - id
+        - product
+        - variant
+        - unitPrice
+        - compareAtPrice
+        - quantity
+        - lineTotal
+        - compareAtLineTotal
+        - currency
+        - stock
+        - problem
+    ShopCartAutoOrderItemDto:
+      type: object
+      properties:
+        cartItemId:
+          type: string
+          format: uuid
+        packagingMaterialId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The packaging item for this Shop product/option, null when it is not in Packaging yet.
+        enabled:
+          type: boolean
+          description: Auto Order already on for this packaging.
+        minimumLevel:
+          type: number
+          nullable: true
+        quantity:
+          type: number
+          nullable: true
+          description: Reorder quantity when Auto Order is on.
+      required:
+        - cartItemId
+        - packagingMaterialId
+        - enabled
+        - minimumLevel
+        - quantity
+    ShopCartAutoOrderDto:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Every item in the cart already has Auto Order on in Packaging (initial switch state).
+        minStockLevel:
+          type: number
+          nullable: true
+          description: Shared minimum level of those items when enabled and they all match; otherwise null.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopCartAutoOrderItemDto'
+      required:
+        - enabled
+        - minStockLevel
+        - items
+    ShopCartDto:
+      type: object
+      properties:
+        currency:
+          type: string
+          example: XXX
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopCartLineDto'
+        itemCount:
+          type: number
+          description: Total units in the cart.
+        subtotal:
+          type: string
+          example: '0.00'
+        deliveryFee:
+          type: string
+          example: '0.00'
+        freeDeliveryMinSubtotal:
+          type: string
+          example: '0.00'
+          nullable: true
+        total:
+          type: string
+          example: '0.00'
+        hasProblems:
+          type: boolean
+        canCheckout:
+          type: boolean
+        autoOrder:
+          description: My Cart Auto Order card. To turn it on, send autoOrder with POST /shop/orders.
+          allOf:
+            - $ref: '#/components/schemas/ShopCartAutoOrderDto'
+      required:
+        - currency
+        - items
+        - itemCount
+        - subtotal
+        - deliveryFee
+        - freeDeliveryMinSubtotal
+        - total
+        - hasProblems
+        - canCheckout
+        - autoOrder
     AddCartItemDto:
       type: object
       properties:
@@ -37887,6 +38412,43 @@ components:
           maximum: 10000
       required:
         - quantity
+    ShopAddressDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        fullName:
+          type: string
+        phone:
+          type: string
+        country:
+          type: string
+        city:
+          type: string
+        district:
+          type: string
+          nullable: true
+        address:
+          type: string
+        isDefault:
+          type: boolean
+        formatted:
+          type: string
+          description: One-line address for cards.
+      required:
+        - id
+        - label
+        - fullName
+        - phone
+        - country
+        - city
+        - district
+        - address
+        - isDefault
+        - formatted
     CreateShopAddressDto:
       type: object
       properties:
@@ -37950,6 +38512,13 @@ components:
         isDefault:
           type: boolean
           description: The first address is always the default.
+    ShopMessageDto:
+      type: object
+      properties:
+        message:
+          type: string
+      required:
+        - message
     CheckoutPreviewDto:
       type: object
       properties:
@@ -37960,6 +38529,20 @@ components:
           type: string
           format: uuid
           description: Defaults to the default address.
+    ShopOrderAutoOrderDto:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Auto Order switch from My Cart. true = when this order is delivered, its items become Shop packaging with Auto Order on.
+        minStockLevel:
+          type: number
+          minimum: 0
+          maximum: 1000000
+          example: 0
+          description: Min Stock Level. When the packaging stock is at or below it, Zomaal reorders the same quantity as this order. Required when enabled.
+      required:
+        - enabled
     PlaceShopOrderDto:
       type: object
       properties:
@@ -37978,15 +38561,473 @@ components:
         note:
           type: string
           maxLength: 500
+        autoOrder:
+          description: My Cart Auto Order card. Needs products.add and products.edit as well as shop.purchase. Applied when the order is delivered, so it never orders twice while this order is on its way.
+          allOf:
+            - $ref: '#/components/schemas/ShopOrderAutoOrderDto'
       required:
         - addressId
         - paymentMethod
+    ShopOrderItemDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        productId:
+          type: string
+          format: uuid
+          nullable: true
+        variantId:
+          type: string
+          format: uuid
+          nullable: true
+        productName:
+          type: string
+        variantLabel:
+          type: string
+          nullable: true
+        unitLabel:
+          type: string
+          example: piece
+        imageUrl:
+          type: string
+          nullable: true
+        unitPrice:
+          type: string
+          example: '0.00'
+        quantity:
+          type: number
+        lineTotal:
+          type: string
+          example: '0.00'
+      required:
+        - id
+        - productId
+        - variantId
+        - productName
+        - variantLabel
+        - unitLabel
+        - imageUrl
+        - unitPrice
+        - quantity
+        - lineTotal
+    ShopOrderAddressDto:
+      type: object
+      properties:
+        label:
+          type: string
+        fullName:
+          type: string
+        phone:
+          type: string
+        country:
+          type: string
+        city:
+          type: string
+        district:
+          type: string
+          nullable: true
+        address:
+          type: string
+        formatted:
+          type: string
+      required:
+        - label
+        - fullName
+        - phone
+        - country
+        - city
+        - district
+        - address
+        - formatted
+    ShopOrderStatusStepDto:
+      type: object
+      properties:
+        key:
+          type: string
+        title:
+          type: string
+        at:
+          type: string
+          format: date-time
+          nullable: true
+        completed:
+          type: boolean
+        current:
+          type: boolean
+        trackingNumber:
+          type: string
+          nullable: true
+      required:
+        - key
+        - title
+        - at
+        - completed
+        - current
+    ShopOrderTimelineDto:
+      type: object
+      properties:
+        placedAt:
+          type: string
+          format: date-time
+        confirmedAt:
+          type: string
+          format: date-time
+          nullable: true
+        shippedAt:
+          type: string
+          format: date-time
+          nullable: true
+        deliveredAt:
+          type: string
+          format: date-time
+          nullable: true
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - placedAt
+        - confirmedAt
+        - shippedAt
+        - deliveredAt
+        - cancelledAt
+    ShopOrderDetailDto:
+      type: object
+      properties:
+        canCancel:
+          type: boolean
+          description: Show "Cancel order" (PENDING only).
+        canOrderAgain:
+          type: boolean
+          description: Show "Order again" (every status except PENDING).
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          example: ZS-0
+        status:
+          type: string
+          enum:
+            - PENDING
+            - CONFIRMED
+            - SHIPPED
+            - DELIVERED
+            - CANCELLED
+        listTab:
+          type: string
+          enum:
+            - ALL
+            - PENDING
+            - PROCESSING
+            - SHIPPED
+            - DELIVERED
+            - CANCELLED
+          description: My Orders filter this order belongs to.
+        lastUpdate:
+          type: string
+        paymentMethod:
+          type: string
+          enum:
+            - COD
+            - ONLINE
+        paymentStatus:
+          type: string
+          enum:
+            - UNPAID
+            - PAID
+        currency:
+          type: string
+          example: XXX
+        subtotal:
+          type: string
+          example: '0.00'
+        discount:
+          type: string
+          example: '0.00'
+          description: Promo discount.
+        deliveryFee:
+          type: string
+          example: '0.00'
+        total:
+          type: string
+          example: '0.00'
+        promoCode:
+          type: string
+          nullable: true
+        itemCount:
+          type: number
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopOrderItemDto'
+        shippingAddress:
+          $ref: '#/components/schemas/ShopOrderAddressDto'
+        note:
+          type: string
+          nullable: true
+        trackingNumber:
+          type: string
+          nullable: true
+        statusSteps:
+          description: Kept for older app builds. The Order Details screen no longer shows a timeline.
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopOrderStatusStepDto'
+        timeline:
+          $ref: '#/components/schemas/ShopOrderTimelineDto'
+        cancelledBy:
+          type: string
+          enum:
+            - MERCHANT
+            - ADMIN
+          nullable: true
+        cancelReason:
+          type: string
+          nullable: true
+        autoOrder:
+          $ref: '#/components/schemas/ShopOrderAutoOrderDto'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - canCancel
+        - canOrderAgain
+        - id
+        - number
+        - status
+        - listTab
+        - lastUpdate
+        - paymentMethod
+        - paymentStatus
+        - currency
+        - subtotal
+        - discount
+        - deliveryFee
+        - total
+        - promoCode
+        - itemCount
+        - items
+        - shippingAddress
+        - note
+        - trackingNumber
+        - statusSteps
+        - timeline
+        - cancelledBy
+        - cancelReason
+        - autoOrder
+        - createdAt
+        - updatedAt
+    ShopOrderPreviewItemDto:
+      type: object
+      properties:
+        productName:
+          type: string
+        imageUrl:
+          type: string
+          nullable: true
+      required:
+        - productName
+        - imageUrl
+    ShopOrderListItemDto:
+      type: object
+      properties:
+        canCancel:
+          type: boolean
+          description: Show "Cancel order" (PENDING only).
+        canOrderAgain:
+          type: boolean
+          description: Show "Order again" (every status except PENDING).
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          example: ZS-0
+        status:
+          type: string
+          enum:
+            - PENDING
+            - CONFIRMED
+            - SHIPPED
+            - DELIVERED
+            - CANCELLED
+        listTab:
+          type: string
+          enum:
+            - ALL
+            - PENDING
+            - PROCESSING
+            - SHIPPED
+            - DELIVERED
+            - CANCELLED
+          description: My Orders filter this order belongs to.
+        lastUpdate:
+          type: string
+          description: Card "Last update" label.
+        paymentMethod:
+          type: string
+          enum:
+            - COD
+            - ONLINE
+        paymentStatus:
+          type: string
+          enum:
+            - UNPAID
+            - PAID
+        currency:
+          type: string
+          example: XXX
+        total:
+          type: string
+          example: '0.00'
+        itemCount:
+          type: number
+        preview:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopOrderPreviewItemDto'
+        trackingNumber:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - canCancel
+        - canOrderAgain
+        - id
+        - number
+        - status
+        - listTab
+        - lastUpdate
+        - paymentMethod
+        - paymentStatus
+        - currency
+        - total
+        - itemCount
+        - preview
+        - trackingNumber
+        - createdAt
+    ShopOrderCountsDto:
+      type: object
+      properties:
+        ALL:
+          type: number
+        PENDING:
+          type: number
+        PROCESSING:
+          type: number
+          description: CONFIRMED orders.
+        SHIPPED:
+          type: number
+        DELIVERED:
+          type: number
+        CANCELLED:
+          type: number
+      required:
+        - ALL
+        - PENDING
+        - PROCESSING
+        - SHIPPED
+        - DELIVERED
+        - CANCELLED
     CancelShopOrderDto:
       type: object
       properties:
         reason:
           type: string
           maxLength: 300
+    ShopReorderLineDto:
+      type: object
+      properties:
+        orderItemId:
+          type: string
+          format: uuid
+        productId:
+          type: string
+          format: uuid
+          nullable: true
+        variantId:
+          type: string
+          format: uuid
+          nullable: true
+        productName:
+          type: string
+        variantLabel:
+          type: string
+          nullable: true
+        requestedQuantity:
+          type: number
+        addedQuantity:
+          type: number
+        status:
+          type: string
+          enum:
+            - ADDED
+            - REDUCED
+            - UNAVAILABLE
+            - OPTIONS_CHANGED
+            - OUT_OF_STOCK
+        message:
+          type: string
+          nullable: true
+          description: Text to show when the line was not fully added.
+        previousUnitPrice:
+          type: string
+          example: '0.00'
+          description: Price paid in the old order.
+        currentUnitPrice:
+          type: string
+          example: '0.00'
+          nullable: true
+          description: Today's price.
+        priceChanged:
+          type: boolean
+      required:
+        - orderItemId
+        - productId
+        - variantId
+        - productName
+        - variantLabel
+        - requestedQuantity
+        - addedQuantity
+        - status
+        - message
+        - previousUnitPrice
+        - currentUnitPrice
+        - priceChanged
+    ShopReorderResultDto:
+      type: object
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        addedLineCount:
+          type: number
+        unavailableLineCount:
+          type: number
+        allAdded:
+          type: boolean
+          description: Every line was added in full.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShopReorderLineDto'
+        cart:
+          $ref: '#/components/schemas/ShopCartDto'
+      required:
+        - orderId
+        - addedLineCount
+        - unavailableLineCount
+        - allAdded
+        - items
+        - cart
     PurchaseTabCountsDto:
       type: object
       properties:

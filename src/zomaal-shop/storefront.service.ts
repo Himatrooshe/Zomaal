@@ -13,6 +13,36 @@ import {
 import { effectivePrice, money, variantLabel } from './shop-pricing.util';
 
 const POPULAR_LIMIT = 10;
+const MAX_SEARCH_TERMS = 8;
+
+/** Search box text → distinct words (at most 8). */
+export function searchTerms(search?: string): string[] {
+  if (!search) return [];
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return [...new Set(words)].slice(0, MAX_SEARCH_TERMS);
+}
+
+/** One search word must match one of the product's searchable fields. */
+function termWhere(term: string): Prisma.ShopProductWhereInput {
+  const contains = { contains: term, mode: 'insensitive' as const };
+  return {
+    OR: [
+      { name: contains },
+      { description: contains },
+      { sku: contains },
+      { category: { name: contains } },
+      { variants: { some: { isActive: true, sku: contains } } },
+    ],
+  };
+}
+
+/** Buyable now: an active option in stock, or a simple product in stock. */
+const IN_STOCK_WHERE: Prisma.ShopProductWhereInput = {
+  OR: [
+    { variants: { some: { isActive: true, stock: { gt: 0 } } } },
+    { variants: { none: { isActive: true } }, stock: { gt: 0 } },
+  ],
+};
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type ProductSort = 'newest' | 'price_asc' | 'price_desc' | 'name';
@@ -174,6 +204,7 @@ export class StorefrontService {
     query: {
       categoryId?: string;
       search?: string;
+      inStock?: boolean;
       sort?: ProductSort;
       page?: number;
       pageSize?: number;
@@ -182,11 +213,12 @@ export class StorefrontService {
     const page = Math.max(1, query.page ?? 1);
     const pageSize = Math.min(50, Math.max(1, query.pageSize ?? 20));
     const where: Prisma.ShopProductWhereInput = {
-      ...VISIBLE_PRODUCT_WHERE,
-      ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-      ...(query.search
-        ? { name: { contains: query.search.trim(), mode: 'insensitive' } }
-        : {}),
+      AND: [
+        VISIBLE_PRODUCT_WHERE,
+        ...(query.categoryId ? [{ categoryId: query.categoryId }] : []),
+        ...searchTerms(query.search).map(termWhere),
+        ...(query.inStock ? [IN_STOCK_WHERE] : []),
+      ],
     };
     const orderBy: Prisma.ShopProductOrderByWithRelationInput =
       query.sort === 'price_asc'

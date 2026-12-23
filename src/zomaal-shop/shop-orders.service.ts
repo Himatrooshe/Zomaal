@@ -19,7 +19,12 @@ import { assertPersistedMoney } from '../common/persisted-money';
 import { lockShopOrder } from './shop-lock.util';
 import { allocateShopCosts } from './shop-cost-allocation.util';
 import { PackagingService } from '../warehouse/packaging.service';
-import type { ListShopOrdersDto, ShopOrderListTab } from './dto/shop.dto';
+import { signalPackagingStockChanged } from '../common/packaging-stock-signal';
+import {
+  SHOP_ORDER_LIST_TABS,
+  type ListShopOrdersDto,
+  type ShopOrderListTab,
+} from './dto/shop.dto';
 import { money, orderNumberLabel } from './shop-pricing.util';
 import {
   createPurchaseExpense,
@@ -54,6 +59,9 @@ const FORWARD: ShopOrderStatus[] = [
 export const MERCHANT_CANCELLABLE: ShopOrderStatus[] = [
   ShopOrderStatus.PENDING,
 ];
+/** My Orders "Order again": every status except PENDING (which shows Cancel). */
+export const canOrderAgain = (status: ShopOrderStatus) =>
+  status !== ShopOrderStatus.PENDING;
 export const ADMIN_CANCELLABLE: ShopOrderStatus[] = [
   ShopOrderStatus.PENDING,
   ShopOrderStatus.CONFIRMED,
@@ -127,8 +135,26 @@ export class ShopOrdersService {
         .map((i) => ({ productName: i.productName, imageUrl: i.imageUrl })),
       trackingNumber: o.trackingNumber,
       canCancel: MERCHANT_CANCELLABLE.includes(o.status),
+      canOrderAgain: canOrderAgain(o.status),
       createdAt: o.createdAt.toISOString(),
     }));
+  }
+
+  /** My Orders filter chips: number of orders behind each filter. */
+  async countsForStore(storeId: string) {
+    const groups = await this.prisma.shopOrder.groupBy({
+      by: ['status'],
+      where: { storeId },
+      _count: { _all: true },
+    });
+    const counts = Object.fromEntries(
+      SHOP_ORDER_LIST_TABS.map((tab) => [tab, 0]),
+    ) as Record<ShopOrderListTab, number>;
+    for (const g of groups) {
+      counts.ALL += g._count._all;
+      counts[this.listTabForStatus(g.status)] += g._count._all;
+    }
+    return counts;
   }
 
   async detailForStore(storeId: string, orderId: string) {
@@ -307,7 +333,56 @@ export class ShopOrdersService {
     // already persisted above.
     if (to === ShopOrderStatus.DELIVERED) {
       await this.creditPackagingFromDelivery(orderId);
+      await this.armAutoOrderFromDelivery(orderId);
     }
+  }
+
+  /**
+   * My Cart "Auto Order": after a delivered order credits its packaging,
+   * switch Auto Order on for those items with the minimum chosen at checkout
+   * and the delivered quantity. Done at delivery (not at checkout) so the
+   * order already on its way is not reordered while stock is still 0. The
+   * stock signal lets PackagingAutoOrderService re-check right away.
+   */
+  private async armAutoOrderFromDelivery(orderId: string) {
+    const order = await this.prisma.shopOrder.findUnique({
+      where: { id: orderId },
+      select: {
+        storeId: true,
+        autoOrderMinStockLevel: true,
+        items: {
+          select: { productId: true, variantId: true, quantity: true },
+        },
+      },
+    });
+    if (!order || typeof order.autoOrderMinStockLevel !== 'number') return;
+    const armedAt = new Date();
+    let armed = 0;
+    for (const item of order.items) {
+      const catalogId = item.variantId ?? item.productId;
+      if (!catalogId) continue;
+      try {
+        const { count } = await this.prisma.packagingMaterial.updateMany({
+          where: {
+            storeId: order.storeId,
+            zomaalShopVariantId: catalogId,
+            isActive: true,
+          },
+          data: {
+            minimumLevel: order.autoOrderMinStockLevel,
+            autoOrderEnabled: true,
+            autoOrderQuantity: item.quantity,
+            autoOrderArmedAt: armedAt,
+          },
+        });
+        armed += count;
+      } catch (error) {
+        this.logger.error(
+          `Failed to switch on Auto Order for shop order ${orderId} item ${catalogId}: ${String(error)}`,
+        );
+      }
+    }
+    if (armed) signalPackagingStockChanged(order.storeId);
   }
 
   // Delivered goods become "From Shop" entries in the merchant's Purchases
@@ -451,21 +526,14 @@ export class ShopOrdersService {
     status?: ShopOrderStatus,
   ): Prisma.EnumShopOrderStatusFilter | ShopOrderStatus | undefined {
     if (tab && tab !== 'ALL') {
-      if (tab === 'PROCESSING') {
-        return { in: [ShopOrderStatus.PENDING, ShopOrderStatus.CONFIRMED] };
-      }
-      return tab;
+      return tab === 'PROCESSING' ? ShopOrderStatus.CONFIRMED : tab;
     }
     return tab === 'ALL' ? undefined : status;
   }
 
   private listTabForStatus(status: ShopOrderStatus): ShopOrderListTab {
-    if (
-      status === ShopOrderStatus.PENDING ||
-      status === ShopOrderStatus.CONFIRMED
-    ) {
-      return 'PROCESSING';
-    }
+    if (status === ShopOrderStatus.PENDING) return 'PENDING';
+    if (status === ShopOrderStatus.CONFIRMED) return 'PROCESSING';
     if (status === ShopOrderStatus.SHIPPED) return 'SHIPPED';
     if (status === ShopOrderStatus.DELIVERED) return 'DELIVERED';
     if (status === ShopOrderStatus.CANCELLED) return 'CANCELLED';
@@ -634,6 +702,10 @@ export class ShopOrdersService {
       },
       cancelledBy: order.cancelledBy,
       cancelReason: order.cancelReason,
+      autoOrder: {
+        requested: order.autoOrderMinStockLevel !== null,
+        minStockLevel: order.autoOrderMinStockLevel,
+      },
       createdAt: order.createdAt.toISOString(),
       updatedAt: order.updatedAt.toISOString(),
     };
@@ -644,6 +716,7 @@ export class ShopOrdersService {
     return {
       ...this.baseResponse(order),
       canCancel: MERCHANT_CANCELLABLE.includes(order.status),
+      canOrderAgain: canOrderAgain(order.status),
     };
   }
 

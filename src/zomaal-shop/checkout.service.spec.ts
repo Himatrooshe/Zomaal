@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   UnprocessableEntityException,
@@ -355,5 +356,86 @@ describe('CheckoutService.placeOrder', () => {
     });
     expect(createdOrderId).toBe('order-1');
     expect(orders.toMerchantResponse).toHaveBeenCalledWith({ id: 'order-1' });
+  });
+});
+
+describe('CheckoutService.placeOrder with My Cart Auto Order', () => {
+  const STAFF = {
+    storeId: 'store-1',
+    userId: 'user-2',
+    baseCurrency: 'MAD',
+    isOwner: false,
+    staffMemberId: 'staff-1',
+    permissions: ['shop.view', 'shop.purchase'],
+  } as never;
+  const OWNER = {
+    ...(STAFF as object),
+    isOwner: true,
+    permissions: [
+      'shop.view',
+      'shop.purchase',
+      'products.add',
+      'products.edit',
+    ],
+  } as never;
+
+  it('needs a Min Stock Level when Auto Order is on', async () => {
+    const { service, cart } = build();
+    await expect(
+      service.placeOrder(OWNER, {
+        addressId: 'a1',
+        paymentMethod: ShopPaymentMethod.COD,
+        autoOrder: { enabled: true },
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(cart.rows).not.toHaveBeenCalled();
+  });
+
+  it('refuses staff without products.add / products.edit before touching the cart', async () => {
+    const { service, cart } = build();
+    await expect(
+      service.placeOrder(STAFF, {
+        addressId: 'a1',
+        paymentMethod: ShopPaymentMethod.COD,
+        autoOrder: { enabled: true, minStockLevel: 5 },
+      }),
+    ).rejects.toThrow(ForbiddenException);
+    expect(cart.rows).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ enabled: true, minStockLevel: 5 }, 5],
+    [{ enabled: false, minStockLevel: 5 }, null],
+    [undefined, null],
+  ])('saves the choice %j on the order as %s', async (autoOrder, expected) => {
+    const { service, prisma, addresses, cart } = build();
+    addresses.require.mockResolvedValue({
+      id: 'a1',
+      label: 'Home',
+      fullName: 'A',
+      phone: '+0',
+      country: 'X',
+      city: 'Y',
+      district: null,
+      address: 'Street',
+    });
+    cart.evaluate.mockReturnValue([buildLine()]);
+    prisma.shopCartItem.deleteMany.mockResolvedValue({ count: 1 });
+    prisma.shopProduct.updateMany.mockResolvedValue({ count: 1 });
+    prisma.shopOrder.create.mockResolvedValue({ id: 'order-1' });
+    prisma.shopOrder.findUniqueOrThrow.mockResolvedValue({ id: 'order-1' });
+
+    await service.placeOrder(OWNER, {
+      addressId: 'a1',
+      paymentMethod: ShopPaymentMethod.COD,
+      autoOrder,
+    });
+
+    const create = (
+      prisma.shopOrder.create.mock.calls as unknown[][]
+    )[0][0] as {
+      data: { autoOrderMinStockLevel: unknown };
+    };
+    expect(create.data.autoOrderMinStockLevel).toBe(expected);
   });
 });

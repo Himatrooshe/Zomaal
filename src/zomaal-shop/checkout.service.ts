@@ -15,6 +15,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { StoreAccess } from '../access/store-access.service';
+import { PERMISSIONS } from '../access/permissions';
 import { assertPersistedMoney } from '../common/persisted-money';
 import { lockShopStore, lockShopProducts } from './shop-lock.util';
 import { AddressService } from './address.service';
@@ -233,10 +234,29 @@ export class CheckoutService {
       paymentMethod: ShopPaymentMethod;
       promoCode?: string;
       note?: string;
+      autoOrder?: { enabled: boolean; minStockLevel?: number };
     },
   ) {
     if (dto.paymentMethod !== ShopPaymentMethod.COD) {
       throw new UnprocessableEntityException(ONLINE_UNAVAILABLE);
+    }
+    const autoOrderMinStockLevel = dto.autoOrder?.enabled
+      ? (dto.autoOrder.minStockLevel ?? null)
+      : null;
+    if (dto.autoOrder?.enabled) {
+      if (autoOrderMinStockLevel === null)
+        throw new BadRequestException(
+          'Set the Min Stock Level to turn on Auto Order.',
+        );
+      // Auto Order adds these items to packaging and edits their settings.
+      const missing = [
+        PERMISSIONS.PRODUCTS_ADD,
+        PERMISSIONS.PRODUCTS_EDIT,
+      ].filter((p) => !access.permissions.includes(p));
+      if (missing.length)
+        throw new ForbiddenException(
+          `Auto Order needs the ${missing.join(' and ')} permission. Turn it off or ask the store owner.`,
+        );
     }
     await this.settingsService.get();
     const orderId = await this.prisma.$transaction(
@@ -333,6 +353,7 @@ export class CheckoutService {
             shipDistrict: address.district,
             shipAddress: address.address,
             note: dto.note?.trim() || null,
+            autoOrderMinStockLevel,
             items: {
               create: lines.map((l) => ({
                 productId: l.row.productId,

@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
@@ -47,16 +48,29 @@ import {
   UpdateCartItemDto,
   UpdateShopAddressDto,
 } from './dto/shop.dto';
+import {
+  ShopAddressDto,
+  ShopCartDto,
+  ShopCategoryDto,
+  ShopFavoriteStateDto,
+  ShopMessageDto,
+  ShopOrderCountsDto,
+  ShopOrderDetailDto,
+  ShopOrderListItemDto,
+  ShopProductCardDto,
+  ShopProductDetailDto,
+  ShopProductPageDto,
+  ShopReorderResultDto,
+} from './dto/shop-response.dto';
 import { RequirePlanFeature } from '../billing/billing.decorators';
 import { PLAN_FEATURES } from '../billing/plan-features';
 
 const OBJ = { schema: { type: 'object' } } as const;
-const ARR = { schema: { type: 'array', items: { type: 'object' } } } as const;
 
 /**
- * The merchant-facing Zomaal Shop (mobile app screens: Explore the Shop,
- * Shop, Product Details, Favorites, My Cart, Shipping Address, Checkout,
- * Confirm Cash on Delivery). Browsing needs shop.view; anything that
+ * The merchant-facing Zomaal Shop (mobile app screens: Shop, Search,
+ * Product Details, Favorites, My Cart, Shipping Address, Checkout,
+ * Order Placed, My Orders, Order Details). Browsing needs shop.view; anything that
  * changes the cart, addresses or orders needs shop.purchase. Owners hold
  * both. Favorites, cart, addresses and orders are per store, shared by the
  * owner and their staff.
@@ -101,15 +115,19 @@ export class ShopController {
   @ApiOperation({
     summary: 'Active categories that have products (with a cover image)',
   })
-  @ApiOkResponse(ARR)
+  @ApiOkResponse({ type: [ShopCategoryDto] })
   categories() {
     return this.storefront.categories();
   }
 
   @Get('products')
   @RequirePermission(PERMISSIONS.SHOP_VIEW)
-  @ApiOperation({ summary: 'Browse/search products (paginated)' })
-  @ApiOkResponse(OBJ)
+  @ApiOperation({
+    summary: 'Browse and search products (paginated)',
+    description:
+      'Shop grid, category lists and the Search screen. search splits into words; each must match name, description, SKU, an option SKU or category name. Filter with categoryId and inStock; page with page/pageSize. No match returns 200 with empty items.',
+  })
+  @ApiOkResponse({ type: ShopProductPageDto })
   products(
     @CurrentStoreAccess() access: StoreAccess,
     @Query() query: ListShopProductsDto,
@@ -123,7 +141,7 @@ export class ShopController {
     summary:
       'Popular items: featured, then best sellers (90 days), then newest',
   })
-  @ApiOkResponse(ARR)
+  @ApiOkResponse({ type: [ShopProductCardDto] })
   popular(@CurrentStoreAccess() access: StoreAccess) {
     return this.storefront.popular(access.storeId);
   }
@@ -134,7 +152,7 @@ export class ShopController {
     summary:
       'Product Details: gallery, price/sale price, sizes, colors, variants, specifications',
   })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopProductDetailDto })
   @ApiNotFoundResponse({ type: ApiErrorDto })
   product(
     @CurrentStoreAccess() access: StoreAccess,
@@ -148,7 +166,7 @@ export class ShopController {
   @Get('favorites')
   @RequirePermission(PERMISSIONS.SHOP_VIEW)
   @ApiOperation({ summary: 'Favorites' })
-  @ApiOkResponse(ARR)
+  @ApiOkResponse({ type: [ShopProductCardDto] })
   favorites(@CurrentStoreAccess() access: StoreAccess) {
     return this.storefront.favorites(access.storeId);
   }
@@ -157,7 +175,7 @@ export class ShopController {
   @HttpCode(HttpStatus.OK)
   @RequirePermission(PERMISSIONS.SHOP_VIEW)
   @ApiOperation({ summary: 'Add a product to favorites (idempotent)' })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopFavoriteStateDto })
   addFavorite(
     @CurrentStoreAccess() access: StoreAccess,
     @Param('productId', ParseUUIDPipe) productId: string,
@@ -168,7 +186,7 @@ export class ShopController {
   @Delete('favorites/:productId')
   @RequirePermission(PERMISSIONS.SHOP_VIEW)
   @ApiOperation({ summary: 'Remove a product from favorites (idempotent)' })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopFavoriteStateDto })
   removeFavorite(
     @CurrentStoreAccess() access: StoreAccess,
     @Param('productId', ParseUUIDPipe) productId: string,
@@ -183,9 +201,9 @@ export class ShopController {
   @ApiOperation({
     summary: 'My Cart',
     description:
-      'Prices and stock are re-checked live; lines that can no longer be bought carry a `problem`.',
+      'Prices and stock are re-checked live; lines that can no longer be bought carry a `problem`. autoOrder is the Auto Order card state.',
   })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopCartDto })
   getCart(@CurrentStoreAccess() access: StoreAccess) {
     return this.cart.get(access.storeId);
   }
@@ -196,7 +214,7 @@ export class ShopController {
     summary:
       'Add to cart (merges with an existing line for the same product/option)',
   })
-  @ApiCreatedResponse(OBJ)
+  @ApiCreatedResponse({ type: ShopCartDto })
   @ApiConflictResponse({ description: 'Not enough stock.', type: ApiErrorDto })
   addItem(
     @CurrentStoreAccess() access: StoreAccess,
@@ -208,7 +226,7 @@ export class ShopController {
   @Patch('cart/items/:id')
   @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
   @ApiOperation({ summary: 'Change a cart line quantity' })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopCartDto })
   updateItem(
     @CurrentStoreAccess() access: StoreAccess,
     @Param('id', ParseUUIDPipe) id: string,
@@ -220,7 +238,7 @@ export class ShopController {
   @Delete('cart/items/:id')
   @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
   @ApiOperation({ summary: 'Remove from cart' })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopCartDto })
   removeItem(
     @CurrentStoreAccess() access: StoreAccess,
     @Param('id', ParseUUIDPipe) id: string,
@@ -231,7 +249,7 @@ export class ShopController {
   @Delete('cart')
   @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
   @ApiOperation({ summary: 'Clear All' })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopCartDto })
   clearCart(@CurrentStoreAccess() access: StoreAccess) {
     return this.cart.clear(access.storeId);
   }
@@ -240,8 +258,12 @@ export class ShopController {
 
   @Get('addresses')
   @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
-  @ApiOperation({ summary: 'Saved delivery addresses (default first)' })
-  @ApiOkResponse(ARR)
+  @ApiOperation({
+    summary: 'Saved delivery addresses (default first)',
+    description:
+      'Checkout Shipping Address picker. Send the chosen id as addressId to checkout preview and POST /shop/orders.',
+  })
+  @ApiOkResponse({ type: [ShopAddressDto] })
   listAddresses(@CurrentStoreAccess() access: StoreAccess) {
     return this.addresses.list(access.storeId);
   }
@@ -249,7 +271,7 @@ export class ShopController {
   @Post('addresses')
   @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
   @ApiOperation({ summary: 'Add Address' })
-  @ApiCreatedResponse(OBJ)
+  @ApiCreatedResponse({ type: ShopAddressDto })
   createAddress(
     @CurrentStoreAccess() access: StoreAccess,
     @Body() dto: CreateShopAddressDto,
@@ -260,7 +282,7 @@ export class ShopController {
   @Patch('addresses/:id')
   @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
   @ApiOperation({ summary: 'Edit an address, or make it the default' })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopAddressDto })
   updateAddress(
     @CurrentStoreAccess() access: StoreAccess,
     @Param('id', ParseUUIDPipe) id: string,
@@ -272,7 +294,7 @@ export class ShopController {
   @Delete('addresses/:id')
   @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
   @ApiOperation({ summary: 'Delete an address' })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopMessageDto })
   deleteAddress(
     @CurrentStoreAccess() access: StoreAccess,
     @Param('id', ParseUUIDPipe) id: string,
@@ -304,9 +326,14 @@ export class ShopController {
   @ApiOperation({
     summary: 'Place the order (Confirm Cash on Delivery Order)',
     description:
-      'Atomic: claims the cart, reserves stock, and uses the promo in one transaction. A double-submit cannot create two orders.',
+      'Atomic: claims the cart, reserves stock, and uses the promo in one transaction. A double-submit cannot create two orders. Cash on Delivery only. Optional autoOrder carries the My Cart Auto Order card; it is applied when the order is delivered. The app then shows Order Placed Successfully.',
   })
-  @ApiCreatedResponse(OBJ)
+  @ApiCreatedResponse({ type: ShopOrderDetailDto })
+  @ApiBadRequestResponse({
+    description:
+      'Empty cart, no address, or Auto Order without Min Stock Level.',
+    type: ApiErrorDto,
+  })
   @ApiConflictResponse({
     description: 'Stock ran out or the cart changed.',
     type: ApiErrorDto,
@@ -327,9 +354,9 @@ export class ShopController {
   @ApiOperation({
     summary: 'My Zomaal Shop orders',
     description:
-      'Figma My Orders: filter with tab (All / Processing / Shipped / Delivered / Cancelled) and optional product-name search.',
+      'Figma My Orders: filter with tab (All / Pending / Processing / Shipped / Delivered / Cancelled). No orders returns 200 with []. Cards show "Check details"; canCancel / canOrderAgain drive the detail buttons.',
   })
-  @ApiOkResponse(ARR)
+  @ApiOkResponse({ type: [ShopOrderListItemDto] })
   listOrders(
     @CurrentStoreAccess() access: StoreAccess,
     @Query() query: ListShopOrdersDto,
@@ -337,14 +364,26 @@ export class ShopController {
     return this.orders.listForStore(access.storeId, query);
   }
 
+  @Get('orders/counts')
+  @RequirePermission(PERMISSIONS.SHOP_VIEW)
+  @ApiOperation({
+    summary: 'My Orders filter counts',
+    description: 'Number of orders behind each My Orders filter.',
+  })
+  @ApiOkResponse({ type: ShopOrderCountsDto })
+  orderCounts(@CurrentStoreAccess() access: StoreAccess) {
+    return this.orders.countsForStore(access.storeId);
+  }
+
   @Get('orders/:id')
   @RequirePermission(PERMISSIONS.SHOP_VIEW)
   @ApiOperation({
-    summary: 'Order details / Order track',
+    summary: 'Order Details',
     description:
-      'Figma Order track: items, totals, address, payment, trackingNumber, and statusSteps timeline.',
+      'Items, status, subtotal, delivery fee, promo discount, total and delivery address. PENDING shows "Cancel order" (canCancel); every other status shows "Order again" (canOrderAgain).',
   })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopOrderDetailDto })
+  @ApiNotFoundResponse({ type: ApiErrorDto })
   orderDetail(
     @CurrentStoreAccess() access: StoreAccess,
     @Param('id', ParseUUIDPipe) id: string,
@@ -360,7 +399,7 @@ export class ShopController {
     description:
       'Only while PENDING. Stock is returned. Counts toward the Cash on Delivery cancellation limit.',
   })
-  @ApiOkResponse(OBJ)
+  @ApiOkResponse({ type: ShopOrderDetailDto })
   @ApiConflictResponse({
     description: 'Order is no longer cancellable.',
     type: ApiErrorDto,
@@ -371,5 +410,26 @@ export class ShopController {
     @Body() dto: CancelShopOrderDto,
   ) {
     return this.orders.cancelByMerchant(access.storeId, id, dto.reason);
+  }
+
+  @Post('orders/:id/reorder')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission(PERMISSIONS.SHOP_PURCHASE)
+  @ApiOperation({
+    summary: 'Order again',
+    description:
+      "Puts the order's items back in the cart at today's prices and stock, added to what is already there. Lines no longer available, out of stock, or now needing a size/color are skipped; lines with less stock are reduced. Each line reports what happened so the app can tell the merchant. Not for PENDING orders.",
+  })
+  @ApiOkResponse({ type: ShopReorderResultDto })
+  @ApiNotFoundResponse({ type: ApiErrorDto })
+  @ApiConflictResponse({
+    description: 'The order is still PENDING.',
+    type: ApiErrorDto,
+  })
+  reorder(
+    @CurrentStoreAccess() access: StoreAccess,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.cart.addFromOrder(access.storeId, id);
   }
 }

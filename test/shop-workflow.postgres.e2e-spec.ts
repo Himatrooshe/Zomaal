@@ -678,4 +678,269 @@ postgres('Zomaal Shop live regressions with PostgreSQL', () => {
       await tx;
     }
   });
+
+  // ---- S7: Search, My Orders filters, Order again, My Cart Auto Order ----
+
+  it('searches by any word in name, description, SKU or category, filters stock and pages', async () => {
+    const kraft = await db.shopProduct.create({
+      data: {
+        categoryId: category,
+        name: 'Mailer',
+        description: 'Brown kraft mailer',
+        sku: `SKU-${randomUUID()}`,
+        slug: randomUUID(),
+        price: '3.00',
+        stock: 0,
+        status: 'ACTIVE',
+      },
+    });
+    const all = await request(server)
+      .get('/shop/products')
+      .query({ search: 'KRAFT mailer', categoryId: category })
+      .expect(200);
+    expect(all.body).toMatchObject({ total: 1, hasMore: false });
+    expect((all.body as { items: { id: string }[] }).items[0].id).toBe(
+      kraft.id,
+    );
+    await request(server)
+      .get('/shop/products')
+      .query({ search: kraft.sku!.toLowerCase() })
+      .expect(200)
+      .expect((r) => expect((r.body as { total: number }).total).toBe(1));
+    await request(server)
+      .get('/shop/products')
+      .query({ search: 'kraft', inStock: 'true', categoryId: category })
+      .expect(200)
+      .expect((r) => expect(r.body).toMatchObject({ total: 0, items: [] }));
+    const paged = await request(server)
+      .get('/shop/products')
+      .query({ categoryId: category, pageSize: 1, page: 1 })
+      .expect(200);
+    expect(paged.body).toMatchObject({ total: 2, hasMore: true });
+    await request(server)
+      .get('/shop/products')
+      .query({ inStock: 'yes' })
+      .expect(400);
+  });
+
+  it('My Orders: empty state, filter counts and the Pending / Processing split', async () => {
+    await request(server).get('/shop/orders').expect(200).expect([]);
+    await request(server).get('/shop/orders/counts').expect(200).expect({
+      ALL: 0,
+      PENDING: 0,
+      PROCESSING: 0,
+      SHIPPED: 0,
+      DELIVERED: 0,
+      CANCELLED: 0,
+    });
+
+    await seed(1);
+    const pending = await place();
+    await seed(1);
+    const confirmed = await place();
+    await orders.advance(confirmed.id, 'CONFIRMED');
+    await seed(1);
+    const cancelled = await place();
+    await request(server)
+      .post(`/shop/orders/${cancelled.id}/cancel`)
+      .send({})
+      .expect(200);
+
+    await request(server).get('/shop/orders/counts').expect(200).expect({
+      ALL: 3,
+      PENDING: 1,
+      PROCESSING: 1,
+      SHIPPED: 0,
+      DELIVERED: 0,
+      CANCELLED: 1,
+    });
+    const pendingTab = await request(server)
+      .get('/shop/orders')
+      .query({ tab: 'PENDING' })
+      .expect(200);
+    expect(pendingTab.body).toEqual([
+      expect.objectContaining({
+        id: pending.id,
+        listTab: 'PENDING',
+        canCancel: true,
+        canOrderAgain: false,
+      }),
+    ]);
+    const processing = await request(server)
+      .get('/shop/orders')
+      .query({ tab: 'PROCESSING' })
+      .expect(200);
+    expect((processing.body as { id: string }[]).map((o) => o.id)).toEqual([
+      confirmed.id,
+    ]);
+    const detail = await request(server)
+      .get(`/shop/orders/${cancelled.id}`)
+      .expect(200);
+    expect(detail.body).toMatchObject({
+      status: 'CANCELLED',
+      canCancel: false,
+      canOrderAgain: true,
+      autoOrder: { requested: false, minStockLevel: null },
+    });
+  });
+
+  it('Order again uses current price and stock, merges into the cart and keeps the old order intact', async () => {
+    const delivered = await deliver(); // 2 boxes at 12.50
+    const gone = await db.shopProduct.create({
+      data: {
+        categoryId: category,
+        name: 'Tape',
+        slug: randomUUID(),
+        price: '1.00',
+        stock: 10,
+        status: 'ACTIVE',
+      },
+    });
+    await seed(3, store, gone.id);
+    const withTape = await place();
+    await orders.advance(withTape.id, 'DELIVERED');
+    await db.shopProduct.update({
+      where: { id: gone.id },
+      data: { status: 'DRAFT' },
+    });
+    await db.shopProduct.update({
+      where: { id: product },
+      data: { price: '15.00', stock: 1 },
+    });
+
+    const again = await request(server)
+      .post(`/shop/orders/${delivered.id}/reorder`)
+      .expect(200);
+    expect(again.body).toMatchObject({
+      addedLineCount: 1,
+      unavailableLineCount: 0,
+      allAdded: false,
+      items: [
+        {
+          status: 'REDUCED',
+          requestedQuantity: 2,
+          addedQuantity: 1,
+          previousUnitPrice: '12.50',
+          currentUnitPrice: '15.00',
+          priceChanged: true,
+        },
+      ],
+      cart: { itemCount: 1, subtotal: '15.00' },
+    });
+
+    const unavailable = await request(server)
+      .post(`/shop/orders/${withTape.id}/reorder`)
+      .expect(200);
+    expect(unavailable.body).toMatchObject({
+      addedLineCount: 0,
+      items: [{ status: 'UNAVAILABLE', addedQuantity: 0 }],
+      cart: { itemCount: 1 },
+    });
+
+    // Stock is now fully in the cart: nothing more can be added.
+    const full = await request(server)
+      .post(`/shop/orders/${delivered.id}/reorder`)
+      .expect(200);
+    expect(full.body).toMatchObject({
+      items: [{ status: 'OUT_OF_STOCK', addedQuantity: 0 }],
+    });
+    expect(await db.shopCartItem.count({ where: { storeId: store } })).toBe(1);
+    expect(
+      (
+        await db.shopOrder.findUniqueOrThrow({ where: { id: delivered.id } })
+      ).total.toFixed(2),
+    ).toBe('25.00');
+
+    await db.shopProduct.update({
+      where: { id: product },
+      data: { stock: 100 },
+    });
+    await db.shopCartItem.deleteMany({ where: { storeId: store } });
+    await seed(1);
+    const pending = await place();
+    await request(server)
+      .post(`/shop/orders/${pending.id}/reorder`)
+      .expect(409);
+    await request(server)
+      .post(`/shop/orders/${randomUUID()}/reorder`)
+      .expect(404);
+    const secondAddress = await addresses.create(second, address());
+    await seed(1, second);
+    const other = await place(second, secondAddress.id);
+    await request(server).post(`/shop/orders/${other.id}/reorder`).expect(404);
+  });
+
+  it('My Cart Auto Order is saved on the order and switched on for its packaging at delivery', async () => {
+    await seed(4);
+    await request(server)
+      .post('/shop/orders')
+      .send({
+        addressId,
+        paymentMethod: 'COD',
+        autoOrder: { enabled: true },
+      })
+      .expect(400);
+    const placed = await request(server)
+      .post('/shop/orders')
+      .send({
+        addressId,
+        paymentMethod: 'COD',
+        autoOrder: { enabled: true, minStockLevel: 2 },
+      })
+      .expect(201);
+    expect(placed.body).toMatchObject({
+      autoOrder: { requested: true, minStockLevel: 2 },
+    });
+    const orderId = (placed.body as { id: string }).id;
+    // Nothing is armed while the order is on its way.
+    expect(
+      await db.packagingMaterial.count({
+        where: { storeId: store, autoOrderEnabled: true },
+      }),
+    ).toBe(0);
+
+    await orders.advance(orderId, 'DELIVERED');
+
+    const material = await db.packagingMaterial.findUniqueOrThrow({
+      where: {
+        storeId_zomaalShopVariantId: {
+          storeId: store,
+          zomaalShopVariantId: product,
+        },
+      },
+    });
+    expect(material).toMatchObject({
+      minimumLevel: 2,
+      autoOrderEnabled: true,
+      autoOrderQuantity: 4,
+    });
+    expect(material.autoOrderArmedAt).not.toBeNull();
+
+    await seed(1);
+    const cartRes = await request(server).get('/shop/cart').expect(200);
+    expect(cartRes.body).toMatchObject({
+      autoOrder: {
+        enabled: true,
+        minStockLevel: 2,
+        items: [
+          {
+            packagingMaterialId: material.id,
+            enabled: true,
+            minimumLevel: 2,
+            quantity: 4,
+          },
+        ],
+      },
+    });
+
+    // A staff member without products.add / products.edit can't turn it on.
+    await expect(
+      checkout.placeOrder(access(), {
+        addressId,
+        paymentMethod: 'COD',
+        autoOrder: { enabled: true, minStockLevel: 1 },
+      }),
+    ).rejects.toThrow('Auto Order needs');
+    expect(await db.shopCartItem.count({ where: { storeId: store } })).toBe(1);
+  });
 });

@@ -24,7 +24,9 @@ function build() {
       findUnique: jest.fn(),
       findUniqueOrThrow: jest.fn(),
       findMany: jest.fn(),
+      groupBy: jest.fn(),
     },
+    packagingMaterial: { updateMany: jest.fn() },
     shopPromoCode: { updateMany: jest.fn() },
     shopProductVariant: { updateMany: jest.fn() },
     shopProduct: { updateMany: jest.fn() },
@@ -377,21 +379,23 @@ describe('ShopOrdersService.buildStatusSteps', () => {
 });
 
 describe('ShopOrdersService.listForStore', () => {
-  it('filters Processing tab as PENDING + CONFIRMED and exposes lastUpdate', async () => {
+  const row = (status: ShopOrderStatus) => ({
+    id: 'o1',
+    number: 12,
+    status,
+    paymentMethod: 'COD',
+    paymentStatus: 'UNPAID',
+    currency: 'MAD',
+    total: new Prisma.Decimal(100),
+    trackingNumber: null,
+    createdAt: new Date('2026-03-15T00:00:00.000Z'),
+    items: [{ quantity: 1, imageUrl: null, productName: 'Box' }],
+  });
+
+  it('filters the Processing tab as CONFIRMED only and exposes lastUpdate', async () => {
     const { service, prisma } = build();
     prisma.shopOrder.findMany.mockResolvedValue([
-      {
-        id: 'o1',
-        number: 12,
-        status: ShopOrderStatus.CONFIRMED,
-        paymentMethod: 'COD',
-        paymentStatus: 'UNPAID',
-        currency: 'MAD',
-        total: new Prisma.Decimal(100),
-        trackingNumber: null,
-        createdAt: new Date('2026-03-15T00:00:00.000Z'),
-        items: [{ quantity: 1, imageUrl: null, productName: 'Box' }],
-      },
+      row(ShopOrderStatus.CONFIRMED),
     ]);
 
     const rows = await service.listForStore('store-1', {
@@ -399,25 +403,128 @@ describe('ShopOrdersService.listForStore', () => {
       search: 'box',
     });
 
-    expect(prisma.shopOrder.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          storeId: 'store-1',
-          status: {
-            in: [ShopOrderStatus.PENDING, ShopOrderStatus.CONFIRMED],
+    expect(firstArg(prisma.shopOrder.findMany)).toMatchObject({
+      where: {
+        storeId: 'store-1',
+        status: ShopOrderStatus.CONFIRMED,
+        items: {
+          some: {
+            productName: { contains: 'box', mode: 'insensitive' },
           },
-          items: {
-            some: {
-              productName: { contains: 'box', mode: 'insensitive' },
-            },
-          },
-        }),
-      }),
-    );
+        },
+      },
+    });
     expect(rows[0]).toMatchObject({
       listTab: 'PROCESSING',
       lastUpdate: 'Order confirmed',
       number: 'ZS-12',
+      canCancel: false,
+      canOrderAgain: true,
     });
+  });
+
+  it('has a Pending tab: cancel only, no order again', async () => {
+    const { service, prisma } = build();
+    prisma.shopOrder.findMany.mockResolvedValue([row(ShopOrderStatus.PENDING)]);
+
+    const rows = await service.listForStore('store-1', { tab: 'PENDING' });
+
+    expect(firstArg(prisma.shopOrder.findMany)).toMatchObject({
+      where: { storeId: 'store-1', status: ShopOrderStatus.PENDING },
+    });
+    expect(rows[0]).toMatchObject({
+      listTab: 'PENDING',
+      canCancel: true,
+      canOrderAgain: false,
+    });
+  });
+
+  it.each([
+    ShopOrderStatus.SHIPPED,
+    ShopOrderStatus.DELIVERED,
+    ShopOrderStatus.CANCELLED,
+  ])('offers Order again for %s', async (status) => {
+    const { service, prisma } = build();
+    prisma.shopOrder.findMany.mockResolvedValue([row(status)]);
+    const rows = await service.listForStore('store-1');
+    expect(rows[0]).toMatchObject({ canCancel: false, canOrderAgain: true });
+  });
+
+  it('returns 200-style empty list when the store has no orders', async () => {
+    const { service, prisma } = build();
+    prisma.shopOrder.findMany.mockResolvedValue([]);
+    await expect(service.listForStore('store-1')).resolves.toEqual([]);
+  });
+});
+
+describe('ShopOrdersService.countsForStore', () => {
+  it('counts every filter, with zeros for empty ones', async () => {
+    const { service, prisma } = build();
+    prisma.shopOrder.groupBy.mockResolvedValue([
+      { status: ShopOrderStatus.PENDING, _count: { _all: 2 } },
+      { status: ShopOrderStatus.CONFIRMED, _count: { _all: 1 } },
+      { status: ShopOrderStatus.DELIVERED, _count: { _all: 4 } },
+    ]);
+
+    await expect(service.countsForStore('store-1')).resolves.toEqual({
+      ALL: 7,
+      PENDING: 2,
+      PROCESSING: 1,
+      SHIPPED: 0,
+      DELIVERED: 4,
+      CANCELLED: 0,
+    });
+    expect(firstArg(prisma.shopOrder.groupBy)).toMatchObject({
+      where: { storeId: 'store-1' },
+    });
+  });
+});
+
+describe('ShopOrdersService Auto Order from My Cart', () => {
+  it('switches Auto Order on for delivered items with the chosen minimum and the ordered quantity', async () => {
+    const { service, prisma } = build();
+    prisma.shopOrder.findUnique.mockResolvedValue({
+      storeId: 'store-1',
+      autoOrderMinStockLevel: 5,
+      items: [
+        { productId: 'p1', variantId: 'v1', quantity: 20 },
+        { productId: 'p2', variantId: null, quantity: 3 },
+        { productId: null, variantId: null, quantity: 1 },
+      ],
+    });
+    prisma.packagingMaterial.updateMany.mockResolvedValue({ count: 1 });
+
+    await service['armAutoOrderFromDelivery']('o1');
+
+    const calls = prisma.packagingMaterial.updateMany.mock.calls as {
+      where: unknown;
+      data: Record<string, unknown>;
+    }[][];
+    expect(calls).toHaveLength(2);
+    expect(calls[0][0].where).toEqual({
+      storeId: 'store-1',
+      zomaalShopVariantId: 'v1',
+      isActive: true,
+    });
+    expect(calls[0][0].data).toMatchObject({
+      minimumLevel: 5,
+      autoOrderEnabled: true,
+      autoOrderQuantity: 20,
+    });
+    expect(calls[1][0].where).toMatchObject({ zomaalShopVariantId: 'p2' });
+    expect(calls[1][0].data).toMatchObject({ autoOrderQuantity: 3 });
+  });
+
+  it('does nothing when Auto Order was not requested', async () => {
+    const { service, prisma } = build();
+    prisma.shopOrder.findUnique.mockResolvedValue({
+      storeId: 'store-1',
+      autoOrderMinStockLevel: null,
+      items: [{ productId: 'p1', variantId: null, quantity: 1 }],
+    });
+
+    await service['armAutoOrderFromDelivery']('o1');
+
+    expect(prisma.packagingMaterial.updateMany).not.toHaveBeenCalled();
   });
 });

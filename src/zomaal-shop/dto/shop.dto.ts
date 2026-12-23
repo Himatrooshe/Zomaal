@@ -14,8 +14,15 @@ import {
   Min,
   MinLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import { MAX_LINE_QUANTITY } from '../cart.service';
+
+function queryBoolean(value: unknown): unknown {
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return value;
+}
 
 // ---- Catalog ----
 
@@ -26,12 +33,22 @@ export class ListShopProductsDto {
   categoryId?: string;
 
   @ApiPropertyOptional({
-    description: 'Case-insensitive match on product name.',
+    description:
+      'Search screen text. Split into words; every word must match the product name, description, SKU, an option SKU or the category name (case-insensitive).',
   })
   @IsOptional()
   @IsString()
   @MaxLength(100)
   search?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'true = only products that can be bought now (stock > 0, or any active option in stock). false or omitted = all.',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => queryBoolean(value))
+  @IsBoolean()
+  inStock?: boolean;
 
   @ApiPropertyOptional({
     enum: ['newest', 'price_asc', 'price_desc', 'name'],
@@ -184,6 +201,29 @@ export class CheckoutPreviewDto {
   addressId?: string;
 }
 
+/** My Cart "Auto Order" card, sent with the order. */
+export class ShopOrderAutoOrderDto {
+  @ApiProperty({
+    description:
+      'Auto Order switch from My Cart. true = when this order is delivered, its items become Shop packaging with Auto Order on.',
+  })
+  @IsBoolean()
+  enabled: boolean;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: 1_000_000,
+    example: 0,
+    description:
+      'Min Stock Level. When the packaging stock is at or below it, Zomaal reorders the same quantity as this order. Required when enabled.',
+  })
+  @ValidateIf((o: ShopOrderAutoOrderDto) => o.enabled === true)
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000)
+  minStockLevel?: number;
+}
+
 export class PlaceShopOrderDto {
   @ApiProperty({ format: 'uuid' })
   @IsUUID()
@@ -207,11 +247,25 @@ export class PlaceShopOrderDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  @ApiPropertyOptional({
+    type: ShopOrderAutoOrderDto,
+    description:
+      'My Cart Auto Order card. Needs products.add and products.edit as well as shop.purchase. Applied when the order is delivered, so it never orders twice while this order is on its way.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ShopOrderAutoOrderDto)
+  autoOrder?: ShopOrderAutoOrderDto;
 }
 
-/** Figma My Orders tabs. PROCESSING = PENDING + CONFIRMED. */
+/**
+ * Figma My Orders filters: All / Pending / Processing / Shipped / Delivered /
+ * Cancelled. PENDING = waiting for Zomaal; PROCESSING = confirmed.
+ */
 export const SHOP_ORDER_LIST_TABS = [
   'ALL',
+  'PENDING',
   'PROCESSING',
   'SHIPPED',
   'DELIVERED',
@@ -223,7 +277,7 @@ export class ListShopOrdersDto {
   @ApiPropertyOptional({
     enum: SHOP_ORDER_LIST_TABS,
     description:
-      'Figma My Orders tabs. Prefer this over status. PROCESSING covers PENDING and CONFIRMED.',
+      'Figma My Orders filters. Prefer this over status. PENDING = PENDING; PROCESSING = CONFIRMED (since the Pending filter was added, it no longer includes PENDING). Counts: GET /shop/orders/counts.',
   })
   @IsOptional()
   @IsIn([...SHOP_ORDER_LIST_TABS])
@@ -238,7 +292,8 @@ export class ListShopOrdersDto {
   status?: ShopOrderStatus;
 
   @ApiPropertyOptional({
-    description: 'Case-insensitive match on item product name (Figma search).',
+    description:
+      'Case-insensitive match on item product name. The My Orders search bar was removed; kept for older app builds.',
   })
   @IsOptional()
   @IsString()

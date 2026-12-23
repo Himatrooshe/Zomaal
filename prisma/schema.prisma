@@ -375,17 +375,21 @@ model ShopOrder {
   shipDistrict String?
   shipAddress  String
 
-  note           String?
-  trackingNumber String?
-  adminNote      String?
-  confirmedAt    DateTime?
-  shippedAt      DateTime?
-  deliveredAt    DateTime?
-  cancelledAt    DateTime?
-  cancelledBy    ShopOrderCancelledBy?
-  cancelReason   String?
-  createdAt      DateTime              @default(now())
-  updatedAt      DateTime              @updatedAt
+  note                   String?
+  trackingNumber         String?
+  adminNote              String?
+  confirmedAt            DateTime?
+  shippedAt              DateTime?
+  deliveredAt            DateTime?
+  cancelledAt            DateTime?
+  cancelledBy            ShopOrderCancelledBy?
+  cancelReason           String?
+  // My Cart "Auto Order": minimum packaging level chosen at checkout. When
+  // the order is delivered, its items' packaging gets Auto Order switched on
+  // with this minimum and the ordered quantity. Null = not requested.
+  autoOrderMinStockLevel Int?
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
 
   store     Store               @relation(fields: [storeId], references: [id], onDelete: Cascade)
   promo     ShopPromoCode?      @relation(fields: [promoCodeId], references: [id], onDelete: SetNull)

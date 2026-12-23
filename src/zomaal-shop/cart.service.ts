@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, ShopProductStatus } from '@prisma/client';
+import { Prisma, ShopOrderStatus, ShopProductStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { lockShopStore } from './shop-lock.util';
 import { ShopSettingsService } from './shop-settings.service';
@@ -38,6 +38,22 @@ export type CartLineProblem =
   | 'VARIANT_REQUIRED' // product gained variants after it was added
   | 'OUT_OF_STOCK'
   | 'INSUFFICIENT_STOCK';
+
+/** Order again: what happened to one line of the old order. */
+export type ReorderLineStatus =
+  | 'ADDED' // full quantity added at today's price
+  | 'REDUCED' // only part of it is in stock; that part was added
+  | 'UNAVAILABLE' // product or option removed or no longer on sale
+  | 'OPTIONS_CHANGED' // product now needs a size/color choice
+  | 'OUT_OF_STOCK';
+
+const REORDER_MESSAGES: Record<Exclude<ReorderLineStatus, 'ADDED'>, string> = {
+  REDUCED: 'Only part of the quantity is in stock; that part was added.',
+  UNAVAILABLE: 'No longer available in the Zomaal Shop.',
+  OPTIONS_CHANGED:
+    'This product now has options. Open it and choose size or color.',
+  OUT_OF_STOCK: 'Out of stock right now.',
+};
 
 export interface EvaluatedLine {
   row: CartRow;
@@ -141,6 +157,208 @@ export class CartService {
       total: pricing.total.toFixed(2),
       hasProblems: lines.some((l) => l.problem),
       canCheckout: rows.length > 0 && lines.every((l) => !l.problem),
+      autoOrder: await this.autoOrderState(storeId, rows),
+    };
+  }
+
+  /**
+   * My Cart "Auto Order" card: current packaging Auto Order of the items in
+   * the cart. Turning it on is sent with POST /shop/orders and applied on
+   * delivery.
+   */
+  private async autoOrderState(storeId: string, rows: CartRow[]) {
+    const catalogIds = rows.map((r) => r.variantId ?? r.productId);
+    const materials = catalogIds.length
+      ? await this.prisma.packagingMaterial.findMany({
+          where: {
+            storeId,
+            isActive: true,
+            zomaalShopVariantId: { in: catalogIds },
+          },
+          select: {
+            id: true,
+            zomaalShopVariantId: true,
+            minimumLevel: true,
+            autoOrderEnabled: true,
+            autoOrderQuantity: true,
+          },
+        })
+      : [];
+    const byCatalog = new Map(materials.map((m) => [m.zomaalShopVariantId, m]));
+    const items = rows.map((r) => {
+      const m = byCatalog.get(r.variantId ?? r.productId);
+      return {
+        cartItemId: r.id,
+        packagingMaterialId: m?.id ?? null,
+        enabled: m?.autoOrderEnabled ?? false,
+        minimumLevel: m?.minimumLevel ?? null,
+        quantity: m?.autoOrderEnabled ? m.autoOrderQuantity : null,
+      };
+    });
+    const levels = new Set(items.map((i) => i.minimumLevel));
+    const enabled = items.length > 0 && items.every((i) => i.enabled);
+    return {
+      enabled,
+      minStockLevel:
+        enabled && levels.size === 1 ? ([...levels][0] ?? null) : null,
+      items,
+    };
+  }
+
+  /**
+   * Order again: puts the old order's items back in the cart at today's
+   * prices and stock, merged with what is already there. Lines that can't be
+   * bought are skipped (or reduced to what's in stock) and reported.
+   */
+  async addFromOrder(storeId: string, orderId: string) {
+    const results = await this.prisma.$transaction(async (tx) => {
+      await lockShopStore(tx, storeId);
+      const order = await tx.shopOrder.findFirst({
+        where: { id: orderId, storeId },
+        include: { items: { orderBy: { productName: 'asc' } } },
+      });
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.status === ShopOrderStatus.PENDING)
+        throw new ConflictException(
+          'This order is still pending. Cancel it or wait until it is confirmed to order again.',
+        );
+
+      const productIds = [
+        ...new Set(
+          order.items
+            .map((i) => i.productId)
+            .filter((id): id is string => !!id),
+        ),
+      ];
+      const products = await tx.shopProduct.findMany({
+        where: { id: { in: productIds } },
+        include: {
+          category: { select: { isActive: true } },
+          variants: { where: { isActive: true } },
+        },
+      });
+      const byId = new Map(products.map((p) => [p.id, p]));
+      const cartRows = await tx.shopCartItem.findMany({ where: { storeId } });
+      const key = (productId: string, variantId: string | null) =>
+        `${productId}:${variantId ?? ''}`;
+      const inCart = new Map<string, number>();
+      for (const r of cartRows) {
+        const k = key(r.productId, r.variantId);
+        inCart.set(k, (inCart.get(k) ?? 0) + r.quantity);
+      }
+
+      const out: {
+        orderItemId: string;
+        productId: string | null;
+        variantId: string | null;
+        productName: string;
+        variantLabel: string | null;
+        requestedQuantity: number;
+        addedQuantity: number;
+        status: ReorderLineStatus;
+        message: string | null;
+        previousUnitPrice: string;
+        currentUnitPrice: string | null;
+        priceChanged: boolean;
+      }[] = [];
+
+      for (const item of order.items) {
+        const base = {
+          orderItemId: item.id,
+          productId: item.productId,
+          variantId: item.variantId,
+          productName: item.productName,
+          variantLabel: item.variantLabel,
+          requestedQuantity: item.quantity,
+          previousUnitPrice: item.unitPrice.toFixed(2),
+        };
+        const skip = (status: Exclude<ReorderLineStatus, 'ADDED'>) =>
+          out.push({
+            ...base,
+            addedQuantity: 0,
+            status,
+            message: REORDER_MESSAGES[status],
+            currentUnitPrice: null,
+            priceChanged: false,
+          });
+
+        const product = item.productId ? byId.get(item.productId) : undefined;
+        if (
+          !product ||
+          product.status !== ShopProductStatus.ACTIVE ||
+          !product.category.isActive
+        ) {
+          skip('UNAVAILABLE');
+          continue;
+        }
+        const variant = item.variantId
+          ? product.variants.find((v) => v.id === item.variantId)
+          : null;
+        if (item.variantId && !variant) {
+          skip('UNAVAILABLE');
+          continue;
+        }
+        if (!item.variantId && product.variants.length > 0) {
+          skip('OPTIONS_CHANGED');
+          continue;
+        }
+
+        const k = key(product.id, variant?.id ?? null);
+        const already = inCart.get(k) ?? 0;
+        const stock = variant ? variant.stock : product.stock;
+        const room = Math.min(stock, MAX_LINE_QUANTITY) - already;
+        const addQty = Math.min(item.quantity, Math.max(0, room));
+        if (addQty <= 0) {
+          skip('OUT_OF_STOCK');
+          continue;
+        }
+
+        const existing = cartRows.find(
+          (r) =>
+            r.productId === product.id && r.variantId === (variant?.id ?? null),
+        );
+        if (existing) {
+          await tx.shopCartItem.update({
+            where: { id: existing.id },
+            data: { quantity: { increment: addQty } },
+          });
+        } else {
+          const created = await tx.shopCartItem.create({
+            data: {
+              storeId,
+              productId: product.id,
+              variantId: variant?.id ?? null,
+              quantity: addQty,
+            },
+          });
+          cartRows.push(created);
+        }
+        inCart.set(k, already + addQty);
+
+        const current = effectivePrice(product, variant).price;
+        const reduced = addQty < item.quantity;
+        out.push({
+          ...base,
+          addedQuantity: addQty,
+          status: reduced ? 'REDUCED' : 'ADDED',
+          message: reduced
+            ? `Only ${addQty} of ${item.quantity} could be added; the rest is out of stock.`
+            : null,
+          currentUnitPrice: current.toFixed(2),
+          priceChanged: !current.equals(item.unitPrice),
+        });
+      }
+      return out;
+    });
+
+    const added = results.filter((r) => r.addedQuantity > 0).length;
+    return {
+      orderId,
+      addedLineCount: added,
+      unavailableLineCount: results.filter((r) => r.addedQuantity === 0).length,
+      allAdded: results.every((r) => r.status === 'ADDED'),
+      items: results,
+      cart: await this.get(storeId),
     };
   }
 
