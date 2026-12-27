@@ -1,5 +1,4 @@
 {
-	email {$ACME_EMAIL}
 	servers {
 		# Cloudflare's published ranges: https://www.cloudflare.com/ips/
 		# Only these may tell us the visitor's address.

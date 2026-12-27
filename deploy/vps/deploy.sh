@@ -11,9 +11,15 @@ exec 9>.deploy.lock
 flock -w 600 9 || { echo "Another deploy is running" >&2; exit 1; }
 
 compose() { docker compose -f docker-compose.prod.yml "$@"; }
-current=$(sed -n 's/^IMAGE_TAG=//p' .env)
-image=$(sed -n 's/^API_IMAGE=//p' .env)
+value() { sed -n "s/^$1=//p" .env; }
+current=$(value IMAGE_TAG)
+image=$(value API_IMAGE)
 [ -n "$current" ] && [ -n "$image" ] || { echo "IMAGE_TAG and API_IMAGE must be in .env" >&2; exit 1; }
+storages=0
+for name in WALG_GS_PREFIX WALG_S3_PREFIX; do
+  if [ -n "$(value "$name")" ]; then storages=$((storages + 1)); fi
+done
+[ "$storages" = 1 ] || { echo "Set exactly one of WALG_GS_PREFIX and WALG_S3_PREFIX in .env" >&2; exit 1; }
 mkdir -p secrets
 
 start_api() {
@@ -35,6 +41,14 @@ tag=${1:-}
 [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "Usage: $0 <tag> | --rollback" >&2; exit 1; }
 
 export IMAGE_TAG=$tag
+registry=${image%%/*}
+if [[ "$registry" == *-docker.pkg.dev ]]; then
+  # Google Artifact Registry: sign in with this server's own identity.
+  curl -fsS -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token |
+    sed -E 's/.*"access_token" *: *"([^"]+)".*/\1/' |
+    docker login -u oauth2accesstoken --password-stdin "https://$registry" >/dev/null 2>&1
+fi
 compose pull api
 compose build postgres cron
 compose up -d --wait --wait-timeout 180 postgres redis

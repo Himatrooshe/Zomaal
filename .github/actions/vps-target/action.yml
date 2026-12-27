@@ -1,0 +1,48 @@
+name: VPS target
+description: Splits the VPS_INSTANCE variable and derives the names that follow from it
+inputs:
+  instance:
+    description: projects/PROJECT/zones/ZONE/instances/NAME
+    required: true
+outputs:
+  project:
+    { description: Project ID, value: '${{ steps.split.outputs.project }}' }
+  zone: { description: Zone, value: '${{ steps.split.outputs.zone }}' }
+  name: { description: Server name, value: '${{ steps.split.outputs.name }}' }
+  registry:
+    {
+      description: Artifact Registry host,
+      value: '${{ steps.split.outputs.registry }}',
+    }
+  image:
+    {
+      description: Image without tag,
+      value: '${{ steps.split.outputs.image }}',
+    }
+  service_account:
+    {
+      description: Deploy service account,
+      value: '${{ steps.split.outputs.service_account }}',
+    }
+runs:
+  using: composite
+  steps:
+    - id: split
+      shell: bash
+      env:
+        INSTANCE: ${{ inputs.instance }}
+      run: |
+        if [[ ! "$INSTANCE" =~ ^projects/([a-z0-9-]+)/zones/([a-z0-9-]+)/instances/([a-z0-9-]+)$ ]]; then
+          echo "::error::VPS_INSTANCE must look like projects/PROJECT/zones/ZONE/instances/NAME"
+          exit 1
+        fi
+        project="${BASH_REMATCH[1]}"; zone="${BASH_REMATCH[2]}"
+        registry="${zone%-*}-docker.pkg.dev"
+        {
+          echo "project=$project"
+          echo "zone=$zone"
+          echo "name=${BASH_REMATCH[3]}"
+          echo "registry=$registry"
+          echo "image=$registry/$project/zomaal-backend/api"
+          echo "service_account=github-deployer@$project.iam.gserviceaccount.com"
+        } >> "$GITHUB_OUTPUT"

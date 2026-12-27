@@ -1,5 +1,5 @@
 #!/bin/bash
-# Restores the production database from Backblaze B2.
+# Restores the production database from the backup storage.
 #   ./backup/restore.sh                               newest state
 #   ./backup/restore.sh '2026-01-31 14:05:00 UTC'     that moment
 #

@@ -6,8 +6,8 @@ traffic from outside.
 | Service    | Purpose                                                       |
 | ---------- | ------------------------------------------------------------- |
 | `caddy`    | HTTPS and reverse proxy. Answers 404 for `/internal/*`        |
-| `api`      | The Zomaal image from GHCR                                    |
-| `postgres` | PostgreSQL 16. Sends every WAL file to Backblaze B2           |
+| `api`      | The Zomaal image                                              |
+| `postgres` | PostgreSQL 16. Sends every WAL file to the backup bucket      |
 | `redis`    | Rate limits and login state                                   |
 | `cron`     | Calls the scheduler endpoints ([schedule](cron/crontab), UTC) |
 | `backup`   | Nightly backup at 01:30 UTC ([script](backup/nightly.sh))     |
@@ -19,7 +19,40 @@ On the server, work as `deploy` in `/opt/zomaal`. The commands below use:
 alias dc='docker compose -f docker-compose.prod.yml'
 ```
 
-## First-time setup
+## On Google Cloud (the current server)
+
+SSH is closed to the internet. Sign in through Google, then become `deploy`:
+
+```bash
+gcloud compute ssh SERVER --project PROJECT --zone ZONE --tunnel-through-iap
+sudo -iu deploy
+cd /opt/zomaal
+```
+
+What differs from the general setup below:
+
+- **Setup:** `sudo GOOGLE_LOGIN=1 ./server-setup.sh`. The provider's firewall allows
+  80 and 443 from everywhere, and 22 only from Google's proxy.
+- **No key files:** the server's service account reads images from Artifact Registry
+  and reads and writes the two private buckets, one for media and one for backups. Set
+  `WALG_GS_PREFIX`; leave `GOOGLE_APPLICATION_CREDENTIALS` and all `B2_*` values empty.
+- **Address:** without a domain, `API_DOMAIN` is the server's IP with dashes plus
+  `.sslip.io`, a free public DNS service. Move to your own domain before real
+  merchants use it: change `API_DOMAIN` and the provider addresses below.
+- **Provider keys:** run `deploy/vps/send-provider-keys.sh` on your own computer.
+- **GitHub:** no keys either. GitHub proves its identity to Google, which accepts only
+  this repository's `main` branch.
+
+| Kind     | Name                    | Value                                                                                 |
+| -------- | ----------------------- | ------------------------------------------------------------------------------------- |
+| Secret   | `API_DOMAIN`            | Host name, without `https://`. A secret keeps it out of the public logs               |
+| Variable | `VPS_IDENTITY_PROVIDER` | `projects/NUMBER/locations/global/workloadIdentityPools/github/providers/github`      |
+| Variable | `VPS_INSTANCE`          | `projects/PROJECT/zones/ZONE/instances/SERVER`. Add this last: it turns deployment on |
+
+## First-time setup on another provider
+
+The GitHub workflow supports Google Cloud only. Elsewhere, build and push the image
+yourself and run `./deploy.sh <commit>`.
 
 ### 1. Server
 
@@ -88,29 +121,7 @@ Then set `GOOGLE_APPLICATION_CREDENTIALS=/run/zomaal-secrets/google.json`.
    `sudo CLOUDFLARE_ONLY=1 ./server-setup.sh`. Run it again without the variable
    to undo. A plain ufw rule would not work, because Docker bypasses ufw.
 
-### 6. GitHub
-
-`deploy-vps.yml` must be on `main` before GitHub can run it. It does nothing until
-`VPS_HOST` exists as a **variable**.
-
-| Kind     | Name                  | Value                                                               |
-| -------- | --------------------- | ------------------------------------------------------------------- |
-| Variable | `VPS_HOST`            | `on`. Add this last: it turns deployment on                         |
-| Secret   | `VPS_HOST`            | Server IP                                                           |
-| Variable | `API_DOMAIN`          | Host name, without `https://`                                       |
-| Secret   | `VPS_USER`            | `deploy`                                                            |
-| Secret   | `VPS_SSH_KEY`         | Private key made only for this workflow                             |
-| Secret   | `VPS_SSH_KNOWN_HOSTS` | Output of `ssh-keyscan SERVER`, compared with the server's own keys |
-
-The repository is public, and so are its workflow logs. Keep the IP out of them: set
-the variable `VPS_HOST` to `on` and put the IP in a **secret** also named `VPS_HOST`.
-
-Make the key with `ssh-keygen -t ed25519 -N '' -f zomaal-deploy` and add
-`zomaal-deploy.pub` to `/home/deploy/.ssh/authorized_keys`.
-
-Then run **Actions > Deploy VPS > Run workflow**.
-
-### 7. Cron jobs
+### 6. Cron jobs
 
 Every job is off until its `*_SCHEDULER_ENABLED` is `true` and its
 `*_SCHEDULER_SECRET` has at least 32 characters. Enable one at a time:
@@ -123,7 +134,7 @@ dc logs cron --since 10m
 
 `accounts` permanently deletes accounts whose 30-day grace period has ended.
 
-### 8. Prove the backup
+### 7. Prove the backup
 
 ```bash
 dc exec backup /backup/nightly.sh
@@ -168,7 +179,7 @@ Product photos and receipts live in Google Cloud Storage and are not included.
 PostgreSQL closes a WAL file at least every 60 seconds while there is activity, so
 losing the server costs about a minute of data.
 
-If uploads to B2 keep failing, WAL collects on the server's disk until it is full.
+If uploads keep failing, WAL collects on the server's disk until it is full.
 The nightly job reports this, so set `BACKUP_PING_URL` to a monitor that alerts when
 a run is missed. Run `./backup/restore-test.sh` every month.
 
@@ -203,18 +214,18 @@ dc exec -T backup sh -c 'wal-g st get shop-images/NAME.tar.zst /tmp/i.tar && cat
 
 1. New Ubuntu 24.04 server: `server-setup.sh`.
 2. Copy the files as in setup step 4, but do not create a new `.env`.
-3. Download the newest `config/*.tar.age` from the B2 website and open it on your
+3. Download the newest `config/*.tar.age` from the backup bucket and open it on your
    computer: `age -d -i zomaal-backup.key FILE | tar -x`. Copy `.env` and `secrets/`
    to `/opt/zomaal`, then `chmod 600 .env`.
 4. In `.env`, set `IMAGE_TAG=none` and `POSTGRES_VOLUME=zomaal_prod_postgres_data`.
    If the old server may be compromised, also create a new B2 key.
 5. **Before starting anything else:** `./backup/restore.sh`. If the stack was started
    first, its empty database cannot overwrite the backups, but its archiving fails.
-6. Update the secrets `VPS_HOST` and `VPS_SSH_KNOWN_HOSTS` in GitHub, add the deploy key to the
-   server, and run the workflow. Its public health check fails until step 8.
+6. Deploy: `./deploy.sh <commit>`. On Google Cloud, update `VPS_INSTANCE` in GitHub if
+   the server has a new name.
 7. Restore the shop images as above.
-8. Point the Cloudflare `A` record at the new IP. While it is proxied this takes
-   effect within minutes.
+8. Move the fixed IP to the new server, or point the DNS record at the new IP. An
+   `sslip.io` address changes with the IP.
 9. Run `/backup/nightly.sh`.
 
 ## Resize to 8 vCPU / 16 GB
@@ -242,15 +253,15 @@ want to go back.
 
 Change it in `.env`, then `dc up -d`, which restarts what uses it.
 
-| Secret                                 | Note                                                                                 |
-| -------------------------------------- | ------------------------------------------------------------------------------------ |
-| `JWT_SECRET`, `SUPER_ADMIN_JWT_SECRET` | Signs everyone out                                                                   |
-| `POSTGRES_PASSWORD`                    | First `dc exec -u postgres postgres psql -U zomaal`, then `\password`                |
-| `REDIS_PASSWORD`, `*_SCHEDULER_SECRET` | Nothing else to do                                                                   |
-| `*_ENCRYPTION_KEY`                     | **Do not change.** Saved courier and store connections become unreadable             |
-| `WALG_LIBSODIUM_KEY`                   | Older backups still need the old key. Use a new `WALG_S3_PREFIX` and back up at once |
-| `BACKUP_AGE_RECIPIENT`                 | Keep the old private key for older copies                                            |
-| Provider secrets                       | Change them in the provider's console at the same time                               |
+| Secret                                 | Note                                                                                |
+| -------------------------------------- | ----------------------------------------------------------------------------------- |
+| `JWT_SECRET`, `SUPER_ADMIN_JWT_SECRET` | Signs everyone out                                                                  |
+| `POSTGRES_PASSWORD`                    | First `dc exec -u postgres postgres psql -U zomaal`, then `\password`               |
+| `REDIS_PASSWORD`, `*_SCHEDULER_SECRET` | Nothing else to do                                                                  |
+| `*_ENCRYPTION_KEY`                     | **Do not change.** Saved courier and store connections become unreadable            |
+| `WALG_LIBSODIUM_KEY`                   | Older backups still need the old key. Use a new `WALG_*_PREFIX` and back up at once |
+| `BACKUP_AGE_RECIPIENT`                 | Keep the old private key for older copies                                           |
+| Provider secrets                       | Change them in the provider's console at the same time                              |
 
 ## Addresses to register with providers
 

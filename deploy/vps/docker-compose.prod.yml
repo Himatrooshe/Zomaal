@@ -14,11 +14,14 @@ x-defaults: &defaults
       max-file: '5'
 
 x-walg: &walg
-  WALG_S3_PREFIX: ${WALG_S3_PREFIX:?set WALG_S3_PREFIX in .env}
-  AWS_ENDPOINT: ${B2_ENDPOINT:?set B2_ENDPOINT in .env}
-  AWS_REGION: ${B2_REGION:?set B2_REGION in .env}
-  AWS_ACCESS_KEY_ID: ${B2_KEY_ID:?set B2_KEY_ID in .env}
-  AWS_SECRET_ACCESS_KEY: ${B2_APPLICATION_KEY:?set B2_APPLICATION_KEY in .env}
+  # Set one of the two: Google Cloud Storage, or S3 (Backblaze B2). deploy.sh
+  # checks this. On a Google server no key is needed for the first.
+  WALG_GS_PREFIX: ${WALG_GS_PREFIX:-}
+  WALG_S3_PREFIX: ${WALG_S3_PREFIX:-}
+  AWS_ENDPOINT: ${B2_ENDPOINT:-}
+  AWS_REGION: ${B2_REGION:-}
+  AWS_ACCESS_KEY_ID: ${B2_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${B2_APPLICATION_KEY:-}
   AWS_S3_FORCE_PATH_STYLE: 'true'
   AWS_REQUEST_CHECKSUM_CALCULATION: ${B2_REQUEST_CHECKSUM:-WHEN_REQUIRED}
   AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
@@ -43,7 +46,6 @@ services:
       - '0.0.0.0:443:443'
     environment:
       API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env}
-      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
     volumes:
       - ./caddy:/etc/caddy:ro
       - caddy_data:/data
@@ -161,7 +163,7 @@ services:
       PACKAGING_AUTO_ORDER_SCHEDULER_SECRET: ${PACKAGING_AUTO_ORDER_SCHEDULER_SECRET:-}
     mem_limit: 64m
 
-  # Nightly backups to Backblaze B2. Continuous WAL archiving runs in postgres.
+  # Nightly backups to the storage bucket. Continuous WAL archiving runs in postgres.
   backup:
     <<: *defaults
     image: zomaal-postgres:local

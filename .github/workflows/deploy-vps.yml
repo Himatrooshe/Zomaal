@@ -1,7 +1,7 @@
 name: Deploy VPS
 
 # Separate from the Cloud Run deployment in ci-cd.yml. Does nothing until the
-# repository variable VPS_HOST exists. Setup: deploy/vps/RUNBOOK.md.
+# repository variable VPS_INSTANCE exists. Setup: deploy/vps/RUNBOOK.md.
 on:
   workflow_run:
     workflows: ['CI and production deployment']
@@ -24,7 +24,7 @@ jobs:
     name: Check that the tests passed
     # Only for commits on this repository's main branch.
     if: >-
-      vars.VPS_HOST != '' &&
+      vars.VPS_INSTANCE != '' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.event != 'pull_request' &&
       github.event.workflow_run.head_branch == 'main' &&
@@ -60,35 +60,39 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      packages: write
-    outputs:
-      image: ${{ steps.name.outputs.image }}
+      id-token: write
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ env.COMMIT }}
 
-      - id: name
-        name: Image name in lower case, as GHCR requires
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/zomaal-backend" >> "$GITHUB_OUTPUT"
+      - id: target
+        uses: ./.github/actions/vps-target
+        with:
+          instance: ${{ vars.VPS_INSTANCE }}
+
+      - id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.VPS_IDENTITY_PROVIDER }}
+          service_account: ${{ steps.target.outputs.service_account }}
+          token_format: access_token
 
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: ${{ steps.target.outputs.registry }}
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
 
       - uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
           push: true
-          tags: |
-            ${{ steps.name.outputs.image }}:${{ env.COMMIT }}
-            ${{ steps.name.outputs.image }}:latest
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          provenance: false
+          tags: ${{ steps.target.outputs.image }}:${{ env.COMMIT }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -100,58 +104,54 @@ jobs:
     environment: vps-production
     permissions:
       contents: read
-      packages: read
+      id-token: write
     env:
-      HOST: ${{ secrets.VPS_HOST || vars.VPS_HOST }}
-      SSH_USER: ${{ secrets.VPS_USER }}
-      API_DOMAIN: ${{ vars.API_DOMAIN }}
+      API_DOMAIN: ${{ secrets.API_DOMAIN || vars.API_DOMAIN }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ env.COMMIT }}
 
-      - name: Prepare SSH
+      - id: target
+        uses: ./.github/actions/vps-target
+        with:
+          instance: ${{ vars.VPS_INSTANCE }}
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.VPS_IDENTITY_PROVIDER }}
+          service_account: ${{ steps.target.outputs.service_account }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Prepare the connection
+        # Through Google's identity-aware proxy; the server's SSH port is closed
+        # to the internet.
         env:
-          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+          PROJECT: ${{ steps.target.outputs.project }}
+          ZONE: ${{ steps.target.outputs.zone }}
+          NAME: ${{ steps.target.outputs.name }}
         run: |
-          for name in HOST SSH_USER API_DOMAIN SSH_KEY KNOWN_HOSTS; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Missing value for ${name}. See deploy/vps/RUNBOOK.md."
-              exit 1
-            fi
-          done
-          install -d -m 700 ~/.ssh
-          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key)
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<CONFIG
-          Host server
-            HostName ${HOST}
-            User ${SSH_USER}
-            IdentityFile ~/.ssh/deploy_key
-            IdentitiesOnly yes
-            StrictHostKeyChecking yes
-            ServerAliveInterval 30
-          CONFIG
+          cat > "$RUNNER_TEMP/server" <<SCRIPT
+          #!/bin/bash
+          exec gcloud compute ssh '$NAME' --project '$PROJECT' --zone '$ZONE' \
+            --tunnel-through-iap --quiet --ssh-key-expire-after 1h --command "\$1"
+          SCRIPT
+          chmod +x "$RUNNER_TEMP/server"
+          "$RUNNER_TEMP/server" 'echo connected'
 
       - name: Copy the deployment files
         # .env and secrets/ exist only on the server and are never touched.
         run: |
           tar -C deploy/vps --exclude=.env --exclude=secrets -cz . |
-            ssh server 'tar -C /opt/zomaal --no-same-owner --no-overwrite-dir -xz'
+            "$RUNNER_TEMP/server" 'sudo -u deploy tar -C /opt/zomaal --no-same-owner --no-overwrite-dir -xz'
 
       - name: Pull, migrate once and restart
         id: release
-        env:
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REGISTRY_USER: ${{ github.actor }}
         run: |
-          # This token expires when the job ends.
-          printf '%s' "$REGISTRY_TOKEN" |
-            ssh server "docker login ghcr.io -u '$REGISTRY_USER' --password-stdin"
-          before="$(ssh server "sed -n 's/^IMAGE_TAG=//p' /opt/zomaal/.env")"
+          before="$("$RUNNER_TEMP/server" "sudo sed -n 's/^IMAGE_TAG=//p' /opt/zomaal/.env" | tr -d '\r')"
           echo "before=$before" >> "$GITHUB_OUTPUT"
-          ssh server "/opt/zomaal/deploy.sh '$COMMIT'"
+          "$RUNNER_TEMP/server" "sudo -iu deploy /opt/zomaal/deploy.sh '$COMMIT'"
 
       - name: Check the public address
         id: check
@@ -176,10 +176,4 @@ jobs:
             echo "There is no earlier version to go back to."
             exit 0
           fi
-          ssh server '/opt/zomaal/deploy.sh --rollback'
-
-      - name: Sign the server out of the registry
-        if: always()
-        run: |
-          ssh server 'docker logout ghcr.io' || true
-          rm -f ~/.ssh/deploy_key
+          "$RUNNER_TEMP/server" 'sudo -iu deploy /opt/zomaal/deploy.sh --rollback'

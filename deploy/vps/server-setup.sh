@@ -8,6 +8,8 @@
 #   CLOUDFLARE_ONLY=1   accept ports 80/443 only from Cloudflare. Turn this on
 #                       after the domain is proxied; running again with 0 undoes it.
 #   SWAP_GB=2           size of the swap file; 0 for none
+#   GOOGLE_LOGIN=1      for a Google Cloud server with OS Login: people and GitHub
+#                       sign in through Google, and deploy gets no SSH key
 #
 # KEEP YOUR ROOT SESSION OPEN until `ssh deploy@<server>` works in a second
 # terminal: this script turns off root and password logins.
@@ -15,6 +17,7 @@ set -euo pipefail
 
 CLOUDFLARE_ONLY=${CLOUDFLARE_ONLY:-0}
 SWAP_GB=${SWAP_GB:-2}
+GOOGLE_LOGIN=${GOOGLE_LOGIN:-0}
 APP_DIR=/opt/zomaal
 export DEBIAN_FRONTEND=noninteractive
 
@@ -29,26 +32,28 @@ apt-get install -yq ca-certificates curl fail2ban iptables openssh-server python
 
 say "User deploy"
 id deploy >/dev/null 2>&1 || adduser --disabled-password --gecos '' deploy
-install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
-keys=/home/deploy/.ssh/authorized_keys
-touch "$keys"
-add_key() { [ -z "$1" ] || grep -qxF -- "$1" "$keys" || echo "$1" >>"$keys"; }
-if [ -n "${SSH_PUBLIC_KEY:-}" ]; then
-  add_key "$SSH_PUBLIC_KEY"
-elif [ -f /root/.ssh/authorized_keys ]; then
-  while IFS= read -r line; do add_key "$line"; done < <(grep -E '^(ssh-|ecdsa-|sk-)' /root/.ssh/authorized_keys || true)
+if [ "$GOOGLE_LOGIN" != 1 ]; then
+  install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+  keys=/home/deploy/.ssh/authorized_keys
+  touch "$keys"
+  add_key() { [ -z "$1" ] || grep -qxF -- "$1" "$keys" || echo "$1" >>"$keys"; }
+  if [ -n "${SSH_PUBLIC_KEY:-}" ]; then
+    add_key "$SSH_PUBLIC_KEY"
+  elif [ -f /root/.ssh/authorized_keys ]; then
+    while IFS= read -r line; do add_key "$line"; done < <(grep -E '^(ssh-|ecdsa-|sk-)' /root/.ssh/authorized_keys || true)
+  fi
+  chown deploy:deploy "$keys"
+  chmod 600 "$keys"
+  ssh-keygen -lf "$keys" >/dev/null 2>&1 || {
+    echo "deploy has no valid SSH key. Set SSH_PUBLIC_KEY. SSH was not changed." >&2
+    exit 1
+  }
+  # Root logins are off, so deploy administers the server. Membership of the
+  # docker group already equals root, so a sudo password would add nothing.
+  echo 'deploy ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/90-deploy
+  chmod 440 /etc/sudoers.d/90-deploy
+  visudo -cq
 fi
-chown deploy:deploy "$keys"
-chmod 600 "$keys"
-ssh-keygen -lf "$keys" >/dev/null 2>&1 || {
-  echo "deploy has no valid SSH key. Set SSH_PUBLIC_KEY. SSH was not changed." >&2
-  exit 1
-}
-# Root logins are off, so deploy administers the server. Membership of the
-# docker group already equals root, so a sudo password would add nothing.
-echo 'deploy ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/90-deploy
-chmod 440 /etc/sudoers.d/90-deploy
-visudo -cq
 
 say "SSH: keys only, no root"
 # 00- sorts first, and sshd keeps the first value it reads.
@@ -57,8 +62,8 @@ PermitRootLogin no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
-AllowUsers deploy
 CONF
+[ "$GOOGLE_LOGIN" = 1 ] || echo 'AllowUsers deploy' >>/etc/ssh/sshd_config.d/00-zomaal.conf
 mkdir -p /run/sshd
 sshd -t
 systemctl reload-or-restart ssh
@@ -167,6 +172,7 @@ say "Done"
 docker --version
 docker compose version
 ufw status
+if [ "$GOOGLE_LOGIN" = 1 ]; then exit 0; fi
 echo
 echo "Now open a SECOND terminal and run: ssh deploy@<server>"
 echo "Close this root session only after that works."
