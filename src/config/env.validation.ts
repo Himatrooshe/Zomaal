@@ -1,3 +1,5 @@
+import { parseTrustProxy } from '../common/trust-proxy.util';
+
 const REQUIRED_ENV_KEYS = ['DATABASE_URL', 'JWT_SECRET'] as const;
 const SHOPIFY_CALLBACK_PATH = '/auth/shopify/callback';
 const YOUCAN_CALLBACK_PATH = '/auth/youcan/callback';
@@ -34,6 +36,15 @@ export function validateEnvironment(
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     errors.push('PORT must be a valid TCP port');
   }
+
+  try {
+    parseTrustProxy(config.TRUST_PROXY);
+  } catch (error) {
+    errors.push((error as Error).message);
+  }
+
+  if (!['', 'true', 'false'].includes(asString(config.RUN_MIGRATIONS_ON_START)))
+    errors.push('RUN_MIGRATIONS_ON_START must be true or false');
 
   const developmentOtpEnabled = config.DEV_OTP_ENABLED === 'true';
   const nodeEnv = typeof config.NODE_ENV === 'string' ? config.NODE_ENV : '';
@@ -99,9 +110,17 @@ export function validateEnvironment(
   if (shopImageStorage && !['gcs', 'local'].includes(shopImageStorage)) {
     errors.push('SHOP_IMAGE_STORAGE must be "gcs" or "local"');
   }
-  if (shopImageStorage === 'local' && nodeEnv === 'production') {
+  const shopImagePersistentDisk = asString(config.SHOP_IMAGE_PERSISTENT_DISK);
+  if (!['', 'true', 'false'].includes(shopImagePersistentDisk)) {
+    errors.push('SHOP_IMAGE_PERSISTENT_DISK must be true or false');
+  }
+  if (
+    shopImageStorage === 'local' &&
+    nodeEnv === 'production' &&
+    shopImagePersistentDisk !== 'true'
+  ) {
     errors.push(
-      'SHOP_IMAGE_STORAGE=local is not allowed in production — container disks are ephemeral, so uploaded images would be lost',
+      'SHOP_IMAGE_STORAGE=local is not allowed in production unless SHOP_IMAGE_PERSISTENT_DISK=true — container disks are ephemeral, so uploaded images would be lost',
     );
   }
 

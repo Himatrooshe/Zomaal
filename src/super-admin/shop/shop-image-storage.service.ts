@@ -22,7 +22,7 @@ export type ShopImageStorageDriver = 'gcs' | 'local';
 //           developer machine without cloud credentials or billing.
 //
 // SHOP_IMAGE_STORAGE overrides the default; env validation refuses `local`
-// in production.
+// in production unless SHOP_IMAGE_PERSISTENT_DISK=true (a server with a volume).
 @Injectable()
 export class ShopImageStorageService {
   private readonly logger = new Logger(ShopImageStorageService.name);

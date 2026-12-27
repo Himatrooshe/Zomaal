@@ -16,6 +16,7 @@ import type { NextFunction, Request, Response } from 'express';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import hbs = require('hbs');
 import { AppModule } from './app.module';
+import { parseTrustProxy } from './common/trust-proxy.util';
 import { GLOBAL_VALIDATION_PIPE_OPTIONS } from './common/validation-pipe.options';
 import { createOpenApiConfig } from './openapi.config';
 
@@ -31,6 +32,13 @@ async function bootstrap() {
   // hooks (e.g. closing Redis) instead of leaving sockets to be cut.
   app.enableShutdownHooks();
   const configService = app.get(ConfigService);
+
+  // Off unless TRUST_PROXY is set. Behind a reverse proxy this makes req.ip
+  // the real client address instead of the proxy's.
+  app.set(
+    'trust proxy',
+    parseTrustProxy(configService.get<string>('TRUST_PROXY')),
+  );
 
   // Zomaal Shop admin panel: plain server-rendered Handlebars views
   // (src/super-admin/views/**, GET routes in super-admin.views.controller.ts)

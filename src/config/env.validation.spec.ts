@@ -102,6 +102,48 @@ describe('validateEnvironment warehouse image storage', () => {
   });
 });
 
+describe('validateEnvironment server deployment', () => {
+  const base = {
+    DATABASE_URL: 'postgresql://postgres:password@localhost:5434/zomaal',
+    JWT_SECRET: 'a-secure-test-jwt-secret-with-32-characters',
+    SHIPPING_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 6).toString('base64'),
+    PRODUCT_IMAGE_BUCKET: 'zomaal-product-images-test',
+    NODE_ENV: 'production',
+  };
+
+  it('refuses local shop images in production by default', () => {
+    expect(() =>
+      validateEnvironment({ ...base, SHOP_IMAGE_STORAGE: 'local' }),
+    ).toThrow('SHOP_IMAGE_STORAGE=local is not allowed in production');
+  });
+
+  it('allows local shop images on a persistent disk', () => {
+    expect(() =>
+      validateEnvironment({
+        ...base,
+        SHOP_IMAGE_STORAGE: 'local',
+        SHOP_IMAGE_PERSISTENT_DISK: 'true',
+      }),
+    ).not.toThrow();
+  });
+
+  it('accepts a proxy count and refuses to trust every proxy', () => {
+    expect(() =>
+      validateEnvironment({ ...base, TRUST_PROXY: '1' }),
+    ).not.toThrow();
+    expect(() => validateEnvironment({ ...base, TRUST_PROXY: 'true' })).toThrow(
+      'TRUST_PROXY',
+    );
+  });
+
+  it.each(['RUN_MIGRATIONS_ON_START', 'SHOP_IMAGE_PERSISTENT_DISK'])(
+    'accepts only true or false for %s',
+    (key) => {
+      expect(() => validateEnvironment({ ...base, [key]: 'yes' })).toThrow(key);
+    },
+  );
+});
+
 describe('validateEnvironment demo login', () => {
   const base = {
     DATABASE_URL: 'postgresql://postgres:password@localhost:5434/zomaal',
