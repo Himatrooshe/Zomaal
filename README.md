@@ -66,7 +66,7 @@ npm run db:seed
 
 Then call `POST /auth/login` using `LOGGER_PHONE` and `LOGGER_PASSWORD`.
 
-To expose Swagger on the Cloud Run production deployment, configure
+To expose Swagger in production, configure
 `SWAGGER_ENABLED=true` and open `/docs`. Use Swagger's **Authorize** button with
 the access token; JSON request bodies automatically send
 `Content-Type: application/json`.
@@ -106,22 +106,10 @@ $ npm run test:cov
 
 ### Production integration configuration
 
-The Google Cloud project must contain these Secret Manager secrets, and the
-Cloud Run runtime service account must have `roles/secretmanager.secretAccessor`:
+Production runs on one server. See [the runbook](deploy/vps/RUNBOOK.md). Provider
+keys live in the server's `.env`; `deploy/vps/send-provider-keys.sh` copies them.
 
-- `zomaal-youcan-client-id`
-- `zomaal-youcan-client-secret`
-- `zomaal-youcan-token-encryption-key`
-- `zomaal-lightfunnels-client-id`
-- `zomaal-lightfunnels-client-secret`
-- `zomaal-lightfunnels-token-encryption-key`
-- `zomaal-twilio-account-sid`
-- `zomaal-twilio-auth-token`
-- `zomaal-twilio-service-sid`
-
-Encryption-key secrets must contain base64-encoded 32-byte keys. The deployment
-workflow enables YouCan and Lightfunnels only after this configuration exists,
-so a missing setting fails deployment instead of producing live `503` responses.
+Encryption keys must be base64-encoded 32-byte values.
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
 

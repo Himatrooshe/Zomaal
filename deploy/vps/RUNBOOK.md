@@ -146,8 +146,7 @@ If B2 rejects the uploads because of a missing checksum, set
 
 ## Deploy
 
-Every push to `main` whose "Test and build" job passes is deployed, whether or not
-the Cloud Run deploy in the same run works. By hand: **Run workflow** in GitHub, or,
+Every push to `main` whose "Test and build" job passes is deployed. By hand: **Run workflow** in GitHub, or,
 for an image the server can pull, `./deploy.sh <commit>`.
 
 Migrations run once, before the new version starts. Requests wait up to 30 seconds
@@ -267,9 +266,6 @@ Change it in `.env`, then `dc up -d`, which restarts what uses it.
 
 Nothing in `src/` contains a `run.app` address. These places do:
 
-- `.github/workflows/ci-cd.yml`: `PRIVACY_POLICY_URL`, `YOUCAN_REDIRECT_URI`,
-  `LIGHTFUNNELS_REDIRECT_URI`, `SNAPCHAT_ADS_REDIRECT_URI`. Cloud Run only; the VPS
-  reads the same names from `.env`.
 - `.env.example`: sample values for the Shopify, YouCan, Lightfunnels, TikTok and
   Snapchat addresses.
 - `shopify.app.toml` and `shopify.app.zomaal.toml`: `application_url` and the redirect
@@ -340,5 +336,4 @@ In the maintenance window:
 Going back is simple until the VPS accepts its first write: resume Cloud Run and its
 scheduler. After that, new data would have to be moved back.
 
-Keep Cloud SQL, stopped, for two weeks. Also stop the Cloud Run deploy job then, or
-every push to `main` keeps starting the old system.
+Keep Cloud SQL, stopped, for two weeks.

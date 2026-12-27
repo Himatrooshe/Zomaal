@@ -1,6 +1,6 @@
 name: Deploy VPS
 
-# Separate from the Cloud Run deployment in ci-cd.yml. Does nothing until the
+# Runs after the tests in ci-cd.yml pass on main. Does nothing until the
 # repository variable VPS_INSTANCE exists. Setup: deploy/vps/RUNBOOK.md.
 on:
   workflow_run:
@@ -36,8 +36,7 @@ jobs:
     outputs:
       passed: ${{ steps.result.outputs.passed }}
     steps:
-      # Looks at the test job alone: the same run also deploys to Cloud Run, and
-      # a failure there says nothing about this commit.
+      # Looks at the test job by name, so other jobs in that run do not matter.
       - id: result
         env:
           GH_TOKEN: ${{ github.token }}

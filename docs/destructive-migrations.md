@@ -1,11 +1,11 @@
 # Destructive migrations
 
-`docker-entrypoint.sh` runs `npx prisma migrate deploy` automatically
-against **real production** every time a new Cloud Run revision starts —
+`deploy/vps/deploy.sh` runs `npx prisma migrate deploy` automatically
+against **real production** on every deploy —
 there is no separate manual-apply step in the normal deploy path. A
 `DROP TABLE`/`DROP COLUMN`/`TRUNCATE`/`DELETE FROM` in a committed migration
-would run against prod the moment CI's `quality` job passes and `deploy`
-ships the new revision. The CI check in `.github/workflows/ci-cd.yml`
+would run against prod the moment CI's `quality` job passes and
+`deploy-vps.yml` ships the new version. The CI check in `.github/workflows/ci-cd.yml`
 ("Reject destructive production migrations") exists to stop that from
 happening silently.
 
