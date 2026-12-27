@@ -72,3 +72,5 @@ CLAUDE.md
 # Local GCP bootstrap secrets/logs (never commit)
 .gcp-local/
 clickup-zomaal-backend-tasks.csv
+# Server-only files of the VPS deployment
+/deploy/vps/secrets/

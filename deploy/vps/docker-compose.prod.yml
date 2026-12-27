@@ -1,0 +1,210 @@
+# Zomaal production stack for one server. See RUNBOOK.md.
+# Values marked TUNE are sized for 4 vCPU / 8 GB; RUNBOOK.md lists what to
+# change after a resize.
+name: zomaal-prod
+
+x-defaults: &defaults
+  restart: unless-stopped
+  networks: [private]
+  security_opt: ['no-new-privileges:true']
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '5'
+
+x-walg: &walg
+  WALG_S3_PREFIX: ${WALG_S3_PREFIX:?set WALG_S3_PREFIX in .env}
+  AWS_ENDPOINT: ${B2_ENDPOINT:?set B2_ENDPOINT in .env}
+  AWS_REGION: ${B2_REGION:?set B2_REGION in .env}
+  AWS_ACCESS_KEY_ID: ${B2_KEY_ID:?set B2_KEY_ID in .env}
+  AWS_SECRET_ACCESS_KEY: ${B2_APPLICATION_KEY:?set B2_APPLICATION_KEY in .env}
+  AWS_S3_FORCE_PATH_STYLE: 'true'
+  AWS_REQUEST_CHECKSUM_CALCULATION: ${B2_REQUEST_CHECKSUM:-WHEN_REQUIRED}
+  AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+  # Deletes only hide files, which object lock allows. The bucket's lifecycle
+  # rule removes hidden versions once their lock ends.
+  S3_ENABLE_VERSIONING: disabled
+  WALG_LIBSODIUM_KEY: ${WALG_LIBSODIUM_KEY:?set WALG_LIBSODIUM_KEY in .env}
+  WALG_LIBSODIUM_KEY_TRANSFORM: hex
+  WALG_COMPRESSION_METHOD: zstd
+  # A new, empty database must never replace the WAL of the real one.
+  WALG_PREVENT_WAL_OVERWRITE: 'true'
+  WALG_UPLOAD_CONCURRENCY: '4' # TUNE
+
+services:
+  caddy:
+    <<: *defaults
+    image: caddy:2
+    # IPv4 only: Docker's IPv6 port proxy would hide the visitor's address and
+    # skip the firewall rules in server-setup.sh.
+    ports:
+      - '0.0.0.0:80:80'
+      - '0.0.0.0:443:443'
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 256m # TUNE
+
+  api: &api
+    <<: *defaults
+    image: ${API_IMAGE:?set API_IMAGE in .env}:${IMAGE_TAG:?set IMAGE_TAG in .env}
+    env_file: .env
+    # These win over .env.
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      NODE_OPTIONS: --max-old-space-size=1024 # TUNE
+      DATABASE_URL: postgresql://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379
+      REDIS_REQUIRED: 'true'
+      # Caddy is the only proxy the app sees; it passes on one verified address.
+      TRUST_PROXY: '1'
+      # deploy.sh runs migrations once, before the new version starts.
+      RUN_MIGRATIONS_ON_START: 'false'
+      # /app/storage is the shop_images volume below.
+      SHOP_IMAGE_PERSISTENT_DISK: 'true'
+    volumes:
+      - shop_images:/app/storage
+      # Optional Google service account key; see RUNBOOK.md.
+      - ./secrets:/run/zomaal-secrets:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD-SHELL', "wget -qO- http://127.0.0.1:3000/health | grep -qx 'Hello Zomaal!'"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
+    stop_grace_period: 30s
+    mem_limit: 1536m # TUNE
+
+  postgres:
+    <<: *defaults
+    image: zomaal-postgres:local
+    build: ./postgres
+    environment:
+      <<: *walg
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    command:
+      - postgres
+      - -cshared_buffers=2GB # TUNE
+      - -ceffective_cache_size=5GB # TUNE
+      - -cwork_mem=16MB # TUNE
+      - -cmaintenance_work_mem=256MB # TUNE
+      - -cmax_connections=100
+      - -cwal_level=replica
+      - -carchive_mode=on
+      - -carchive_command=wal-g wal-push "%p"
+      - -carchive_timeout=60
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    shm_size: 256m
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    stop_grace_period: 2m
+    mem_limit: 4g # TUNE
+
+  redis:
+    <<: *defaults
+    image: redis:7
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    # noeviction: rate limits and login state must not disappear silently.
+    command:
+      - sh
+      - -c
+      - exec redis-server --requirepass "$$REDIS_PASSWORD" --maxmemory 512mb --maxmemory-policy noeviction --appendonly yes # TUNE maxmemory
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 768m # TUNE
+
+  # Calls the internal scheduler endpoints. A job whose *_ENABLED value is not
+  # true does nothing.
+  cron:
+    <<: *defaults
+    image: zomaal-cron:local
+    build: ./cron
+    environment:
+      API_URL: http://api:3000
+      NOTIFICATIONS_SCHEDULER_ENABLED: ${NOTIFICATIONS_SCHEDULER_ENABLED:-false}
+      NOTIFICATIONS_SCHEDULER_SECRET: ${NOTIFICATIONS_SCHEDULER_SECRET:-}
+      STAFF_SALARY_SCHEDULER_ENABLED: ${STAFF_SALARY_SCHEDULER_ENABLED:-false}
+      STAFF_SALARY_SCHEDULER_SECRET: ${STAFF_SALARY_SCHEDULER_SECRET:-}
+      ADS_SYNC_SCHEDULER_ENABLED: ${ADS_SYNC_SCHEDULER_ENABLED:-false}
+      ADS_SYNC_SCHEDULER_SECRET: ${ADS_SYNC_SCHEDULER_SECRET:-}
+      ECOMMERCE_SYNC_SCHEDULER_ENABLED: ${ECOMMERCE_SYNC_SCHEDULER_ENABLED:-false}
+      ECOMMERCE_SYNC_SCHEDULER_SECRET: ${ECOMMERCE_SYNC_SCHEDULER_SECRET:-}
+      QUICKLIVRAISON_SYNC_SCHEDULER_ENABLED: ${QUICKLIVRAISON_SYNC_SCHEDULER_ENABLED:-false}
+      QUICKLIVRAISON_SYNC_SCHEDULER_SECRET: ${QUICKLIVRAISON_SYNC_SCHEDULER_SECRET:-}
+      ACCOUNTS_SCHEDULER_ENABLED: ${ACCOUNTS_SCHEDULER_ENABLED:-false}
+      ACCOUNTS_SCHEDULER_SECRET: ${ACCOUNTS_SCHEDULER_SECRET:-}
+      WHATSAPP_SCHEDULER_ENABLED: ${WHATSAPP_SCHEDULER_ENABLED:-false}
+      WHATSAPP_SCHEDULER_SECRET: ${WHATSAPP_SCHEDULER_SECRET:-}
+      PACKAGING_AUTO_ORDER_SCHEDULER_ENABLED: ${PACKAGING_AUTO_ORDER_SCHEDULER_ENABLED:-false}
+      PACKAGING_AUTO_ORDER_SCHEDULER_SECRET: ${PACKAGING_AUTO_ORDER_SCHEDULER_SECRET:-}
+    mem_limit: 64m
+
+  # Nightly backups to Backblaze B2. Continuous WAL archiving runs in postgres.
+  backup:
+    <<: *defaults
+    image: zomaal-postgres:local
+    build: ./postgres
+    entrypoint: ['supercronic', '-passthrough-logs', '/backup/crontab']
+    environment:
+      <<: *walg
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:?}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      PGDATABASE: ${POSTGRES_DB:?}
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:?set BACKUP_AGE_RECIPIENT in .env}
+      BACKUP_PING_URL: ${BACKUP_PING_URL:-}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data:ro
+      - shop_images:/shop-images:ro
+      - ./backup:/backup:ro
+      # The folder, not the files: editing .env replaces the file.
+      - ./:/zomaal:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    mem_limit: 1g # TUNE
+
+  # Placeholder for the future AI/background worker. Off by default; add its
+  # entry point, then start it with `--profile worker`.
+  worker:
+    <<: *api
+    profiles: [worker]
+    command: ['node', 'dist/worker']
+    healthcheck: { disable: true }
+    mem_limit: 1g # TUNE
+
+networks:
+  # Not `internal: true`: the API must reach couriers, Shopify, Meta and others.
+  private:
+
+volumes:
+  # "prod" keeps these apart from the volumes of the development stack.
+  # restore.sh restores into a new volume and switches this name.
+  postgres_data:
+    name: ${POSTGRES_VOLUME:-zomaal_prod_postgres_data}
+  redis_data:
+  shop_images:
+    name: zomaal_prod_shop_images
+  caddy_data:
+  caddy_config:

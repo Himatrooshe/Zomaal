@@ -1,0 +1,159 @@
+name: Deploy VPS
+
+# Separate from the Cloud Run deployment in ci-cd.yml. Does nothing until the
+# repository variable VPS_HOST exists. Setup: deploy/vps/RUNBOOK.md.
+on:
+  workflow_run:
+    workflows: ['CI and production deployment']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+env:
+  COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  image:
+    name: Build and push the image
+    # Only for commits on this repository's main branch that passed CI.
+    if: >-
+      vars.VPS_HOST != '' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.COMMIT }}
+
+      - id: name
+        name: Image name in lower case, as GHCR requires
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/zomaal-backend" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.name.outputs.image }}:${{ env.COMMIT }}
+            ${{ steps.name.outputs.image }}:latest
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to the server
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: vps-production
+    permissions:
+      contents: read
+      packages: read
+    env:
+      HOST: ${{ secrets.VPS_HOST || vars.VPS_HOST }}
+      SSH_USER: ${{ secrets.VPS_USER }}
+      API_DOMAIN: ${{ vars.API_DOMAIN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.COMMIT }}
+
+      - name: Prepare SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          for name in HOST SSH_USER API_DOMAIN SSH_KEY KNOWN_HOSTS; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing value for ${name}. See deploy/vps/RUNBOOK.md."
+              exit 1
+            fi
+          done
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key)
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CONFIG
+          Host server
+            HostName ${HOST}
+            User ${SSH_USER}
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          CONFIG
+
+      - name: Copy the deployment files
+        # .env and secrets/ exist only on the server and are never touched.
+        run: |
+          tar -C deploy/vps --exclude=.env --exclude=secrets -cz . |
+            ssh server 'tar -C /opt/zomaal --no-same-owner --no-overwrite-dir -xz'
+
+      - name: Pull, migrate once and restart
+        id: release
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          # This token expires when the job ends.
+          printf '%s' "$REGISTRY_TOKEN" |
+            ssh server "docker login ghcr.io -u '$REGISTRY_USER' --password-stdin"
+          before="$(ssh server "sed -n 's/^IMAGE_TAG=//p' /opt/zomaal/.env")"
+          echo "before=$before" >> "$GITHUB_OUTPUT"
+          ssh server "/opt/zomaal/deploy.sh '$COMMIT'"
+
+      - name: Check the public address
+        id: check
+        run: |
+          for _ in $(seq 1 12); do
+            response="$(curl --silent --show-error --max-time 10 "https://${API_DOMAIN}/health" || true)"
+            if [ "$response" = "Hello Zomaal!" ]; then
+              echo "Healthy: ${COMMIT}"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::https://${API_DOMAIN}/health did not answer 'Hello Zomaal!'"
+          exit 1
+
+      - name: Go back to the previous version
+        if: failure() && steps.check.conclusion == 'failure'
+        env:
+          BEFORE: ${{ steps.release.outputs.before }}
+        run: |
+          if [ "$BEFORE" = none ] || [ "$BEFORE" = "$COMMIT" ]; then
+            echo "There is no earlier version to go back to."
+            exit 0
+          fi
+          ssh server '/opt/zomaal/deploy.sh --rollback'
+
+      - name: Sign the server out of the registry
+        if: always()
+        run: |
+          ssh server 'docker logout ghcr.io' || true
+          rm -f ~/.ssh/deploy_key

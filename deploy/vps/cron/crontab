@@ -1,0 +1,20 @@
+# All times are UTC. A job never overlaps itself.
+# run-job <name> <prefix of its _ENABLED/_SECRET variables> <path>
+
+# Documented in docs/module-context/15-whatsapp.md
+* * * * * run-job whatsapp WHATSAPP_SCHEDULER /internal/whatsapp/dispatch
+# Same schedules as scripts/setup-*-scheduler.*
+*/5 * * * * run-job notifications NOTIFICATIONS_SCHEDULER /internal/notifications/run
+*/15 * * * * run-job staff-salary STAFF_SALARY_SCHEDULER /internal/staff-salary/run
+0 */6 * * * run-job ads-tiktok ADS_SYNC_SCHEDULER /internal/ads/tiktok/sync
+10 */6 * * * run-job ads-google ADS_SYNC_SCHEDULER /internal/ads/google/sync
+20 */6 * * * run-job ads-meta ADS_SYNC_SCHEDULER /internal/ads/meta/sync
+30 */6 * * * run-job ads-snapchat ADS_SYNC_SCHEDULER /internal/ads/snapchat/sync
+# Daily, documented in docs/module-context/17-settings-billing.md
+15 3 * * * run-job accounts ACCOUNTS_SCHEDULER /internal/accounts/run
+
+# PROPOSED: the repository documents no schedule for these three.
+3-59/15 * * * * run-job ecommerce ECOMMERCE_SYNC_SCHEDULER /internal/ecommerce/sync
+8-59/15 * * * * run-job quicklivraison QUICKLIVRAISON_SYNC_SCHEDULER /internal/shipping/quicklivraison/sync
+# Optional safety net; stock changes already trigger Auto Order.
+40 * * * * run-job packaging-auto-order PACKAGING_AUTO_ORDER_SCHEDULER /internal/packaging/auto-orders/run

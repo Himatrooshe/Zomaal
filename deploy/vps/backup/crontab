@@ -1,0 +1,2 @@
+# UTC
+30 1 * * * /backup/nightly.sh
