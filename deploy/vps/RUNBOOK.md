@@ -95,14 +95,15 @@ Then set `GOOGLE_APPLICATION_CREDENTIALS=/run/zomaal-secrets/google.json`.
 
 | Kind     | Name                  | Value                                                               |
 | -------- | --------------------- | ------------------------------------------------------------------- |
-| Variable | `VPS_HOST`            | Server IP. Add this last: it turns deployment on                    |
+| Variable | `VPS_HOST`            | `on`. Add this last: it turns deployment on                         |
+| Secret   | `VPS_HOST`            | Server IP                                                           |
 | Variable | `API_DOMAIN`          | Host name, without `https://`                                       |
 | Secret   | `VPS_USER`            | `deploy`                                                            |
 | Secret   | `VPS_SSH_KEY`         | Private key made only for this workflow                             |
 | Secret   | `VPS_SSH_KNOWN_HOSTS` | Output of `ssh-keyscan SERVER`, compared with the server's own keys |
 
-If the IP should not be visible to collaborators, set the variable to `on` and put
-the IP in a secret named `VPS_HOST`; the secret wins.
+The repository is public, and so are its workflow logs. Keep the IP out of them: set
+the variable `VPS_HOST` to `on` and put the IP in a **secret** also named `VPS_HOST`.
 
 Make the key with `ssh-keygen -t ed25519 -N '' -f zomaal-deploy` and add
 `zomaal-deploy.pub` to `/home/deploy/.ssh/authorized_keys`.
@@ -134,10 +135,9 @@ If B2 rejects the uploads because of a missing checksum, set
 
 ## Deploy
 
-Every push to `main` that passes "CI and production deployment" is deployed. That
-workflow includes the Cloud Run deploy, so a failed Cloud Run deploy also stops the
-VPS deploy; use **Run workflow** then. By hand, for an image the server can pull:
-`./deploy.sh <commit>`.
+Every push to `main` whose "Test and build" job passes is deployed, whether or not
+the Cloud Run deploy in the same run works. By hand: **Run workflow** in GitHub, or,
+for an image the server can pull, `./deploy.sh <commit>`.
 
 Migrations run once, before the new version starts. Requests wait up to 30 seconds
 while the API restarts.
@@ -210,7 +210,7 @@ dc exec -T backup sh -c 'wal-g st get shop-images/NAME.tar.zst /tmp/i.tar && cat
    If the old server may be compromised, also create a new B2 key.
 5. **Before starting anything else:** `./backup/restore.sh`. If the stack was started
    first, its empty database cannot overwrite the backups, but its archiving fails.
-6. Update `VPS_HOST` and `VPS_SSH_KNOWN_HOSTS` in GitHub, add the deploy key to the
+6. Update the secrets `VPS_HOST` and `VPS_SSH_KNOWN_HOSTS` in GitHub, add the deploy key to the
    server, and run the workflow. Its public health check fails until step 8.
 7. Restore the shop images as above.
 8. Point the Cloudflare `A` record at the new IP. While it is proxied this takes

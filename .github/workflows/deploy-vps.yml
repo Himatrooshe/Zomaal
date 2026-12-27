@@ -20,16 +20,42 @@ env:
   COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
-  image:
-    name: Build and push the image
-    # Only for commits on this repository's main branch that passed CI.
+  tests:
+    name: Check that the tests passed
+    # Only for commits on this repository's main branch.
     if: >-
       vars.VPS_HOST != '' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event != 'pull_request' &&
+      (github.event.workflow_run.event != 'pull_request' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.result.outputs.passed }}
+    steps:
+      # Looks at the test job alone: the same run also deploys to Cloud Run, and
+      # a failure there says nothing about this commit.
+      - id: result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          if [ -z "$RUN_ID" ]; then
+            passed=true # started by hand
+          else
+            passed="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs" \
+              --jq '[.jobs[] | select(.name == "Test and build")] | length == 1 and .[0].conclusion == "success"')"
+          fi
+          echo "Tests passed: ${passed}"
+          echo "passed=${passed}" >> "$GITHUB_OUTPUT"
+
+  image:
+    name: Build and push the image
+    needs: tests
+    if: needs.tests.outputs.passed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
