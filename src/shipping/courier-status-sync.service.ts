@@ -6,19 +6,23 @@ import {
 import { userWithActiveAccountWhere } from '../billing/subscription-status.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { RateLimitService } from '../redis/rate-limit.service';
+import { AmeexShipmentService } from './ameex-shipment.service';
 import { ForceLogShipmentService } from './forcelog-shipment.service';
 import { OzoneExpressShipmentService } from './ozoneexpress-shipment.service';
 
-type Courier = 'FORCELOG' | 'OZONEEXPRESS';
+type Courier = 'FORCELOG' | 'OZONEEXPRESS' | 'AMEEX';
 
 const MAX_STORES = 200;
 const PARCELS_PER_STORE = 100;
+// Ameex accepts at most 25 codes per tracking request; its import pages, newest
+// parcels included, already carry the current status.
+const AMEEX_SYNC = { limit: 25, maxImportPages: 2 };
 const MAX_CODE_LENGTH = 100;
 
 /**
- * Keeps ForceLog and OzoneExpress parcels current from callbacks and a
- * schedule. A callback is only a hint that something changed: OzoneExpress does
- * not sign them, and ForceLog signs with a secret each merchant would have to
+ * Keeps ForceLog, OzoneExpress and Ameex parcels current from callbacks and a
+ * schedule. A callback is only a hint that something changed: OzoneExpress and
+ * Ameex do not sign them, and ForceLog signs with a secret each merchant would have to
  * share. The status is therefore always read back from the courier with the
  * store's own credentials, and nothing in the callback is stored.
  */
@@ -31,6 +35,7 @@ export class CourierStatusSyncService {
     private readonly rateLimit: RateLimitService,
     private readonly forceLog: ForceLogShipmentService,
     private readonly ozone: OzoneExpressShipmentService,
+    private readonly ameex: AmeexShipmentService,
   ) {}
 
   async handleForceLogWebhook(payload: unknown) {
@@ -57,6 +62,18 @@ export class CourierStatusSyncService {
     return { received: true };
   }
 
+  async handleAmeexWebhook(payload: unknown) {
+    const code = parcelCode(asRecord(payload)?.CODE);
+    if (code) {
+      const shipments = await this.prisma.ameexShipment.findMany({
+        where: { providerCode: code, connectionId: { not: null } },
+        select: { storeId: true, providerCode: true },
+      });
+      await this.refreshAll('AMEEX', code, shipments);
+    }
+    return { received: true };
+  }
+
   async syncAllActiveConnections() {
     const where = { user: userWithActiveAccountWhere(new Date()) };
     const query = {
@@ -65,16 +82,22 @@ export class CourierStatusSyncService {
       orderBy: { lastSyncedAt: { sort: 'asc', nulls: 'first' } },
       take: MAX_STORES,
     } as const;
-    const [forceLog, ozone] = await Promise.all([
+    const [forceLog, ozone, ameex] = await Promise.all([
       this.prisma.forceLogConnection.findMany(query),
       this.prisma.ozoneExpressConnection.findMany(query),
+      this.prisma.ameexConnection.findMany(query),
     ]);
-    // The couriers are independent, so a slow one does not delay the other.
-    const [forceLogResult, ozoneResult] = await Promise.all([
+    // The couriers are independent, so a slow one does not delay the others.
+    const [forceLogResult, ozoneResult, ameexResult] = await Promise.all([
       this.syncStores('FORCELOG', forceLog),
       this.syncStores('OZONEEXPRESS', ozone),
+      this.syncStores('AMEEX', ameex),
     ]);
-    return { forceLog: forceLogResult, ozoneExpress: ozoneResult };
+    return {
+      forceLog: forceLogResult,
+      ozoneExpress: ozoneResult,
+      ameex: ameexResult,
+    };
   }
 
   private async syncStores(
@@ -89,11 +112,15 @@ export class CourierStatusSyncService {
     };
     for (const { storeId } of connections) {
       try {
-        const result = await this.service(courier).sync(storeId, {
-          limit: PARCELS_PER_STORE,
-        });
+        const result =
+          courier === 'AMEEX'
+            ? await this.ameex.sync(storeId, AMEEX_SYNC)
+            : await this.service(courier).sync(storeId, {
+                limit: PARCELS_PER_STORE,
+              });
         totals.refreshed += result.refreshed;
-        totals.failedParcels += result.failed;
+        totals.failedParcels +=
+          result.failed + ('importFailed' in result ? result.importFailed : 0);
       } catch (error) {
         totals.failedStores += 1;
         this.logger.warn(
@@ -137,7 +164,11 @@ export class CourierStatusSyncService {
   }
 
   private service(courier: Courier) {
-    return courier === 'FORCELOG' ? this.forceLog : this.ozone;
+    return {
+      FORCELOG: this.forceLog,
+      OZONEEXPRESS: this.ozone,
+      AMEEX: this.ameex,
+    }[courier];
   }
 }
 

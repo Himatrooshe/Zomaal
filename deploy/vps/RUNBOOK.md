@@ -292,7 +292,7 @@ so add the new one before the switch and remove the old one later.
 | Sendit         | `/shipping/sendit/webhook`                               |                                                     |
 | ForceLog       | `/shipping/forcelog/webhook`                             | Each merchant adds it in their own account          |
 | OzoneExpress   | `/shipping/ozoneexpress/webhook`                         | Each merchant adds it in their own account          |
-| Ameex          | `/shipping/ameex/webhook`                                |                                                     |
+| Ameex          | `/shipping/ameex/webhook`                                | Each merchant adds it in their own account          |
 | Olivraison     | `/shipping/olivraison/webhook/<token>`, one per store    | `OLIVRAISON_WEBHOOK_BASE_URL`                       |
 
 The mobile app must use the new address too.

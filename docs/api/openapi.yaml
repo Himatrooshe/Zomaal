@@ -6285,7 +6285,7 @@ paths:
         - Shipping - Ameex
   /shipping/ameex/webhook:
     post:
-      description: Ameex sends form-urlencoded updates only for parcels created through its API. The documented contract does not provide a signature.
+      description: 'Ameex sends form-urlencoded updates only for parcels created through its API. It does not sign them, so the payload only identifies the parcel: its status is read back from Ameex with the store credentials before anything is saved.'
       operationId: AmeexWebhook_receive
       parameters: []
       requestBody:
@@ -6305,7 +6305,6 @@ paths:
               schema:
                 example:
                   received: true
-                  matchedShipments: 1
       summary: Receive an Ameex parcel status webhook
       tags:
         - Provider Webhooks

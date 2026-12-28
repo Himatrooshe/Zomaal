@@ -7,15 +7,19 @@ describe('CourierStatusSyncService', () => {
     ozoneExpressShipment: { findMany: jest.fn() },
     forceLogConnection: { findMany: jest.fn() },
     ozoneExpressConnection: { findMany: jest.fn() },
+    ameexShipment: { findMany: jest.fn() },
+    ameexConnection: { findMany: jest.fn() },
   };
   const rateLimit = { assert: jest.fn() };
   const forceLog = { refresh: jest.fn(), sync: jest.fn() };
   const ozone = { refresh: jest.fn(), sync: jest.fn() };
+  const ameex = { refresh: jest.fn(), sync: jest.fn() };
   const service = new CourierStatusSyncService(
     prisma as never,
     rateLimit as never,
     forceLog as never,
     ozone as never,
+    ameex as never,
   );
 
   beforeEach(() => jest.resetAllMocks());
@@ -46,6 +50,16 @@ describe('CourierStatusSyncService', () => {
     });
 
     expect(ozone.refresh).toHaveBeenCalledWith('store-1', 'CODE-2');
+  });
+
+  it('re-reads an Ameex parcel instead of trusting the callback', async () => {
+    prisma.ameexShipment.findMany.mockResolvedValue([
+      { storeId: 'store-1', providerCode: 'CODE-3' },
+    ]);
+
+    await service.handleAmeexWebhook({ CODE: 'CODE-3', STATUT: 'DELIVERED' });
+
+    expect(ameex.refresh).toHaveBeenCalledWith('store-1', 'CODE-3');
   });
 
   it('accepts unknown parcels without calling the courier', async () => {
@@ -111,6 +125,12 @@ describe('CourierStatusSyncService', () => {
     prisma.ozoneExpressConnection.findMany.mockResolvedValue([
       { storeId: 'store-3' },
     ]);
+    prisma.ameexConnection.findMany.mockResolvedValue([{ storeId: 'store-4' }]);
+    ameex.sync.mockResolvedValue({
+      refreshed: 4,
+      failed: 0,
+      importFailed: 1,
+    });
     forceLog.sync
       .mockRejectedValueOnce(new Error('no key'))
       .mockResolvedValueOnce({ refreshed: 3, failed: 1 });
@@ -118,6 +138,7 @@ describe('CourierStatusSyncService', () => {
 
     await expect(service.syncAllActiveConnections()).resolves.toEqual({
       forceLog: { stores: 2, refreshed: 3, failedParcels: 1, failedStores: 1 },
+      ameex: { stores: 1, refreshed: 4, failedParcels: 1, failedStores: 0 },
       ozoneExpress: {
         stores: 1,
         refreshed: 2,

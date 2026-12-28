@@ -15,7 +15,7 @@ import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AmeexClient } from './ameex.client';
 import { AmeexConnectionService } from './ameex-connection.service';
-import type { AmeexParcelDto, AmeexWebhookDto } from './dto/ameex-parcel.dto';
+import type { AmeexParcelDto } from './dto/ameex-parcel.dto';
 import type {
   AmeexShipmentQueryDto,
   AmeexSyncQueryDto,
@@ -87,30 +87,6 @@ export class AmeexShipmentService {
     return { reconciled: events.length };
   }
 
-  async processWebhook(payload: AmeexWebhookDto) {
-    const webhookRecord: ProviderRecord = { ...payload };
-    const shipments = await this.prisma.ameexShipment.findMany({
-      where: { providerCode: payload.CODE },
-      select: { storeId: true },
-    });
-    for (const shipment of shipments) {
-      await this.persistSnapshot(
-        shipment.storeId,
-        payload.CODE,
-        webhookRecord,
-        {
-          rawPayload: payload,
-        },
-      );
-      await this.persistEventForUser(
-        shipment.storeId,
-        payload.CODE,
-        webhookRecord,
-      );
-    }
-    return { received: true, matchedShipments: shipments.length };
-  }
-
   async refresh(storeId: string, code: string) {
     const credentials = await this.connection.getCredentials(storeId);
     const [info, tracking] = await Promise.all([
@@ -144,7 +120,8 @@ export class AmeexShipmentService {
         },
       },
       select: { providerCode: true },
-      orderBy: [{ lastActionAt: 'asc' }, { createdAt: 'asc' }],
+      // Least recently checked first, so every open parcel gets its turn.
+      orderBy: [{ updatedAt: 'asc' }, { createdAt: 'asc' }],
       take: limit,
     });
     const failures: Array<{ providerCode: string; message: string }> = [];
