@@ -229,7 +229,8 @@ export class ForceLogShipmentService {
         },
       },
       select: { providerCode: true },
-      orderBy: [{ lastActionAt: 'asc' }, { createdAt: 'asc' }],
+      // Least recently checked first, so every open parcel gets its turn.
+      orderBy: [{ updatedAt: 'asc' }, { createdAt: 'asc' }],
       take: limit,
     });
     const failures: Array<{ providerCode: string; message: string }> = [];

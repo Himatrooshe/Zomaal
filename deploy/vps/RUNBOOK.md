@@ -290,6 +290,8 @@ so add the new one before the switch and remove the old one later.
 | Stripe         | `/webhooks/stripe`. Sandbox staging only at present      | `STRIPE_PUBLIC_BASE_URL`                            |
 | QuickLivraison | `/shipping/quicklivraison/webhook`                       | `QUICKLIVRAISON_WEBHOOK_SECRET`                     |
 | Sendit         | `/shipping/sendit/webhook`                               |                                                     |
+| ForceLog       | `/shipping/forcelog/webhook`                             | Each merchant adds it in their own account          |
+| OzoneExpress   | `/shipping/ozoneexpress/webhook`                         | Each merchant adds it in their own account          |
 | Ameex          | `/shipping/ameex/webhook`                                |                                                     |
 | Olivraison     | `/shipping/olivraison/webhook/<token>`, one per store    | `OLIVRAISON_WEBHOOK_BASE_URL`                       |
 

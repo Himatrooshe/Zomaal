@@ -473,6 +473,17 @@ export function validateEnvironment(
     );
   }
 
+  const courierSyncSchedulerEnabled =
+    config.COURIER_SYNC_SCHEDULER_ENABLED === 'true';
+  const courierSyncSchedulerSecret = asString(
+    config.COURIER_SYNC_SCHEDULER_SECRET,
+  );
+  if (courierSyncSchedulerEnabled && courierSyncSchedulerSecret.length < 32) {
+    errors.push(
+      'COURIER_SYNC_SCHEDULER_SECRET must be at least 32 characters when scheduled synchronization is enabled',
+    );
+  }
+
   const shopifyApiKey = asString(config.SHOPIFY_API_KEY);
   const shopifyApiSecret = asString(config.SHOPIFY_API_SECRET);
   const shopifyEnabled =
@@ -768,6 +779,8 @@ export function validateEnvironment(
     QUICKLIVRAISON_SYNC_MAX_CONNECTIONS: quickLivraisonSyncMaxConnections,
     QUICKLIVRAISON_SYNC_MIN_INTERVAL_MINUTES:
       quickLivraisonSyncMinIntervalMinutes,
+    COURIER_SYNC_SCHEDULER_ENABLED: courierSyncSchedulerEnabled,
+    COURIER_SYNC_SCHEDULER_SECRET: courierSyncSchedulerSecret,
     SHOPIFY_ENABLED: shopifyEnabled,
     SHOPIFY_APP_URL: shopifyAppUrl,
     SHOPIFY_REDIRECT_URI: shopifyRedirectUri,

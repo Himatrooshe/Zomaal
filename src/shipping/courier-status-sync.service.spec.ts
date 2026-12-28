@@ -1,0 +1,129 @@
+import { ServiceUnavailableException } from '@nestjs/common';
+import { CourierStatusSyncService } from './courier-status-sync.service';
+
+describe('CourierStatusSyncService', () => {
+  const prisma = {
+    forceLogShipment: { findMany: jest.fn() },
+    ozoneExpressShipment: { findMany: jest.fn() },
+    forceLogConnection: { findMany: jest.fn() },
+    ozoneExpressConnection: { findMany: jest.fn() },
+  };
+  const rateLimit = { assert: jest.fn() };
+  const forceLog = { refresh: jest.fn(), sync: jest.fn() };
+  const ozone = { refresh: jest.fn(), sync: jest.fn() };
+  const service = new CourierStatusSyncService(
+    prisma as never,
+    rateLimit as never,
+    forceLog as never,
+    ozone as never,
+  );
+
+  beforeEach(() => jest.resetAllMocks());
+
+  it('re-reads a ForceLog parcel instead of trusting the callback', async () => {
+    prisma.forceLogShipment.findMany.mockResolvedValue([
+      { storeId: 'store-1', providerCode: 'CODE-1' },
+    ]);
+
+    await expect(
+      service.handleForceLogWebhook({
+        event: 'parcel.updated',
+        data: { parcel_code: ' CODE-1 ', status: 'DELIVERED' },
+      }),
+    ).resolves.toEqual({ received: true });
+
+    expect(forceLog.refresh).toHaveBeenCalledWith('store-1', 'CODE-1');
+  });
+
+  it('re-reads an OzoneExpress parcel instead of trusting the callback', async () => {
+    prisma.ozoneExpressShipment.findMany.mockResolvedValue([
+      { storeId: 'store-1', providerCode: 'CODE-2' },
+    ]);
+
+    await service.handleOzoneExpressWebhook({
+      orderId: 'CODE-2',
+      orderStatus: 'DELIVERED',
+    });
+
+    expect(ozone.refresh).toHaveBeenCalledWith('store-1', 'CODE-2');
+  });
+
+  it('accepts unknown parcels without calling the courier', async () => {
+    prisma.ozoneExpressShipment.findMany.mockResolvedValue([]);
+
+    await expect(
+      service.handleOzoneExpressWebhook({ orderId: 'UNKNOWN' }),
+    ).resolves.toEqual({ received: true });
+
+    expect(ozone.refresh).not.toHaveBeenCalled();
+    expect(rateLimit.assert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    undefined,
+    null,
+    [],
+    {},
+    { data: null },
+    { data: 'x' },
+    { data: {} },
+  ])('accepts a payload without a parcel code: %j', async (payload) => {
+    await expect(service.handleForceLogWebhook(payload)).resolves.toEqual({
+      received: true,
+    });
+    await expect(service.handleOzoneExpressWebhook(payload)).resolves.toEqual({
+      received: true,
+    });
+    expect(prisma.forceLogShipment.findMany).not.toHaveBeenCalled();
+    expect(prisma.ozoneExpressShipment.findMany).not.toHaveBeenCalled();
+  });
+
+  it('does not call the courier once a parcel is rate limited', async () => {
+    prisma.forceLogShipment.findMany.mockResolvedValue([
+      { storeId: 'store-1', providerCode: 'CODE-1' },
+    ]);
+    rateLimit.assert.mockRejectedValue(new Error('limited'));
+
+    await expect(
+      service.handleForceLogWebhook({ data: { parcel_code: 'CODE-1' } }),
+    ).rejects.toThrow('limited');
+    expect(forceLog.refresh).not.toHaveBeenCalled();
+  });
+
+  it('asks the courier to retry when a refresh fails, after trying every store', async () => {
+    prisma.forceLogShipment.findMany.mockResolvedValue([
+      { storeId: 'store-1', providerCode: 'CODE-1' },
+      { storeId: 'store-2', providerCode: 'CODE-1' },
+    ]);
+    forceLog.refresh.mockRejectedValueOnce(new Error('down'));
+
+    await expect(
+      service.handleForceLogWebhook({ data: { parcel_code: 'CODE-1' } }),
+    ).rejects.toThrow(ServiceUnavailableException);
+    expect(forceLog.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps syncing other stores when one store fails', async () => {
+    prisma.forceLogConnection.findMany.mockResolvedValue([
+      { storeId: 'store-1' },
+      { storeId: 'store-2' },
+    ]);
+    prisma.ozoneExpressConnection.findMany.mockResolvedValue([
+      { storeId: 'store-3' },
+    ]);
+    forceLog.sync
+      .mockRejectedValueOnce(new Error('no key'))
+      .mockResolvedValueOnce({ refreshed: 3, failed: 1 });
+    ozone.sync.mockResolvedValue({ refreshed: 2, failed: 0 });
+
+    await expect(service.syncAllActiveConnections()).resolves.toEqual({
+      forceLog: { stores: 2, refreshed: 3, failedParcels: 1, failedStores: 1 },
+      ozoneExpress: {
+        stores: 1,
+        refreshed: 2,
+        failedParcels: 0,
+        failedStores: 0,
+      },
+    });
+  });
+});

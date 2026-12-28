@@ -492,6 +492,19 @@ describe('salary scheduler configuration', () => {
     JWT_SECRET: 'x'.repeat(32),
     SHIPPING_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
   };
+  it('requires a strong secret for the courier sync scheduler', () => {
+    expect(validateEnvironment(base).COURIER_SYNC_SCHEDULER_ENABLED).toBe(
+      false,
+    );
+    expect(() =>
+      validateEnvironment({
+        ...base,
+        COURIER_SYNC_SCHEDULER_ENABLED: 'true',
+        COURIER_SYNC_SCHEDULER_SECRET: 'short',
+      }),
+    ).toThrow('COURIER_SYNC_SCHEDULER_SECRET');
+  });
+
   it('defaults to disabled and requires a strong secret when enabled', () => {
     expect(validateEnvironment(base).STAFF_SALARY_SCHEDULER_ENABLED).toBe(
       'false',

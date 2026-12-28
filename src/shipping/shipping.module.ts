@@ -18,6 +18,10 @@ import { QuickLivraisonSyncService } from './quicklivraison-sync.service';
 import { QuickLivraisonOverviewService } from './quicklivraison-overview.service';
 import { QuickLivraisonSchedulerController } from './quicklivraison-scheduler.controller';
 import { QuickLivraisonSchedulerGuard } from './quicklivraison-scheduler.guard';
+import { CourierStatusSyncService } from './courier-status-sync.service';
+import { CourierStatusWebhookController } from './courier-status-webhook.controller';
+import { CourierSyncSchedulerController } from './courier-sync-scheduler.controller';
+import { CourierSyncSchedulerGuard } from './courier-sync-scheduler.guard';
 import { SenditWebhookController } from './sendit-webhook.controller';
 import { ShippingController } from './shipping.controller';
 import { ShippingService } from './shipping.service';
@@ -56,6 +60,8 @@ import { OlivraisonWebhookController } from './olivraison-webhook.controller';
     QuickLivraisonController,
     QuickLivraisonWebhookController,
     QuickLivraisonSchedulerController,
+    CourierStatusWebhookController,
+    CourierSyncSchedulerController,
     ForceLogController,
     OzoneExpressController,
     AmeexController,
@@ -90,6 +96,8 @@ import { OlivraisonWebhookController } from './olivraison-webhook.controller';
     AmeexConnectionService,
     AmeexShipmentService,
     AmeexOverviewService,
+    CourierStatusSyncService,
+    CourierSyncSchedulerGuard,
     CourierCredentialCipher,
     NewCourierShipmentsService,
     OlivraisonClient,

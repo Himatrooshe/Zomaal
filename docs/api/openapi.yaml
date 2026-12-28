@@ -3905,6 +3905,90 @@ paths:
       summary: Receive a QuickLivraison webhook event
       tags:
         - Provider Webhooks
+  /shipping/forcelog/webhook:
+    post:
+      description: 'Public callback endpoint for ForceLog. The payload only identifies the parcel: its status is read back from ForceLog with the store credentials before anything is saved.'
+      operationId: receiveForceLogWebhook
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              example:
+                event: parcel.updated
+                timestamp: '2026-01-01T10:00:00.000000Z'
+                data:
+                  parcel_code: TRACKING_CODE
+                  status: IN_PROGRESS
+                  secondary_status: NO_ANSWER
+                  is_exchange: false
+                  is_essayage: true
+      responses:
+        '200':
+          description: Callback accepted. Unknown parcels are ignored.
+          content:
+            application/json:
+              schema:
+                example:
+                  received: true
+        '429':
+          description: Too many callbacks for the same parcel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '503':
+          description: The courier could not confirm the status; retry later.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      summary: Receive a ForceLog parcel webhook
+      tags:
+        - Provider Webhooks
+  /shipping/ozoneexpress/webhook:
+    post:
+      description: 'Public callback endpoint for OzoneExpress, which does not sign its callbacks. The payload only identifies the parcel: its status is read back from OzoneExpress with the store credentials before anything is saved.'
+      operationId: receiveOzoneExpressWebhook
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              example:
+                orderId: TRACKING_NUMBER
+                orderStatus: DELIVERED
+                situation: ''
+                note: ''
+      responses:
+        '200':
+          description: Callback accepted. Unknown parcels are ignored.
+          content:
+            application/json:
+              schema:
+                example:
+                  received: true
+        '429':
+          description: Too many callbacks for the same parcel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '503':
+          description: The courier could not confirm the status; retry later.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      summary: Receive an OzoneExpress parcel webhook
+      tags:
+        - Provider Webhooks
   /shipping/forcelog/connection:
     get:
       description: 'Requires `Authorization: Bearer <accessToken>`. In Swagger UI, click **Authorize** and paste the Zomaal access token only. Returns whether the active store has an encrypted ForceLog API key stored. The key is never returned and this check does not call ForceLog.'
