@@ -8,12 +8,12 @@ dispatch or billing changes are required.
 ## Meta configuration
 
 In Facebook Login for Business settings, enable **Login with the JavaScript
-SDK** and add the production hostname to **Allowed Domains for the JavaScript
-SDK**:
+SDK** and add the address the page is served from (`https://<API_DOMAIN>/`) to
+**Allowed Domains for the JavaScript SDK**.
 
-```text
-zomaal-backend-563898960389.us-central1.run.app
-```
+Meta's Embedded Signup template issues access tokens that last 60 days. The
+daily `/internal/whatsapp/tokens/renew` job renews them from 20 days before they
+expire. A failed renewal keeps the current token and is tried again the next day.
 
 Use the existing Embedded Signup configuration with the WhatsApp product,
 WhatsApp accounts asset and the `whatsapp_business_management` and

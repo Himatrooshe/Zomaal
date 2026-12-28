@@ -166,15 +166,27 @@ export class MetaWhatsAppApiService {
       }
       throw err;
     }
-    const accessToken = asString(body.access_token);
-    if (!accessToken) {
-      throw new BadGatewayException('Meta did not return an access token');
-    }
-    const expiresIn = asNumber(body.expires_in);
-    return {
-      accessToken,
-      expiresAt: expiresIn ? new Date(Date.now() + expiresIn * 1000) : null,
-    };
+    return tokenGrant(body);
+  }
+
+  /** Swaps a still-valid 60-day token for a new one; the old one keeps working. */
+  async renewAccessToken(
+    accessToken: string,
+  ): Promise<{ accessToken: string; expiresAt: Date | null }> {
+    this.assertConfigured();
+    const params = new URLSearchParams({
+      grant_type: 'fb_exchange_token',
+      client_id: this.required('META_APP_ID'),
+      client_secret: this.required('META_APP_SECRET'),
+      set_token_expires_in_60_days: 'true',
+      fb_exchange_token: accessToken,
+    });
+    return tokenGrant(
+      await this.request<Record<string, unknown>>(
+        'GET',
+        `/oauth/access_token?${params.toString()}`,
+      ),
+    );
   }
 
   async listPhoneNumberIds(
@@ -435,6 +447,18 @@ async function readJson(response: Response): Promise<unknown> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function tokenGrant(body: Record<string, unknown>) {
+  const accessToken = asString(body.access_token);
+  if (!accessToken) {
+    throw new BadGatewayException('Meta did not return an access token');
+  }
+  const expiresIn = asNumber(body.expires_in);
+  return {
+    accessToken,
+    expiresAt: expiresIn ? new Date(Date.now() + expiresIn * 1000) : null,
+  };
 }
 
 function asString(value: unknown): string | null {

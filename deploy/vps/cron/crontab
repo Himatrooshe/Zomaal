@@ -3,6 +3,8 @@
 
 # Documented in docs/module-context/15-whatsapp.md
 * * * * * run-job whatsapp WHATSAPP_SCHEDULER /internal/whatsapp/dispatch
+# Renews WhatsApp access tokens well before their 60 days end.
+25 2 * * * run-job whatsapp-tokens WHATSAPP_SCHEDULER /internal/whatsapp/tokens/renew
 # Same schedules as scripts/setup-*-scheduler.*
 */5 * * * * run-job notifications NOTIFICATIONS_SCHEDULER /internal/notifications/run
 */15 * * * * run-job staff-salary STAFF_SALARY_SCHEDULER /internal/staff-salary/run

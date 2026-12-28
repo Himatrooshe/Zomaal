@@ -12,6 +12,7 @@ import {
   WhatsAppDispatchService,
   type DispatchSummary,
 } from './whatsapp-dispatch.service';
+import { WhatsAppTokenRenewalService } from './whatsapp-token-renewal.service';
 import { WhatsAppSchedulerGuard } from './whatsapp-scheduler.guard';
 import {
   WhatsAppCampaignAlertService,
@@ -27,6 +28,7 @@ export class WhatsAppSchedulerController {
   constructor(
     private readonly dispatch: WhatsAppDispatchService,
     private readonly campaignAlerts: WhatsAppCampaignAlertService,
+    private readonly tokenRenewal: WhatsAppTokenRenewalService,
   ) {}
 
   @Post('dispatch')
@@ -44,5 +46,12 @@ export class WhatsAppSchedulerController {
         return null;
       });
     return { ...(await this.dispatch.runDue()), campaignAlerts };
+  }
+
+  @Post('tokens/renew')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  renewTokens() {
+    return this.tokenRenewal.renewExpiring();
   }
 }
