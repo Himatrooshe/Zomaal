@@ -276,24 +276,24 @@ Nothing in `src/` contains a `run.app` address. These places do:
 Register these with your real host name. Most consoles accept several redirect URLs,
 so add the new one before the switch and remove the old one later.
 
-| Provider       | Address on `https://api.example.com`                     | `.env`                                              |
-| -------------- | -------------------------------------------------------- | --------------------------------------------------- |
-| Shopify        | `/auth/shopify/callback`, webhooks `/webhooks/shopify`   | `SHOPIFY_APP_URL`, `SHOPIFY_REDIRECT_URI`           |
-| YouCan         | `/auth/youcan/callback`                                  | `YOUCAN_APP_URL`, `YOUCAN_REDIRECT_URI`             |
-| Lightfunnels   | `/auth/lightfunnels/callback`                            | `LIGHTFUNNELS_APP_URL`, `LIGHTFUNNELS_REDIRECT_URI` |
-| Snapchat Ads   | `/auth/snapchat-ads/callback`                            | `SNAPCHAT_ADS_REDIRECT_URI`                         |
-| TikTok Ads     | `/auth/tiktok/callback`                                  | `TIKTOK_ADS_REDIRECT_URI`                           |
-| Google Ads     | `/auth/google-ads/callback`                              | `GOOGLE_ADS_REDIRECT_URI`                           |
-| Meta Ads       | `/auth/meta-ads/callback`                                | `META_ADS_REDIRECT_URI`                             |
-| Meta WhatsApp  | `/webhooks/whatsapp`, and the domain for Embedded Signup | `META_WHATSAPP_WEBHOOK_VERIFY_TOKEN`                |
-| Meta app       | `/privacy-policy/`, `/data-deletion/`                    | `PRIVACY_POLICY_URL`, `DATA_DELETION_URL`           |
-| Stripe         | `/webhooks/stripe`. Sandbox staging only at present      | `STRIPE_PUBLIC_BASE_URL`                            |
-| QuickLivraison | `/shipping/quicklivraison/webhook`                       | `QUICKLIVRAISON_WEBHOOK_SECRET`                     |
-| Sendit         | `/shipping/sendit/webhook`                               |                                                     |
-| ForceLog       | `/shipping/forcelog/webhook`                             | Each merchant adds it in their own account          |
-| OzoneExpress   | `/shipping/ozoneexpress/webhook`                         | Each merchant adds it in their own account          |
-| Ameex          | `/shipping/ameex/webhook`                                | Each merchant adds it in their own account          |
-| Olivraison     | `/shipping/olivraison/webhook/<token>`, one per store    | `OLIVRAISON_WEBHOOK_BASE_URL`                       |
+| Provider       | Address on `https://api.example.com`                        | `.env`                                                            |
+| -------------- | ----------------------------------------------------------- | ----------------------------------------------------------------- |
+| Shopify        | `/auth/shopify/callback`, webhooks `/webhooks/shopify`      | `SHOPIFY_APP_URL`, `SHOPIFY_REDIRECT_URI`                         |
+| YouCan         | `/auth/youcan/callback`                                     | `YOUCAN_APP_URL`, `YOUCAN_REDIRECT_URI`                           |
+| Lightfunnels   | `/auth/lightfunnels/callback`                               | `LIGHTFUNNELS_APP_URL`, `LIGHTFUNNELS_REDIRECT_URI`               |
+| Snapchat Ads   | `/auth/snapchat-ads/callback`                               | `SNAPCHAT_ADS_REDIRECT_URI`                                       |
+| TikTok Ads     | `/auth/tiktok/callback`                                     | `TIKTOK_ADS_REDIRECT_URI`                                         |
+| Google Ads     | `/auth/google-ads/callback`                                 | `GOOGLE_ADS_REDIRECT_URI`                                         |
+| Meta Ads       | `/auth/meta-ads/callback`                                   | `META_ADS_REDIRECT_URI`                                           |
+| Meta WhatsApp  | `/webhooks/whatsapp`, and the domain for Embedded Signup    | `META_WHATSAPP_WEBHOOK_VERIFY_TOKEN`                              |
+| Meta app       | `/privacy-policy/`, `/data-deletion/`, `/terms-of-service/` | `PRIVACY_POLICY_URL`, `DATA_DELETION_URL`, `TERMS_OF_SERVICE_URL` |
+| Stripe         | `/webhooks/stripe`. Sandbox staging only at present         | `STRIPE_PUBLIC_BASE_URL`                                          |
+| QuickLivraison | `/shipping/quicklivraison/webhook`                          | `QUICKLIVRAISON_WEBHOOK_SECRET`                                   |
+| Sendit         | `/shipping/sendit/webhook`                                  |                                                                   |
+| ForceLog       | `/shipping/forcelog/webhook`                                | Each merchant adds it in their own account                        |
+| OzoneExpress   | `/shipping/ozoneexpress/webhook`                            | Each merchant adds it in their own account                        |
+| Ameex          | `/shipping/ameex/webhook`                                   | Each merchant adds it in their own account                        |
+| Olivraison     | `/shipping/olivraison/webhook/<token>`, one per store       | `OLIVRAISON_WEBHOOK_BASE_URL`                                     |
 
 The mobile app must use the new address too.
 
