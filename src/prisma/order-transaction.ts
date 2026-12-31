@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from './prisma.service';
+import { isWriteConflict } from './write-conflict';
 
 const scoped = new WeakSet<object>();
 
@@ -43,9 +44,12 @@ export async function withOrderTransaction<T>(
       );
     } catch (error) {
       if (
-        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-        !['P2034', 'P2002'].includes(error.code) ||
-        attempt === 4
+        attempt === 4 ||
+        !(
+          isWriteConflict(error) ||
+          (error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === 'P2002')
+        )
       )
         throw error;
     }

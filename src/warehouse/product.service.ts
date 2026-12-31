@@ -2568,105 +2568,131 @@ export class ProductService {
    */
   async remove(userId: string, productId: string) {
     const store = await this.stores.requireStore(userId);
-    const product = await this.requireProduct(store.id, productId);
-    const variantIds = product.variants.map((variant) => variant.id);
-
-    const packUses = await this.prisma.productBundleComponent.findMany({
-      where: {
-        componentVariantId: { in: variantIds },
-        bundleProduct: { deletedAt: null, id: { not: productId } },
-      },
-      select: { bundleProduct: { select: { name: true } } },
-      distinct: ['bundleProductId'],
-    });
-    if (packUses.length) {
-      throw new ConflictException({
-        statusCode: 409,
-        error: 'Conflict',
-        reason: 'PRODUCT_IN_PACK',
-        message: `This product is part of ${packUses.length === 1 ? 'a pack' : `${packUses.length} packs`} (${packUses
-          .map((use) => use.bundleProduct.name)
-          .join(', ')}). Remove it from the pack or delete the pack first.`,
-      });
-    }
-
     const deletedAt = new Date();
-    await this.prisma.$transaction(
-      async (tx) => {
-        const items = await tx.inventoryItem.findMany({
-          where: { storeId: store.id, variantId: { in: variantIds } },
-          include: { balances: true },
-        });
-        if (
-          items.some((item) =>
-            item.balances.some((balance) => balance.reserved > 0),
-          )
-        ) {
-          throw new ConflictException({
-            statusCode: 409,
-            error: 'Conflict',
-            reason: 'PRODUCT_STOCK_RESERVED',
-            message:
-              'Stock of this product is reserved for open orders. Finish or cancel those orders first.',
+    // Everything the decision depends on is read inside, on every attempt.
+    const attemptRemove = () =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const product = await tx.warehouseProduct.findFirst({
+            where: { id: productId, storeId: store.id, deletedAt: null },
+            select: { archivedAt: true, variants: { select: { id: true } } },
           });
-        }
-        const writeOff = async (
-          itemId: string,
-          bucket: InventoryBucket,
-          quantity: number,
-        ) => {
-          if (quantity <= 0) return;
-          await moveBucketInTx(tx, store.id, itemId, {
-            type: InventoryMovementType.MANUAL_ADJUSTMENT,
-            bucket,
-            quantityDelta: -quantity,
-            reason: 'Product deleted',
-            referenceType: 'PRODUCT_DELETED',
-            referenceId: productId,
+          if (!product)
+            throw new NotFoundException('Warehouse product not found');
+          const variantIds = product.variants.map((variant) => variant.id);
+
+          const packUses = await tx.productBundleComponent.findMany({
+            where: {
+              componentVariantId: { in: variantIds },
+              bundleProduct: { deletedAt: null, id: { not: productId } },
+            },
+            select: { bundleProduct: { select: { name: true } } },
+            distinct: ['bundleProductId'],
           });
-        };
-        for (const item of items) {
-          const totals = item.balances.reduce(
-            (sum, balance) => ({
-              onHand: sum.onHand + balance.onHand,
-              damaged: sum.damaged + balance.damaged,
-              incoming: sum.incoming + balance.incoming,
-            }),
-            { onHand: 0, damaged: 0, incoming: 0 },
+          if (packUses.length) {
+            throw new ConflictException({
+              statusCode: 409,
+              error: 'Conflict',
+              reason: 'PRODUCT_IN_PACK',
+              message: `This product is part of ${packUses.length === 1 ? 'a pack' : `${packUses.length} packs`} (${packUses
+                .map((use) => use.bundleProduct.name)
+                .join(
+                  ', ',
+                )}). Remove it from the pack or delete the pack first.`,
+            });
+          }
+
+          const items = await tx.inventoryItem.findMany({
+            where: { storeId: store.id, variantId: { in: variantIds } },
+            include: { balances: true },
+          });
+          if (
+            items.some((item) =>
+              item.balances.some((balance) => balance.reserved > 0),
+            )
+          ) {
+            throw new ConflictException({
+              statusCode: 409,
+              error: 'Conflict',
+              reason: 'PRODUCT_STOCK_RESERVED',
+              message:
+                'Stock of this product is reserved for open orders. Finish or cancel those orders first.',
+            });
+          }
+          const writeOff = async (
+            itemId: string,
+            bucket: InventoryBucket,
+            quantity: number,
+          ) => {
+            if (quantity <= 0) return;
+            await moveBucketInTx(tx, store.id, itemId, {
+              type: InventoryMovementType.MANUAL_ADJUSTMENT,
+              bucket,
+              quantityDelta: -quantity,
+              reason: 'Product deleted',
+              referenceType: 'PRODUCT_DELETED',
+              referenceId: productId,
+            });
+          };
+          for (const item of items) {
+            const totals = item.balances.reduce(
+              (sum, balance) => ({
+                onHand: sum.onHand + balance.onHand,
+                damaged: sum.damaged + balance.damaged,
+                incoming: sum.incoming + balance.incoming,
+              }),
+              { onHand: 0, damaged: 0, incoming: 0 },
+            );
+            // Damaged first: on-hand can only go to 0 once nothing is
+            // counted as damaged inside it.
+            await writeOff(item.id, InventoryBucket.DAMAGED, totals.damaged);
+            await writeOff(item.id, InventoryBucket.INCOMING, totals.incoming);
+            await writeOff(item.id, InventoryBucket.ON_HAND, totals.onHand);
+          }
+          await tx.warehouseVariant.updateMany({
+            where: { productId, storeId: store.id },
+            data: { sku: null },
+          });
+          // The Ads module's contract: a deleted product's campaign link is
+          // cleared (the FK's SetNull only fires on a hard delete).
+          await tx.adsCampaign.updateMany({
+            where: { productId },
+            data: { productId: null, productLinkedAt: null },
+          });
+          const result = await tx.warehouseProduct.updateMany({
+            where: { id: productId, storeId: store.id, deletedAt: null },
+            data: {
+              deletedAt,
+              status: WarehouseProductStatus.ARCHIVED,
+              archivedAt: product.archivedAt ?? deletedAt,
+              idempotencyKey: null,
+              idempotencyFingerprint: null,
+              version: { increment: 1 },
+            },
+          });
+          if (result.count === 0) {
+            throw new NotFoundException('Warehouse product not found');
+          }
+        },
+        {
+          maxWait: 10_000,
+          timeout: 30_000,
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        },
+      );
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await attemptRemove();
+        break;
+      } catch (error) {
+        if (!isWriteConflict(error)) throw error;
+        if (attempt === 5) {
+          throw new ConflictException(
+            'Inventory changed concurrently; retry the request',
           );
-          // Damaged first: on-hand can only go to 0 once nothing is
-          // counted as damaged inside it.
-          await writeOff(item.id, InventoryBucket.DAMAGED, totals.damaged);
-          await writeOff(item.id, InventoryBucket.INCOMING, totals.incoming);
-          await writeOff(item.id, InventoryBucket.ON_HAND, totals.onHand);
         }
-        await tx.warehouseVariant.updateMany({
-          where: { productId, storeId: store.id },
-          data: { sku: null },
-        });
-        // The Ads module's contract: a deleted product's campaign link is
-        // cleared (the FK's SetNull only fires on a hard delete).
-        await tx.adsCampaign.updateMany({
-          where: { productId },
-          data: { productId: null, productLinkedAt: null },
-        });
-        const result = await tx.warehouseProduct.updateMany({
-          where: { id: productId, storeId: store.id, deletedAt: null },
-          data: {
-            deletedAt,
-            status: WarehouseProductStatus.ARCHIVED,
-            archivedAt: product.archivedAt ?? deletedAt,
-            idempotencyKey: null,
-            idempotencyFingerprint: null,
-            version: { increment: 1 },
-          },
-        });
-        if (result.count === 0) {
-          throw new NotFoundException('Warehouse product not found');
-        }
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
+      }
+    }
     return { id: productId, deleted: true, deletedAt: deletedAt.toISOString() };
   }
 

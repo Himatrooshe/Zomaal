@@ -1,6 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
 import { InventoryBucket, InventoryMovementType, Prisma } from '@prisma/client';
 
+export { isWriteConflict } from '../prisma/write-conflict';
+
 export type BalanceQuantities = {
   onHand: number;
   reserved: number;
@@ -158,11 +160,4 @@ export async function moveBucketInTx(
       idempotencyKey: movement.idempotencyKey ?? null,
     },
   });
-}
-
-export function isWriteConflict(error: unknown): boolean {
-  return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === 'P2034'
-  );
 }

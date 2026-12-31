@@ -22,6 +22,7 @@ import { PermissionGuard } from '../src/access/permission.guard';
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { GLOBAL_VALIDATION_PIPE_OPTIONS } from '../src/common/validation-pipe.options';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { isWriteConflict } from '../src/prisma/write-conflict';
 import { ProductController } from '../src/warehouse/product.controller';
 import { ProductService } from '../src/warehouse/product.service';
 import { ProductStockService } from '../src/warehouse/product-stock.service';
@@ -590,6 +591,197 @@ postgres('Products, stock views, delete and compare with PostgreSQL', () => {
         variants: [{ variantId: other.variants[0].id, quantity: 1 }],
       })
       .expect(400);
+  });
+
+  describe('deleting a product while something else changes', () => {
+    const remove = (id: string) =>
+      request(server).delete(`/warehouse/products/${id}`);
+    const writeOffs = (productId: string) =>
+      db.inventoryMovement.findMany({
+        where: { referenceType: 'PRODUCT_DELETED', referenceId: productId },
+        select: { bucket: true, quantityDelta: true },
+      });
+
+    /** Runs `step` around the first transaction of the next request. */
+    function interfere(
+      step: 'before it starts' | 'after its snapshot',
+      change: () => Promise<unknown>,
+    ) {
+      const real = db.$transaction.bind(db) as unknown as (
+        work: (tx: Prisma.TransactionClient) => Promise<unknown>,
+        options: object,
+      ) => Promise<unknown>;
+      const spy = jest.spyOn(db, '$transaction');
+      spy.mockImplementationOnce(
+        async (
+          work: (tx: Prisma.TransactionClient) => Promise<unknown>,
+          options: object,
+        ) => {
+          if (step === 'before it starts') {
+            await change();
+            return real(work, options);
+          }
+          return real(async (tx) => {
+            // The first statement fixes what this transaction can see.
+            await tx.$queryRaw`SELECT 1 FROM "InventoryBalance" LIMIT 1`;
+            await change();
+            return work(tx);
+          }, options);
+        },
+      );
+      return spy;
+    }
+
+    it('reads the stock again when it changed in between', async () => {
+      const p = await product([8, 0]);
+      const itemId = p.variants[0].inventoryItemId!;
+      const spy = interfere('after its snapshot', () =>
+        adjust(itemId, 'ON_HAND', 2),
+      );
+      try {
+        await remove(p.id).expect(200);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await writeOffs(p.id)).toEqual([
+        { bucket: 'ON_HAND', quantityDelta: -10 },
+      ]);
+    });
+
+    it('refuses when the stock was reserved in between', async () => {
+      const p = await product([8, 0]);
+      const itemId = p.variants[0].inventoryItemId!;
+      const spy = interfere('after its snapshot', () =>
+        adjust(itemId, 'RESERVED', 1),
+      );
+      try {
+        const refused = await remove(p.id).expect(409);
+        expect(refused.body).toMatchObject({
+          reason: 'PRODUCT_STOCK_RESERVED',
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await writeOffs(p.id)).toEqual([]);
+      await request(server).get(`/warehouse/products/${p.id}`).expect(200);
+    });
+
+    it('refuses when the product was put in a pack in between', async () => {
+      const p = await product([1, 0]);
+      const spy = interfere('before it starts', async () => {
+        const pack = await db.warehouseProduct.create({
+          data: { storeId, name: 'Test pack', kind: 'BUNDLE' },
+        });
+        await db.productBundleComponent.create({
+          data: {
+            bundleProductId: pack.id,
+            componentVariantId: p.variants[0].id,
+            quantity: 1,
+            position: 0,
+          },
+        });
+      });
+      try {
+        const refused = await remove(p.id).expect(409);
+        expect(refused.body).toMatchObject({ reason: 'PRODUCT_IN_PACK' });
+      } finally {
+        spy.mockRestore();
+        // Its variant could not be cleaned up while a pack uses it.
+        await db.productBundleComponent.deleteMany({
+          where: { componentVariantId: p.variants[0].id },
+        });
+      }
+      expect(await writeOffs(p.id)).toEqual([]);
+    });
+
+    it('recognizes a conflict that only COMMIT finds', async () => {
+      const p = await product([5, 5]);
+      const [first, second] = p.variants.map((v) => v.inventoryItemId!);
+      const options = {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      };
+      // Each reads both balances and writes the other one's half.
+      const step = async (tx: Prisma.TransactionClient, itemId: string) => {
+        await tx.inventoryBalance.findMany({
+          where: { inventoryItemId: { in: [first, second] } },
+        });
+        await tx.inventoryBalance.updateMany({
+          where: { inventoryItemId: itemId },
+          data: { version: { increment: 1 } },
+        });
+      };
+      let reachedCommit = false;
+      const error = await db
+        .$transaction(async (tx) => {
+          await step(tx, first);
+          await db.$transaction((other) => step(other, second), options);
+          reachedCommit = true;
+        }, options)
+        .catch((e: unknown) => e);
+      expect(reachedCommit).toBe(true);
+      expect(isWriteConflict(error)).toBe(true);
+    });
+
+    it('answers 200 or "reserved", never 500, and keeps stock and journal equal', async () => {
+      const answers: Record<number, number> = {};
+      for (let round = 0; round < 25; round += 1) {
+        const p = await product([8, 6]);
+        const itemIds = p.variants.map((v) => v.inventoryItemId!);
+        await adjust(itemIds[0], 'DAMAGED', 2);
+        await adjust(itemIds[1], 'INCOMING', 3);
+        const change = async (itemId: string, reserve: boolean) => {
+          for (let i = 0; i < 4; i += 1) {
+            // These may lose against each other; only the delete is judged.
+            await adjust(itemId, 'ON_HAND', 1).catch(() => undefined);
+            if (reserve && i === 1)
+              await adjust(itemId, 'RESERVED', 1).catch(() => undefined);
+          }
+        };
+        const [response] = await Promise.all([
+          remove(p.id),
+          change(itemIds[0], false),
+          change(itemIds[1], round % 2 === 1),
+        ]);
+        answers[response.status] = (answers[response.status] ?? 0) + 1;
+        expect([200, 409]).toContain(response.status);
+        if (response.status === 409)
+          expect(response.body).toMatchObject({
+            reason: 'PRODUCT_STOCK_RESERVED',
+          });
+
+        const row = await db.warehouseProduct.findUniqueOrThrow({
+          where: { id: p.id },
+        });
+        expect(row.deletedAt !== null).toBe(response.status === 200);
+        const written = await writeOffs(p.id);
+        if (response.status === 409) expect(written).toEqual([]);
+        for (const inventoryItemId of itemIds) {
+          const balance = await db.inventoryBalance.findFirstOrThrow({
+            where: { inventoryItemId },
+          });
+          const journal = await db.inventoryMovement.groupBy({
+            by: ['bucket'],
+            where: { inventoryItemId },
+            _sum: { quantityDelta: true },
+          });
+          const total = (bucket: string) =>
+            journal.find((entry) => entry.bucket === bucket)?._sum
+              .quantityDelta ?? 0;
+          expect({
+            onHand: total('ON_HAND'),
+            reserved: total('RESERVED'),
+            damaged: total('DAMAGED'),
+            incoming: total('INCOMING'),
+          }).toEqual({
+            onHand: balance.onHand,
+            reserved: balance.reserved,
+            damaged: balance.damaged,
+            incoming: balance.incoming,
+          });
+        }
+      }
+      expect(answers[200]).toBeGreaterThan(0);
+    }, 60_000);
   });
 
   it('soft-deletes a product, keeps its history and frees it from lists', async () => {

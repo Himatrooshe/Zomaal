@@ -18,6 +18,7 @@ import {
   ShopProductStatus,
 } from '@prisma/client';
 import { signalPackagingStockChanged } from '../common/packaging-stock-signal';
+import { isWriteConflict } from '../prisma/write-conflict';
 import { PrismaService } from '../prisma/prisma.service';
 import { orderNumberLabel } from '../zomaal-shop/shop-pricing.util';
 import {
@@ -296,8 +297,9 @@ export class PackagingService {
       .catch(async (error: unknown) => {
         // Two taps at once: the loser hits the unique key; return the winner.
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          (error.code === 'P2002' || error.code === 'P2034')
+          isWriteConflict(error) ||
+          (error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === 'P2002')
         ) {
           const winner = await this.prisma.packagingMaterial.findUnique({
             where: {
@@ -810,11 +812,4 @@ async function attachImage(
     where: { id: packagingMaterialId },
     data: { imageObjectName: asset.objectName },
   });
-}
-
-function isWriteConflict(error: unknown): boolean {
-  return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === 'P2034'
-  );
 }
