@@ -64,7 +64,8 @@ export class QuickLivraisonSyncService {
     );
     const connections = await this.prisma.quickLivraisonConnection.findMany({
       where: {
-        user: userWithActiveAccountWhere(startedAt),
+        // The store owns the connection; its own userId is only history.
+        store: { user: userWithActiveAccountWhere(startedAt) },
         OR: [
           { lastSyncedAt: null },
           { lastSyncedAt: { lte: staleBefore } },

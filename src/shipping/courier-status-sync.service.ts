@@ -103,20 +103,19 @@ export class CourierStatusSyncService {
   }
 
   async syncAllActiveConnections() {
-    const user = userWithActiveAccountWhere(new Date());
     const query = {
-      where: { user },
+      // The store owns the connection; its own userId is only history.
+      where: { store: { user: userWithActiveAccountWhere(new Date()) } },
       select: { storeId: true },
       orderBy: { lastSyncedAt: { sort: 'asc', nulls: 'first' } },
       take: MAX_STORES,
     } as const;
-    const storeOwned = { ...query, where: { store: { user } } };
     const [forceLog, ozone, ameex, cathedis, digylog] = await Promise.all([
       this.prisma.forceLogConnection.findMany(query),
       this.prisma.ozoneExpressConnection.findMany(query),
       this.prisma.ameexConnection.findMany(query),
-      this.prisma.cathedisConnection.findMany(storeOwned),
-      this.prisma.digylogConnection.findMany(storeOwned),
+      this.prisma.cathedisConnection.findMany(query),
+      this.prisma.digylogConnection.findMany(query),
     ]);
     // The couriers are independent, so a slow one does not delay the others.
     const [
