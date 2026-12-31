@@ -881,8 +881,10 @@ postgres('Expenses production regressions with PostgreSQL', () => {
   );
 
   it('keeps synced daily ad spend (including removed campaigns) in its provider calendar month and exposes missing rates', async () => {
-    const now = new Date(),
-      month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    // The current month in Asia/Dhaka (UTC+6, no DST), as the request below asks.
+    const month = new Date(Date.now() + 6 * 3_600_000)
+      .toISOString()
+      .slice(0, 7);
     const connection = await db.adsConnection.create({
       data: {
         storeId,
