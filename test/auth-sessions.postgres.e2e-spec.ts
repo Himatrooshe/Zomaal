@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
@@ -70,7 +70,13 @@ postgres('Sign-in and sessions through HTTP and PostgreSQL', () => {
         ConfigModule.forRoot({
           isGlobal: true,
           ignoreEnvFile: true,
-          load: [() => ({ JWT_SECRET: randomUUID() + randomUUID() })],
+          load: [
+            () => ({
+              JWT_SECRET: randomUUID() + randomUUID(),
+              OTP_SEND_MAX_PER_IP_PER_HOUR: '5',
+              OTP_SEND_MAX_PER_HOUR: '8',
+            }),
+          ],
         }),
         PrismaModule,
         RedisModule,
@@ -210,5 +216,91 @@ postgres('Sign-in and sessions through HTTP and PostgreSQL', () => {
         }).expect(200);
       },
     );
+  });
+
+  describe('sending codes', () => {
+    /** The proxy in front of the API puts the client address last. */
+    const from = (address: string, path: string, body: object, token = '') =>
+      request(server)
+        .post(path)
+        .set('x-forwarded-for', address)
+        .set('authorization', `Bearer ${token}`)
+        .send(body);
+
+    it('allows three codes per phone across channels and routes', async () => {
+      const phone = newPhone();
+      await db.user.create({ data: { phone } });
+      const body = { phone, channel: 'sms' };
+
+      await from('198.51.100.1', '/auth/send-otp', body).expect(200);
+      await from('198.51.100.1', '/auth/send-otp', {
+        phone,
+        channel: 'whatsapp',
+      }).expect(200);
+      await from('198.51.100.1', '/auth/forgot-password/request', body).expect(
+        200,
+      );
+      await from('198.51.100.1', '/auth/send-otp', body).expect(429);
+      await from('198.51.100.1', '/auth/forgot-password/request', body).expect(
+        429,
+      );
+      expect(otp.sendOtp).toHaveBeenCalledTimes(3);
+    });
+
+    it('limits one client across numbers and routes, even with forged addresses', async () => {
+      const signedIn = await post('/auth/verify-otp', {
+        phone: newPhone(),
+        otp: CODE,
+      }).expect(200);
+      const { accessToken } = signedIn.body as Tokens;
+      const routes = [
+        '/auth/send-otp',
+        '/auth/forgot-password/request',
+        '/auth/change-phone/request',
+      ];
+
+      for (let i = 0; i < 5; i++) {
+        await from(
+          `203.0.113.${i}, 198.51.100.2`,
+          routes[i % 3],
+          { phone: newPhone() },
+          accessToken,
+        ).expect(200);
+      }
+      otp.sendOtp.mockClear();
+      for (const route of routes) {
+        await from(
+          '203.0.113.99, 198.51.100.2',
+          route,
+          { phone: newPhone() },
+          accessToken,
+        ).expect(429);
+      }
+      expect(otp.sendOtp).not.toHaveBeenCalled();
+
+      await from('198.51.100.3', '/auth/send-otp', {
+        phone: newPhone(),
+      }).expect(200);
+    });
+
+    it('stops at the hourly total and logs an error', async () => {
+      const log = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      for (let i = 0; i < 8; i++) {
+        await from(`198.51.100.${10 + i}`, '/auth/send-otp', {
+          phone: newPhone(),
+        }).expect(200);
+      }
+      expect(log).not.toHaveBeenCalled();
+
+      await from('198.51.100.30', '/auth/send-otp', {
+        phone: newPhone(),
+      }).expect(429);
+
+      expect(otp.sendOtp).toHaveBeenCalledTimes(8);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('OTP_SEND_MAX_PER_HOUR (8) reached'),
+      );
+      log.mockRestore();
+    });
   });
 });

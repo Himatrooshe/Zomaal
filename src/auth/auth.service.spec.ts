@@ -44,6 +44,7 @@ function build() {
       configService as never,
     ),
     new OtpCountriesService(configService as never),
+    { assertCanSend: jest.fn() } as never,
   );
 
   return { service, prisma, jwtService, configService, otpProvider };
@@ -69,6 +70,7 @@ function buildWithRealJwt() {
     { assert: jest.fn(), clear: jest.fn() } as never,
     new AuthTokensService(prisma as never, jwtService, configService as never),
     new OtpCountriesService(configService as never),
+    { assertCanSend: jest.fn() } as never,
   );
   return { service, prisma, jwtService, otpProvider };
 }

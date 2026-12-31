@@ -5,6 +5,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { OtpCountriesService } from './otp-countries.service';
+import { OtpSendLimitService } from './otp-send-limit.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { TwilioOtpProvider } from '../providers/twilio-otp.provider';
 import { DevelopmentOtpProvider } from '../providers/development-otp.provider';
@@ -28,6 +29,7 @@ import { AuthTokensModule } from './auth-tokens.module';
   providers: [
     AuthService,
     OtpCountriesService,
+    OtpSendLimitService,
     JwtStrategy,
     TwilioOtpProvider,
     DevelopmentOtpProvider,

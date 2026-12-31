@@ -17,6 +17,7 @@ import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { RateLimitService } from '../redis/rate-limit.service';
 import { AuthTokensService } from './auth-tokens.service';
 import { OtpCountriesService } from './otp-countries.service';
+import { OtpSendLimitService } from './otp-send-limit.service';
 import type { JwtTokenPayload } from './interfaces/jwt-payload.interface';
 import { LoginDto } from './dto/login.dto';
 import { ResetPasswordDto } from './dto/forgot-password.dto';
@@ -36,19 +37,15 @@ export class AuthService {
     private rateLimit: RateLimitService,
     private tokens: AuthTokensService,
     private otpCountries: OtpCountriesService,
+    private otpSendLimit: OtpSendLimitService,
   ) {}
 
-  async sendOtp(sendOtpDto: SendOtpDto) {
+  async sendOtp(sendOtpDto: SendOtpDto, address?: string) {
     const { phone, channel = 'sms' } = sendOtpDto;
     await this.assertPhoneCanSignIn(phone);
     this.otpCountries.assertChannelAvailable(phone, channel);
 
-    await this.assertRateLimit(
-      `auth:otp:send:${channel}:${phone}`,
-      3,
-      10 * 60,
-      'Too many OTP requests. Please try again later.',
-    );
+    await this.otpSendLimit.assertCanSend(phone, address);
 
     // Call Twilio provider
     await this.otpProvider.sendOtp(phone, channel);
@@ -151,7 +148,7 @@ export class AuthService {
   // must stay unique, so — unlike name/photo/address — it cannot just be
   // written directly. Request sends an OTP to the *new* number; confirm
   // verifies it before the swap actually happens, exactly like sign-up.
-  async requestPhoneChange(userId: string, dto: SendOtpDto) {
+  async requestPhoneChange(userId: string, dto: SendOtpDto, address?: string) {
     const { phone, channel = 'sms' } = dto;
     this.otpCountries.assertAllowed(phone);
     this.otpCountries.assertChannelAvailable(phone, channel);
@@ -179,6 +176,7 @@ export class AuthService {
       throw new ConflictException('Phone number already in use');
     }
 
+    await this.otpSendLimit.assertCanSend(phone, address);
     await this.otpProvider.sendOtp(phone, channel);
 
     return { message: 'OTP sent successfully' };
@@ -279,13 +277,13 @@ export class AuthService {
   // Forgot password, step 1. The response is identical whether or not the
   // number has an account, so the endpoint can't be used to discover users;
   // an OTP is only actually sent (and paid for) when the account exists.
-  async requestPasswordReset(phone: string, channel: OtpChannel = 'sms') {
-    await this.assertRateLimit(
-      `auth:password-reset:request:${phone}`,
-      3,
-      10 * 60,
-      'Too many password reset requests. Please try again later.',
-    );
+  async requestPasswordReset(
+    phone: string,
+    channel: OtpChannel = 'sms',
+    address?: string,
+  ) {
+    // Counted whether or not the account exists, so a 429 reveals nothing.
+    await this.otpSendLimit.assertCanSend(phone, address);
 
     const user = await this.prisma.user.findUnique({
       where: { phone },

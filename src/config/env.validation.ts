@@ -239,6 +239,8 @@ export function validateEnvironment(
   for (const [name, maximum] of [
     ['SNAPCHAT_ADS_HTTP_TIMEOUT_MS', 60000],
     ['SNAPCHAT_ADS_OAUTH_STATE_TTL_SECONDS', 1800],
+    ['OTP_SEND_MAX_PER_IP_PER_HOUR', 100000],
+    ['OTP_SEND_MAX_PER_HOUR', 100000],
   ] as const) {
     const value = asString(config[name]);
     if (

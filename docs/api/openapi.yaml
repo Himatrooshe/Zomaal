@@ -126,7 +126,7 @@ paths:
         - Auth
   /auth/send-otp:
     post:
-      description: 'Requires `Content-Type: application/json`. Requests a six-digit OTP by SMS (default) or WhatsApp. This endpoint does not require an access token and is limited to three requests per phone/channel in ten minutes. A number from a country not listed by GET /auth/countries gets 400 unless it already belongs to an account.'
+      description: 'Requires `Content-Type: application/json`. Requests a six-digit OTP by SMS (default) or WhatsApp. This endpoint does not require an access token and is limited to three codes per phone in ten minutes (SMS and WhatsApp together, shared with the password reset and phone change codes), plus hourly limits per client address and for the whole server. A number from a country not listed by GET /auth/countries gets 400 unless it already belongs to an account.'
       operationId: Auth_sendOtp
       parameters: []
       requestBody:

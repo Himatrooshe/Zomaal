@@ -5,6 +5,7 @@ import {
   Header,
   HttpCode,
   HttpStatus,
+  Ip,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -133,7 +134,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Send OTP to phone number',
     description:
-      'Requires `Content-Type: application/json`. Requests a six-digit OTP by SMS (default) or WhatsApp. This endpoint does not require an access token and is limited to three requests per phone/channel in ten minutes. A number from a country not listed by GET /auth/countries gets 400 unless it already belongs to an account.',
+      'Requires `Content-Type: application/json`. Requests a six-digit OTP by SMS (default) or WhatsApp. This endpoint does not require an access token and is limited to three codes per phone in ten minutes (SMS and WhatsApp together, shared with the password reset and phone change codes), plus hourly limits per client address and for the whole server. A number from a country not listed by GET /auth/countries gets 400 unless it already belongs to an account.',
   })
   @ApiBody({
     type: SendOtpDto,
@@ -168,8 +169,8 @@ export class AuthController {
       'OTP provider is not configured or temporarily unavailable. Retry later.',
     type: ApiErrorDto,
   })
-  sendOtp(@Body() sendOtpDto: SendOtpDto) {
-    return this.authService.sendOtp(sendOtpDto);
+  sendOtp(@Body() sendOtpDto: SendOtpDto, @Ip() address: string) {
+    return this.authService.sendOtp(sendOtpDto, address);
   }
 
   @Post('verify-otp')
@@ -277,8 +278,15 @@ export class AuthController {
     description: 'OTP provider is not configured.',
     type: ApiErrorDto,
   })
-  requestPasswordReset(@Body() dto: ForgotPasswordRequestDto) {
-    return this.authService.requestPasswordReset(dto.phone, dto.channel);
+  requestPasswordReset(
+    @Body() dto: ForgotPasswordRequestDto,
+    @Ip() address: string,
+  ) {
+    return this.authService.requestPasswordReset(
+      dto.phone,
+      dto.channel,
+      address,
+    );
   }
 
   @Post('forgot-password/verify')
@@ -412,8 +420,12 @@ export class AuthController {
     description: 'More than 3 change requests in 10 minutes.',
     type: ApiErrorDto,
   })
-  requestPhoneChange(@CurrentUser() user: JwtPayload, @Body() dto: SendOtpDto) {
-    return this.authService.requestPhoneChange(user.userId, dto);
+  requestPhoneChange(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: SendOtpDto,
+    @Ip() address: string,
+  ) {
+    return this.authService.requestPhoneChange(user.userId, dto, address);
   }
 
   @Post('change-phone/confirm')
