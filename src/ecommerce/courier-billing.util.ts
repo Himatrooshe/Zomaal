@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
  * `statusAt` is when the courier last changed the parcel status.
  * `trackingNumber` is the courier's own parcel code (also its return reference).
  * Mirrors the order-status CTE: dispatch shipments (Sendit, QuickLivraison,
- * ForceLog, OzoneExpress), plus Ameex parcels linked through timeline events
+ * ForceLog, OzoneExpress, Olivraison, Cathedis, Digylog), plus Ameex parcels linked through timeline events
  * for orders with no dispatch.
  */
 export const COURIER_PARCEL_CTE = Prisma.sql`
@@ -17,8 +17,7 @@ export const COURIER_PARCEL_CTE = Prisma.sql`
     FROM "EcommerceOrderEvent" events
     INNER JOIN "AmeexShipment" am ON am."id"=events."metadata"->>'shipmentId'
     INNER JOIN "EcommerceOrder" o ON o."id"=events."orderId"
-    INNER JOIN "EcommerceConnection" c ON c."id"=o."connectionId"
-    INNER JOIN "Store" st ON st."id"=c."storeId" AND st."userId"=am."userId"
+    INNER JOIN "EcommerceConnection" c ON c."id"=o."connectionId" AND c."storeId"=am."storeId"
     WHERE events."metadata"->>'carrier'='AMEEX'
       AND NOT EXISTS (SELECT 1 FROM "EcommerceOrderDispatch" d WHERE d."orderId"=o."id")
     ORDER BY events."orderId",am."providerUpdatedAt" DESC NULLS LAST,am."updatedAt" DESC
@@ -26,18 +25,22 @@ export const COURIER_PARCEL_CTE = Prisma.sql`
     SELECT
       dispatch."orderId" AS "orderId",
       UPPER(dispatch."provider") AS "courier",
-      COALESCE(sendit."normalizedStatus", quick."normalizedStatus", forcelog."normalizedStatus", ozone."normalizedStatus") AS "normalizedStatus",
-      COALESCE(sendit."codAmount", quick."codAmount", forcelog."codAmount", ozone."codAmount") AS "codAmount",
-      COALESCE(sendit."fee", quick."fee", forcelog."fee", ozone."fee") AS "fee",
-      COALESCE(sendit."currency", quick."currency", forcelog."currency", ozone."currency") AS "currency",
+      COALESCE(sendit."normalizedStatus", quick."normalizedStatus", forcelog."normalizedStatus", ozone."normalizedStatus", olivraison."normalizedStatus", cathedis."normalizedStatus", digylog."normalizedStatus") AS "normalizedStatus",
+      COALESCE(sendit."codAmount", quick."codAmount", forcelog."codAmount", ozone."codAmount", olivraison."codAmount", cathedis."codAmount", digylog."codAmount") AS "codAmount",
+      COALESCE(sendit."fee", quick."fee", forcelog."fee", ozone."fee", olivraison."fee", cathedis."fee", digylog."fee") AS "fee",
+      COALESCE(sendit."currency", quick."currency", forcelog."currency", ozone."currency", olivraison."currency", cathedis."currency", digylog."currency") AS "currency",
       COALESCE(
         sendit."lastActionAt", sendit."providerUpdatedAt", sendit."updatedAt",
         quick."lastActionAt", quick."providerUpdatedAt", quick."updatedAt",
         forcelog."lastActionAt", forcelog."providerUpdatedAt", forcelog."updatedAt",
-        ozone."lastActionAt", ozone."providerUpdatedAt", ozone."updatedAt"
+        ozone."lastActionAt", ozone."providerUpdatedAt", ozone."updatedAt",
+        olivraison."lastActionAt", olivraison."providerUpdatedAt", olivraison."updatedAt",
+        cathedis."lastActionAt", cathedis."providerUpdatedAt", cathedis."updatedAt",
+        digylog."lastActionAt", digylog."providerUpdatedAt", digylog."updatedAt"
       ) AS "statusAt",
       COALESCE(
         sendit."providerCode", quick."providerCode", forcelog."providerCode", ozone."providerCode",
+        olivraison."providerCode", cathedis."providerCode", digylog."providerCode",
         dispatch."providerTracking", dispatch."merchantTracking"
       ) AS "trackingNumber"
     FROM "EcommerceOrderDispatch" dispatch
@@ -45,6 +48,9 @@ export const COURIER_PARCEL_CTE = Prisma.sql`
     LEFT JOIN "QuickLivraisonShipment" quick ON quick."dispatchId" = dispatch."id"
     LEFT JOIN "ForceLogShipment" forcelog ON forcelog."dispatchId" = dispatch."id"
     LEFT JOIN "OzoneExpressShipment" ozone ON ozone."dispatchId" = dispatch."id"
+    LEFT JOIN "OlivraisonShipment" olivraison ON olivraison."dispatchId" = dispatch."id"
+    LEFT JOIN "CathedisShipment" cathedis ON cathedis."dispatchId" = dispatch."id"
+    LEFT JOIN "DigylogShipment" digylog ON digylog."dispatchId" = dispatch."id"
     UNION ALL
     SELECT "orderId",'AMEEX',"normalizedStatus","codAmount","fee","currency","statusAt","trackingNumber" FROM ameex_parcel
   )

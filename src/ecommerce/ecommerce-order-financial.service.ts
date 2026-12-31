@@ -578,6 +578,105 @@ export class EcommerceOrderFinancialService {
     return result;
   }
 
+  /**
+   * A courier status is saved before the order's ledger, stock and COD status.
+   * If the process dies in between, the parcel is already final, so no later
+   * status sync looks at it again. Finds those parcels and finishes them.
+   */
+  async repairInterruptedOutcomes(since: Date, limit = 200) {
+    const failed = [...TERMINAL_FAILURE_STATUSES];
+    const changedTo = (statuses: ShippingShipmentStatus[]) => {
+      const is = {
+        normalizedStatus: { in: statuses },
+        updatedAt: { gte: since },
+      };
+      return {
+        OR: [
+          { senditShipment: { is } },
+          { quickLivraisonShipment: { is } },
+          { forceLogShipment: { is } },
+          { ozoneExpressShipment: { is } },
+          { olivraisonShipment: { is } },
+          { cathedisShipment: { is } },
+          { digylogShipment: { is } },
+        ],
+      };
+    };
+    const dispatches = await this.prisma.ecommerceOrderDispatch.findMany({
+      where: {
+        OR: [
+          {
+            ...changedTo([ShippingShipmentStatus.DELIVERED]),
+            order: {
+              financialEvents: {
+                none: {
+                  type: { in: ['REVENUE_RECOGNIZED', PARTIAL_SALE_TYPE] },
+                },
+              },
+            },
+          },
+          {
+            ...changedTo(failed),
+            order: {
+              OR: [
+                { codStatus: 'PENDING' },
+                { lines: { some: { stockStatus: 'RESERVED' } } },
+              ],
+            },
+          },
+        ],
+      },
+      select: { id: true },
+      take: limit,
+    });
+    // Ameex parcels have no dispatch; they are matched by order reference.
+    const ameex = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT am."id" FROM "AmeexShipment" am
+      WHERE am."updatedAt" >= ${since} AND am."reference" IS NOT NULL
+        AND am."normalizedStatus" IN ('DELIVERED', ${Prisma.join(
+          failed.map(
+            (status) => Prisma.sql`${status}::"ShippingShipmentStatus"`,
+          ),
+        )})
+        AND EXISTS (
+          SELECT 1 FROM "EcommerceOrder" o
+          INNER JOIN "EcommerceConnection" c ON c."id" = o."connectionId"
+          WHERE c."storeId" = am."storeId"
+            AND (o."id" = am."reference" OR o."orderName" = am."reference")
+            AND NOT EXISTS (
+              SELECT 1 FROM "EcommerceOrderDispatch" d WHERE d."orderId" = o."id"
+            )
+            AND CASE WHEN am."normalizedStatus" = 'DELIVERED' THEN NOT EXISTS (
+              SELECT 1 FROM "EcommerceOrderFinancialEvent" f
+              WHERE f."orderId" = o."id"
+                AND f."type" IN ('REVENUE_RECOGNIZED', ${PARTIAL_SALE_TYPE})
+            ) ELSE EXISTS (
+              SELECT 1 FROM "EcommerceOrderLine" l
+              WHERE l."orderId" = o."id" AND l."stockStatus" = 'RESERVED'
+            ) END
+        )
+      LIMIT ${limit}`;
+    const result = { repaired: 0, failed: 0 };
+    const repair = async (parcel: string, run: () => Promise<unknown>) => {
+      try {
+        await run();
+        result.repaired += 1;
+      } catch (error) {
+        result.failed += 1;
+        this.logger.warn(
+          `Could not finish ${parcel}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    };
+    for (const { id } of dispatches)
+      await repair(`dispatch ${id}`, () => this.syncFromDispatchId(id));
+    for (const { id } of ameex)
+      await repair(`Ameex parcel ${id}`, () =>
+        this.syncFromAmeexShipmentId(id),
+      );
+    return result;
+  }
+
   private async syncFromDispatchIdLocked(dispatchId: string) {
     const dispatch = await this.prisma.ecommerceOrderDispatch.findUnique({
       where: { id: dispatchId },

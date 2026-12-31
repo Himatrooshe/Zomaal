@@ -4,7 +4,16 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { EcommercePlatform, Prisma, PrismaClient } from '@prisma/client';
+import {
+  EcommercePlatform,
+  Prisma,
+  PrismaClient,
+  type ShippingShipmentStatus,
+} from '@prisma/client';
+import {
+  courierBillingSql,
+  type CourierBillingRow,
+} from '../src/ecommerce/courier-billing.util';
 import { Pool } from 'pg';
 import request from 'supertest';
 import { GLOBAL_VALIDATION_PIPE_OPTIONS } from '../src/common/validation-pipe.options';
@@ -713,6 +722,7 @@ postgres(
           ameex as never,
           synced() as never,
           synced() as never,
+          financial,
         ).syncAllActiveConnections();
         for (const courier of [forceLog, ozone, ameex]) {
           expect(courier.sync).toHaveBeenCalledWith(storeId, expect.anything());
@@ -786,6 +796,150 @@ postgres(
         await expect(digylog.refresh(stores[1], code)).rejects.toThrow(
           'Connect your Digylog account first',
         );
+      });
+
+      const couriers = [
+        'SENDIT',
+        'QUICKLIVRAISON',
+        'FORCELOG',
+        'OZONEEXPRESS',
+        'OLIVRAISON',
+        'CATHEDIS',
+        'DIGYLOG',
+        'AMEEX',
+      ] as const;
+
+      /** A parcel of `courier` for a new order, stored as its sync stores it. */
+      async function parcel(
+        courier: (typeof couriers)[number],
+        normalizedStatus: ShippingShipmentStatus,
+      ) {
+        const { order } = await manualOrder('Casablanca');
+        const data = {
+          storeId: stores[0],
+          providerCode: `PAR-${randomUUID()}`,
+          providerStatus: 'TEST',
+          normalizedStatus,
+          codAmount: 215,
+          fee: 25,
+          currency: 'MAD',
+        };
+        if (courier === 'AMEEX') {
+          const shipment = await db.ameexShipment.create({
+            data: { ...data, rawInfo: undefined } as never,
+          });
+          await db.ecommerceOrderEvent.create({
+            data: {
+              orderId: order.id,
+              providerEventId: randomUUID(),
+              source: 'AMEEX',
+              type: 'SHIPPED',
+              title: 'Test',
+              occurredAt: new Date(),
+              metadata: { carrier: 'AMEEX', shipmentId: shipment.id },
+            },
+          });
+          return order;
+        }
+        const dispatch = await db.ecommerceOrderDispatch.create({
+          data: {
+            orderId: order.id,
+            provider: courier,
+            merchantTracking: `ORD-${randomUUID()}`,
+            providerTracking: data.providerCode,
+            status: 'DISPATCHED',
+          },
+        });
+        const linked = { ...data, dispatchId: dispatch.id };
+        const recipient = {
+          recipientName: 'Test',
+          recipientPhone: '0600000000',
+          address: 'Test',
+        };
+        const create = {
+          SENDIT: () =>
+            db.senditShipment.create({ data: { ...linked, ...recipient } }),
+          QUICKLIVRAISON: () =>
+            db.quickLivraisonShipment.create({ data: linked as never }),
+          FORCELOG: () => db.forceLogShipment.create({ data: linked }),
+          OZONEEXPRESS: () =>
+            db.ozoneExpressShipment.create({ data: linked as never }),
+          OLIVRAISON: () => db.olivraisonShipment.create({ data: linked }),
+          CATHEDIS: () => db.cathedisShipment.create({ data: linked }),
+          DIGYLOG: () => db.digylogShipment.create({ data: linked }),
+        }[courier];
+        await create();
+        return order;
+      }
+
+      it.each(couriers)(
+        'counts a delivered %s parcel in Home totals and courier billing',
+        async (courier) => {
+          const read = async () => {
+            const status = await ecommerce.getOrderStatusSummary(users[0], {});
+            const billing = await db.$queryRaw<CourierBillingRow[]>(
+              courierBillingSql(stores[0], Prisma.empty),
+            );
+            const rows = billing.filter(
+              (item) =>
+                item.courier === courier && item.outcome === 'delivered',
+            );
+            return {
+              delivered: status.delivered.orders,
+              parcels: rows.reduce((sum, row) => sum + Number(row.parcels), 0),
+              fees: rows.reduce((sum, row) => sum + Number(row.fees), 0),
+            };
+          };
+          const before = await read();
+          await parcel(courier, 'DELIVERED');
+          expect(await read()).toEqual({
+            delivered: before.delivered + 1,
+            parcels: before.parcels + 1,
+            fees: before.fees + 25,
+          });
+        },
+      );
+
+      it('books a delivered parcel whose accounting was interrupted, once', async () => {
+        const order = await parcel('FORCELOG', 'DELIVERED');
+        const open = await parcel('DIGYLOG', 'IN_TRANSIT');
+        // Ameex: saved as delivered, but the order never got its event.
+        const { order: ameexOrder } = await manualOrder('Casablanca');
+        await db.ameexShipment.create({
+          data: {
+            storeId: stores[0],
+            providerCode: `PAR-${randomUUID()}`,
+            providerStatus: 'TEST',
+            normalizedStatus: 'DELIVERED',
+            reference: ameexOrder.id,
+          },
+        });
+        const idle = {
+          sync: jest.fn().mockResolvedValue({ refreshed: 0, failed: 0 }),
+        };
+        const schedule = new CourierStatusSyncService(
+          db as never,
+          {} as never,
+          idle as never,
+          idle as never,
+          {
+            sync: jest.fn().mockResolvedValue({ failed: 0, importFailed: 0 }),
+          } as never,
+          idle as never,
+          idle as never,
+          financial,
+        );
+        const booked = (orderId: string) =>
+          db.ecommerceOrderFinancialEvent.count({
+            where: { orderId, type: 'REVENUE_RECOGNIZED' },
+          });
+        expect(await booked(order.id)).toBe(0);
+        await schedule.syncAllActiveConnections();
+        expect(await booked(order.id)).toBe(1);
+        await schedule.syncAllActiveConnections();
+        expect(await booked(order.id)).toBe(1);
+        expect(await booked(open.id)).toBe(0);
+        expect(await booked(ameexOrder.id)).toBe(1);
       });
 
       it('refuses a cancelled blacklisted order without calling the courier', async () => {

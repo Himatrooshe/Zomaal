@@ -4,6 +4,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { userWithActiveAccountWhere } from '../billing/subscription-status.util';
+import { EcommerceOrderFinancialService } from '../ecommerce/ecommerce-order-financial.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RateLimitService } from '../redis/rate-limit.service';
 import { AmeexShipmentService } from './ameex-shipment.service';
@@ -16,6 +17,7 @@ type CallbackCourier = 'FORCELOG' | 'OZONEEXPRESS' | 'AMEEX' | 'DIGYLOG';
 type Courier = CallbackCourier | 'CATHEDIS';
 
 const MAX_STORES = 200;
+const REPAIR_WINDOW_MS = 7 * 86_400_000;
 const PARCELS_PER_STORE = 100;
 // Ameex accepts at most 25 codes per tracking request; its import pages, newest
 // parcels included, already carry the current status.
@@ -42,6 +44,7 @@ export class CourierStatusSyncService {
     private readonly ameex: AmeexShipmentService,
     private readonly cathedis: CathedisService,
     private readonly digylog: DigylogService,
+    private readonly financial: EcommerceOrderFinancialService,
   ) {}
 
   async handleForceLogWebhook(payload: unknown) {
@@ -131,12 +134,17 @@ export class CourierStatusSyncService {
       this.syncStores('CATHEDIS', cathedis),
       this.syncStores('DIGYLOG', digylog),
     ]);
+    // Covers every courier, including those with their own schedule.
+    const accounting = await this.financial.repairInterruptedOutcomes(
+      new Date(Date.now() - REPAIR_WINDOW_MS),
+    );
     return {
       forceLog: forceLogResult,
       ozoneExpress: ozoneResult,
       ameex: ameexResult,
       cathedis: cathedisResult,
       digylog: digylogResult,
+      accounting,
     };
   }
 

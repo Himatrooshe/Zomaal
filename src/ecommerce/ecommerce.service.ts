@@ -165,7 +165,7 @@ const LOST_SHIPMENT_STATUSES = Prisma.sql`(
   'RETURNED_TO_SELLER'::"ShippingShipmentStatus"
 )`;
 
-// One dispatch has at most one linked shipment across these four courier
+// One dispatch has at most one linked shipment across these courier
 // integrations. Ameex is linked through verified, store-owned timeline events.
 const SHIPMENT_STATUS_CTE = Prisma.sql`
   WITH ameex_status AS (
@@ -173,8 +173,7 @@ const SHIPMENT_STATUS_CTE = Prisma.sql`
     FROM "EcommerceOrderEvent" events
     INNER JOIN "AmeexShipment" am ON am."id"=events."metadata"->>'shipmentId'
     INNER JOIN "EcommerceOrder" o ON o."id"=events."orderId"
-    INNER JOIN "EcommerceConnection" c ON c."id"=o."connectionId"
-    INNER JOIN "Store" st ON st."id"=c."storeId" AND st."userId"=am."userId"
+    INNER JOIN "EcommerceConnection" c ON c."id"=o."connectionId" AND c."storeId"=am."storeId"
     WHERE events."metadata"->>'carrier'='AMEEX'
       AND NOT EXISTS (SELECT 1 FROM "EcommerceOrderDispatch" d WHERE d."orderId"=o."id")
     ORDER BY events."orderId",am."providerUpdatedAt" DESC NULLS LAST,am."updatedAt" DESC
@@ -185,13 +184,19 @@ const SHIPMENT_STATUS_CTE = Prisma.sql`
         sendit."normalizedStatus",
         quick."normalizedStatus",
         forcelog."normalizedStatus",
-        ozone."normalizedStatus"
+        ozone."normalizedStatus",
+        olivraison."normalizedStatus",
+        cathedis."normalizedStatus",
+        digylog."normalizedStatus"
       ) AS "normalizedStatus"
     FROM "EcommerceOrderDispatch" dispatch
     LEFT JOIN "SenditShipment" sendit ON sendit."dispatchId" = dispatch."id"
     LEFT JOIN "QuickLivraisonShipment" quick ON quick."dispatchId" = dispatch."id"
     LEFT JOIN "ForceLogShipment" forcelog ON forcelog."dispatchId" = dispatch."id"
     LEFT JOIN "OzoneExpressShipment" ozone ON ozone."dispatchId" = dispatch."id"
+    LEFT JOIN "OlivraisonShipment" olivraison ON olivraison."dispatchId" = dispatch."id"
+    LEFT JOIN "CathedisShipment" cathedis ON cathedis."dispatchId" = dispatch."id"
+    LEFT JOIN "DigylogShipment" digylog ON digylog."dispatchId" = dispatch."id"
     UNION ALL SELECT "orderId","normalizedStatus" FROM ameex_status
   )
 `;

@@ -19,6 +19,7 @@ describe('CourierStatusSyncService', () => {
   const ameex = { refresh: jest.fn(), sync: jest.fn() };
   const cathedis = { sync: jest.fn() };
   const digylog = { refresh: jest.fn(), sync: jest.fn() };
+  const financial = { repairInterruptedOutcomes: jest.fn() };
   const service = new CourierStatusSyncService(
     prisma as never,
     rateLimit as never,
@@ -27,6 +28,7 @@ describe('CourierStatusSyncService', () => {
     ameex as never,
     cathedis as never,
     digylog as never,
+    financial as never,
   );
 
   beforeEach(() => jest.resetAllMocks());
