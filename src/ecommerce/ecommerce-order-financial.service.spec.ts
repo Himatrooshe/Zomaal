@@ -71,6 +71,7 @@ function setup(status: ShippingShipmentStatus) {
     ecommerceOrderDispatch: {
       findUnique: jest.fn().mockResolvedValue(dispatch),
     },
+    ecommerceOrder: { findUnique: jest.fn().mockResolvedValue(null) },
     ecommerceOrderFinancialEvent: {
       findUnique: jest.fn(
         ({
@@ -411,6 +412,24 @@ describe('EcommerceOrderFinancialService', () => {
       where: { id: 'order-1', codStatus: 'PENDING' },
       data: { codStatus: 'FAILED' },
     });
+  });
+
+  it('runs the whole order again when the cash on delivery update conflicts', async () => {
+    const { service, prisma, events } = setup(ShippingShipmentStatus.DELIVERED);
+    const conflict = new Prisma.PrismaClientKnownRequestError('conflict', {
+      code: 'P2034',
+      clientVersion: 'test',
+    });
+    const findUnique = jest
+      .fn()
+      .mockRejectedValueOnce(conflict)
+      .mockResolvedValue(null);
+    Object.assign(prisma, { ecommerceOrder: { findUnique } });
+
+    await service.syncFromDispatchId('dispatch-1');
+
+    expect(findUnique).toHaveBeenCalledTimes(2);
+    expect(events.has('revenue-recognized')).toBe(true);
   });
 
   it('books no shipping loss for a plain cancellation', async () => {

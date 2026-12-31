@@ -18,7 +18,7 @@ import {
   ShopProductStatus,
 } from '@prisma/client';
 import { signalPackagingStockChanged } from '../common/packaging-stock-signal';
-import { isWriteConflict } from '../prisma/write-conflict';
+import { serializableTransaction } from '../prisma/write-conflict';
 import { PrismaService } from '../prisma/prisma.service';
 import { orderNumberLabel } from '../zomaal-shop/shop-pricing.util';
 import {
@@ -240,80 +240,61 @@ export class PackagingService {
       throw new BadRequestException('This product has no variants.');
     }
 
-    const result = await this.prisma
-      .$transaction(
-        async (tx) => {
-          const existing = await tx.packagingMaterial.findUnique({
-            where: {
-              storeId_zomaalShopVariantId: {
-                storeId: store.id,
-                zomaalShopVariantId: catalogId,
-              },
-            },
-            select: { id: true, isActive: true },
-          });
-          if (existing?.isActive) return { id: existing.id, created: false };
-          const location = await tx.warehouseLocation.upsert({
-            where: { storeId_code: { storeId: store.id, code: 'MAIN' } },
-            create: {
-              storeId: store.id,
-              code: 'MAIN',
-              name: 'Main Warehouse',
-              isDefault: true,
-            },
-            update: {},
-          });
-          const material = await tx.packagingMaterial.upsert({
-            where: {
-              storeId_zomaalShopVariantId: {
-                storeId: store.id,
-                zomaalShopVariantId: catalogId,
-              },
-            },
-            create: {
+    // Two taps at once: the second attempt finds the item of the first tap.
+    const result = await serializableTransaction(
+      this.prisma,
+      async (tx) => {
+        const existing = await tx.packagingMaterial.findUnique({
+          where: {
+            storeId_zomaalShopVariantId: {
               storeId: store.id,
               zomaalShopVariantId: catalogId,
-              name: product.name,
-              sku,
-              imageObjectName: product.images[0]?.objectName ?? null,
             },
-            update: { isActive: true },
-            select: { id: true },
-          });
-          await tx.inventoryItem.upsert({
-            where: { packagingMaterialId: material.id },
-            create: {
+          },
+          select: { id: true, isActive: true },
+        });
+        if (existing?.isActive) return { id: existing.id, created: false };
+        const location = await tx.warehouseLocation.upsert({
+          where: { storeId_code: { storeId: store.id, code: 'MAIN' } },
+          create: {
+            storeId: store.id,
+            code: 'MAIN',
+            name: 'Main Warehouse',
+            isDefault: true,
+          },
+          update: {},
+        });
+        const material = await tx.packagingMaterial.upsert({
+          where: {
+            storeId_zomaalShopVariantId: {
               storeId: store.id,
-              kind: InventoryItemKind.PACKAGING_MATERIAL,
-              packagingMaterialId: material.id,
-              balances: { create: { locationId: location.id, onHand: 0 } },
+              zomaalShopVariantId: catalogId,
             },
-            update: {},
-          });
-          return { id: material.id, created: !existing };
-        },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-      )
-      .catch(async (error: unknown) => {
-        // Two taps at once: the loser hits the unique key; return the winner.
-        if (
-          isWriteConflict(error) ||
-          (error instanceof Prisma.PrismaClientKnownRequestError &&
-            error.code === 'P2002')
-        ) {
-          const winner = await this.prisma.packagingMaterial.findUnique({
-            where: {
-              storeId_zomaalShopVariantId: {
-                storeId: store.id,
-                zomaalShopVariantId: catalogId,
-              },
-            },
-            select: { id: true },
-          });
-          if (winner) return { id: winner.id, created: false };
-        }
-        throw error;
-      });
+          },
+          create: {
+            storeId: store.id,
+            zomaalShopVariantId: catalogId,
+            name: product.name,
+            sku,
+            imageObjectName: product.images[0]?.objectName ?? null,
+          },
+          update: { isActive: true },
+          select: { id: true },
+        });
+        await tx.inventoryItem.upsert({
+          where: { packagingMaterialId: material.id },
+          create: {
+            storeId: store.id,
+            kind: InventoryItemKind.PACKAGING_MATERIAL,
+            packagingMaterialId: material.id,
+            balances: { create: { locationId: location.id, onHand: 0 } },
+          },
+          update: {},
+        });
+        return { id: material.id, created: !existing };
+      },
+      { retryUnique: true },
+    );
     return {
       ...(await this.detail(store.id, result.id)),
       created: result.created,
@@ -630,100 +611,94 @@ export class PackagingService {
         'Delivered packaging quantity must be a positive integer',
       );
     }
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
-      try {
-        const movement = await this.prisma.$transaction(
-          async (tx) => {
-            const location = await tx.warehouseLocation.upsert({
-              where: { storeId_code: { storeId, code: 'MAIN' } },
-              create: {
-                storeId,
-                code: 'MAIN',
-                name: 'Main Warehouse',
-                isDefault: true,
-              },
-              update: {},
-            });
-            const material = await tx.packagingMaterial.upsert({
-              where: {
-                storeId_zomaalShopVariantId: {
-                  storeId,
-                  zomaalShopVariantId: item.zomaalShopVariantId,
-                },
-              },
-              create: {
-                storeId,
-                zomaalShopVariantId: item.zomaalShopVariantId,
-                name: item.name,
-                sku: item.sku,
-                imageObjectName: item.imageObjectName,
-              },
-              update: {
-                name: item.name,
-                sku: item.sku,
-                imageObjectName: item.imageObjectName,
-                isActive: true,
-              },
-            });
-            const inventoryItem = await tx.inventoryItem.upsert({
-              where: { packagingMaterialId: material.id },
-              create: {
-                storeId,
-                kind: InventoryItemKind.PACKAGING_MATERIAL,
-                packagingMaterialId: material.id,
-              },
-              update: {},
-            });
-            const priorMovement = await tx.inventoryMovement.findUnique({
-              where: {
-                inventoryItemId_idempotencyKey: {
-                  inventoryItemId: inventoryItem.id,
-                  idempotencyKey: `shop-delivery:${item.deliveryReference}`,
-                },
-              },
-            });
-            if (priorMovement) return priorMovement;
-            const balance = await tx.inventoryBalance.upsert({
-              where: {
-                inventoryItemId_locationId: {
-                  inventoryItemId: inventoryItem.id,
-                  locationId: location.id,
-                },
-              },
-              create: {
-                inventoryItemId: inventoryItem.id,
-                locationId: location.id,
-                onHand: item.quantity,
-              },
-              update: {
-                onHand: { increment: item.quantity },
-                version: { increment: 1 },
-              },
-            });
-            return tx.inventoryMovement.create({
-              data: {
-                inventoryItemId: inventoryItem.id,
-                locationId: location.id,
-                type: InventoryMovementType.PACKAGING_RECEIVED,
-                bucket: InventoryBucket.ON_HAND,
-                quantityDelta: item.quantity,
-                resultingQuantity: balance.onHand,
-                reason: 'Packaging received from a delivered Zomaal Shop order',
-                referenceType: 'ZOMAAL_SHOP_DELIVERY',
-                referenceId: item.deliveryReference,
-                idempotencyKey: `shop-delivery:${item.deliveryReference}`,
-              },
-            });
+    const movement = await serializableTransaction(
+      this.prisma,
+      async (tx) => {
+        const location = await tx.warehouseLocation.upsert({
+          where: { storeId_code: { storeId, code: 'MAIN' } },
+          create: {
+            storeId,
+            code: 'MAIN',
+            name: 'Main Warehouse',
+            isDefault: true,
           },
-          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-        );
-        signalPackagingStockChanged(storeId);
-        return movement;
-      } catch (error) {
-        if (!isWriteConflict(error) || attempt === 3) throw error;
-      }
-    }
-    throw new Error('Unable to credit packaging inventory');
+          update: {},
+        });
+        const material = await tx.packagingMaterial.upsert({
+          where: {
+            storeId_zomaalShopVariantId: {
+              storeId,
+              zomaalShopVariantId: item.zomaalShopVariantId,
+            },
+          },
+          create: {
+            storeId,
+            zomaalShopVariantId: item.zomaalShopVariantId,
+            name: item.name,
+            sku: item.sku,
+            imageObjectName: item.imageObjectName,
+          },
+          update: {
+            name: item.name,
+            sku: item.sku,
+            imageObjectName: item.imageObjectName,
+            isActive: true,
+          },
+        });
+        const inventoryItem = await tx.inventoryItem.upsert({
+          where: { packagingMaterialId: material.id },
+          create: {
+            storeId,
+            kind: InventoryItemKind.PACKAGING_MATERIAL,
+            packagingMaterialId: material.id,
+          },
+          update: {},
+        });
+        const priorMovement = await tx.inventoryMovement.findUnique({
+          where: {
+            inventoryItemId_idempotencyKey: {
+              inventoryItemId: inventoryItem.id,
+              idempotencyKey: `shop-delivery:${item.deliveryReference}`,
+            },
+          },
+        });
+        if (priorMovement) return priorMovement;
+        const balance = await tx.inventoryBalance.upsert({
+          where: {
+            inventoryItemId_locationId: {
+              inventoryItemId: inventoryItem.id,
+              locationId: location.id,
+            },
+          },
+          create: {
+            inventoryItemId: inventoryItem.id,
+            locationId: location.id,
+            onHand: item.quantity,
+          },
+          update: {
+            onHand: { increment: item.quantity },
+            version: { increment: 1 },
+          },
+        });
+        return tx.inventoryMovement.create({
+          data: {
+            inventoryItemId: inventoryItem.id,
+            locationId: location.id,
+            type: InventoryMovementType.PACKAGING_RECEIVED,
+            bucket: InventoryBucket.ON_HAND,
+            quantityDelta: item.quantity,
+            resultingQuantity: balance.onHand,
+            reason: 'Packaging received from a delivered Zomaal Shop order',
+            referenceType: 'ZOMAAL_SHOP_DELIVERY',
+            referenceId: item.deliveryReference,
+            idempotencyKey: `shop-delivery:${item.deliveryReference}`,
+          },
+        });
+      },
+      { retryUnique: true },
+    );
+    signalPackagingStockChanged(storeId);
+    return movement;
   }
 }
 

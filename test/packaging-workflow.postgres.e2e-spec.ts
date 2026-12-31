@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import request from 'supertest';
@@ -224,6 +224,109 @@ postgres('Packaging fixes with PostgreSQL', () => {
       where: { notificationId },
     });
   }
+  describe('adding a Shop item while something else changes it', () => {
+    let categoryId: string;
+    beforeAll(async () => {
+      categoryId = (
+        await db.shopCategory.create({
+          data: { name: 'Test', slug: `packaging-${randomUUID()}` },
+        })
+      ).id;
+    });
+    afterAll(async () => {
+      await db.shopProduct.deleteMany({ where: { categoryId } });
+      await db.shopCategory.delete({ where: { id: categoryId } });
+    });
+
+    /** An archived item; every transaction (or only the first) loses to a rename. */
+    async function archivedItem() {
+      const product = await db.shopProduct.create({
+        data: {
+          categoryId,
+          name: 'Test box',
+          slug: `box-${randomUUID()}`,
+          price: 1,
+          status: 'ACTIVE',
+        },
+      });
+      const material = await db.packagingMaterial.create({
+        data: {
+          storeId,
+          zomaalShopVariantId: product.id,
+          name: 'Test box',
+          isActive: false,
+        },
+      });
+      return { product, material };
+    }
+    function conflict(materialId: string, always: boolean) {
+      type Work = (tx: Prisma.TransactionClient) => Promise<unknown>;
+      const real = db.$transaction.bind(db) as unknown as (
+        work: Work,
+        options: object,
+      ) => Promise<unknown>;
+      const run = (work: Work, options: object) =>
+        real(async (tx) => {
+          await tx.$queryRaw`SELECT 1 FROM "PackagingMaterial" LIMIT 1`;
+          await db.packagingMaterial.update({
+            where: { id: materialId },
+            data: { name: `Renamed ${randomUUID()}` },
+          });
+          return work(tx);
+        }, options);
+      const spy = jest.spyOn(db, '$transaction');
+      if (always) spy.mockImplementation(run);
+      else spy.mockImplementationOnce(run);
+      return spy;
+    }
+    const add = (shopProductId: string) =>
+      request(server)
+        .post('/warehouse/packaging/shop-items')
+        .send({ shopProductId });
+    const isActive = async (id: string) =>
+      (await db.packagingMaterial.findUniqueOrThrow({ where: { id } }))
+        .isActive;
+
+    it('really restores an archived item after a conflict', async () => {
+      const { product, material } = await archivedItem();
+      const spy = conflict(material.id, false);
+      let response: request.Response;
+      try {
+        response = await add(product.id);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(response.status).toBe(201);
+      expect(response.body).toMatchObject({ id: material.id, created: false });
+      expect(await isActive(material.id)).toBe(true);
+    });
+
+    it('answers 409, not "added", when it never gets through', async () => {
+      const { product, material } = await archivedItem();
+      const spy = conflict(material.id, true);
+      let response: request.Response;
+      try {
+        response = await add(product.id);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(response.status).toBe(409);
+      expect(await isActive(material.id)).toBe(false);
+    });
+
+    it('adds the item once when tapped several times', async () => {
+      const { product, material } = await archivedItem();
+      await db.packagingMaterial.delete({ where: { id: material.id } });
+      const responses = await Promise.all(
+        Array.from({ length: 4 }, () => add(product.id)),
+      );
+      expect(responses.map((r) => r.status)).toEqual([201, 201, 201, 201]);
+      expect(
+        responses.filter((r) => (r.body as { created: boolean }).created),
+      ).toHaveLength(1);
+    });
+  });
+
   it('replays the same image successfully without deleting it; metadata is still updated', async () => {
     const m = await material(),
       image = await upload();

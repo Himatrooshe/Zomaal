@@ -121,6 +121,10 @@ export class PackagingController {
     description: 'Shop product not found or not on sale.',
     type: ApiErrorDto,
   })
+  @ApiConflictResponse({
+    description: 'The item kept changing at the same time; retry the request.',
+    type: ApiErrorDto,
+  })
   addFromShop(
     @CurrentUser() user: JwtPayload,
     @Body() dto: AddShopPackagingDto,

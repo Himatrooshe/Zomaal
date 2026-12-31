@@ -534,15 +534,14 @@ export class OrderStockService {
           { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
         );
       } catch (error) {
-        if (
-          isOrderTransaction(this.prisma) ||
-          !isWriteConflict(error) ||
-          attempt === 3
-        )
+        // Inside an order transaction only the whole transaction can retry.
+        if (isOrderTransaction(this.prisma) || !isWriteConflict(error))
           throw error;
       }
     }
-    throw new ConflictException('Inventory changed concurrently');
+    throw new ConflictException(
+      'Inventory changed concurrently; retry the request',
+    );
   }
 }
 

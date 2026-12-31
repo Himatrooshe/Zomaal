@@ -22,7 +22,7 @@ import { PermissionGuard } from '../src/access/permission.guard';
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { GLOBAL_VALIDATION_PIPE_OPTIONS } from '../src/common/validation-pipe.options';
 import type { PrismaService } from '../src/prisma/prisma.service';
-import { isWriteConflict } from '../src/prisma/write-conflict';
+import { withOrderTransaction } from '../src/prisma/order-transaction';
 import { ProductController } from '../src/warehouse/product.controller';
 import { ProductService } from '../src/warehouse/product.service';
 import { ProductStockService } from '../src/warehouse/product-stock.service';
@@ -30,6 +30,7 @@ import { ProductComparisonPdfService } from '../src/warehouse/product-comparison
 import { WarehouseStoreService } from '../src/warehouse/warehouse-store.service';
 import { BarcodeService } from '../src/warehouse/barcode.service';
 import { MediaService } from '../src/warehouse/media.service';
+import { isWriteConflict } from '../src/warehouse/inventory-balance.util';
 import { InventoryService } from '../src/warehouse/inventory.service';
 import { PackagingService } from '../src/warehouse/packaging.service';
 import type {
@@ -175,6 +176,9 @@ postgres('Products, stock views, delete and compare with PostgreSQL', () => {
     if (db) {
       await db.inventoryMovement.deleteMany({
         where: { inventoryItem: { storeId } },
+      });
+      await db.productBundleComponent.deleteMany({
+        where: { bundleProduct: { storeId } },
       });
       await db.user.deleteMany({ where: { id: owner } });
       await db.$disconnect();
@@ -593,6 +597,35 @@ postgres('Products, stock views, delete and compare with PostgreSQL', () => {
       .expect(400);
   });
 
+  /** Runs `change` around the next transaction (or around every one). */
+  function interfere(
+    step: 'before it starts' | 'after its snapshot',
+    change: () => Promise<unknown>,
+    always = false,
+  ) {
+    type Work = (tx: Prisma.TransactionClient) => Promise<unknown>;
+    const real = db.$transaction.bind(db) as unknown as (
+      work: Work,
+      options: object,
+    ) => Promise<unknown>;
+    const spy = jest.spyOn(db, '$transaction');
+    const run = async (work: Work, options: object) => {
+      if (step === 'before it starts') {
+        await change();
+        return real(work, options);
+      }
+      return real(async (tx) => {
+        // The first statement fixes what this transaction can see.
+        await tx.$queryRaw`SELECT 1 FROM "InventoryBalance" LIMIT 1`;
+        await change();
+        return work(tx);
+      }, options);
+    };
+    if (always) spy.mockImplementation(run);
+    else spy.mockImplementationOnce(run);
+    return spy;
+  }
+
   describe('deleting a product while something else changes', () => {
     const remove = (id: string) =>
       request(server).delete(`/warehouse/products/${id}`);
@@ -601,36 +634,6 @@ postgres('Products, stock views, delete and compare with PostgreSQL', () => {
         where: { referenceType: 'PRODUCT_DELETED', referenceId: productId },
         select: { bucket: true, quantityDelta: true },
       });
-
-    /** Runs `step` around the first transaction of the next request. */
-    function interfere(
-      step: 'before it starts' | 'after its snapshot',
-      change: () => Promise<unknown>,
-    ) {
-      const real = db.$transaction.bind(db) as unknown as (
-        work: (tx: Prisma.TransactionClient) => Promise<unknown>,
-        options: object,
-      ) => Promise<unknown>;
-      const spy = jest.spyOn(db, '$transaction');
-      spy.mockImplementationOnce(
-        async (
-          work: (tx: Prisma.TransactionClient) => Promise<unknown>,
-          options: object,
-        ) => {
-          if (step === 'before it starts') {
-            await change();
-            return real(work, options);
-          }
-          return real(async (tx) => {
-            // The first statement fixes what this transaction can see.
-            await tx.$queryRaw`SELECT 1 FROM "InventoryBalance" LIMIT 1`;
-            await change();
-            return work(tx);
-          }, options);
-        },
-      );
-      return spy;
-    }
 
     it('reads the stock again when it changed in between', async () => {
       const p = await product([8, 0]);
@@ -694,36 +697,8 @@ postgres('Products, stock views, delete and compare with PostgreSQL', () => {
       expect(await writeOffs(p.id)).toEqual([]);
     });
 
-    it('recognizes a conflict that only COMMIT finds', async () => {
-      const p = await product([5, 5]);
-      const [first, second] = p.variants.map((v) => v.inventoryItemId!);
-      const options = {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      };
-      // Each reads both balances and writes the other one's half.
-      const step = async (tx: Prisma.TransactionClient, itemId: string) => {
-        await tx.inventoryBalance.findMany({
-          where: { inventoryItemId: { in: [first, second] } },
-        });
-        await tx.inventoryBalance.updateMany({
-          where: { inventoryItemId: itemId },
-          data: { version: { increment: 1 } },
-        });
-      };
-      let reachedCommit = false;
-      const error = await db
-        .$transaction(async (tx) => {
-          await step(tx, first);
-          await db.$transaction((other) => step(other, second), options);
-          reachedCommit = true;
-        }, options)
-        .catch((e: unknown) => e);
-      expect(reachedCommit).toBe(true);
-      expect(isWriteConflict(error)).toBe(true);
-    });
-
-    it('answers 200 or "reserved", never 500, and keeps stock and journal equal', async () => {
-      const answers: Record<number, number> = {};
+    it('answers 200 or a clear 409, never 500, and keeps stock and journal equal', async () => {
+      const answers: Record<string, number> = {};
       for (let round = 0; round < 25; round += 1) {
         const p = await product([8, 6]);
         const itemIds = p.variants.map((v) => v.inventoryItemId!);
@@ -742,12 +717,16 @@ postgres('Products, stock views, delete and compare with PostgreSQL', () => {
           change(itemIds[0], false),
           change(itemIds[1], round % 2 === 1),
         ]);
-        answers[response.status] = (answers[response.status] ?? 0) + 1;
         expect([200, 409]).toContain(response.status);
-        if (response.status === 409)
-          expect(response.body).toMatchObject({
-            reason: 'PRODUCT_STOCK_RESERVED',
-          });
+        const body = response.body as { reason?: string; message?: string };
+        const answer =
+          response.status === 200 ? '200' : (body.reason ?? body.message ?? '');
+        answers[answer] = (answers[answer] ?? 0) + 1;
+        expect([
+          '200',
+          'PRODUCT_STOCK_RESERVED',
+          'Inventory changed concurrently; retry the request',
+        ]).toContain(answer);
 
         const row = await db.warehouseProduct.findUniqueOrThrow({
           where: { id: p.id },
@@ -780,8 +759,285 @@ postgres('Products, stock views, delete and compare with PostgreSQL', () => {
           });
         }
       }
-      expect(answers[200]).toBeGreaterThan(0);
+      console.log('Deletion against stock changes:', answers);
+      expect(answers['200']).toBeGreaterThan(0);
     }, 60_000);
+  });
+
+  describe('a pack and the deletion of its component', () => {
+    const remove = (id: string) =>
+      request(server).delete(`/warehouse/products/${id}`);
+    // A pack needs two components; this one is never deleted.
+    let otherVariantId: string;
+    beforeAll(async () => {
+      otherVariantId = (await product([1, 0])).variants[0].id;
+    });
+    const packBody = async (variantId: string) => ({
+      idempotencyKey: randomUUID(),
+      name: `Pack ${randomUUID()}`,
+      categoryId,
+      mainImageUploadId: (await upload()).id,
+      price: 150,
+      components: [
+        { variantId, quantity: 2 },
+        { variantId: otherVariantId, quantity: 1 },
+      ],
+    });
+    const createPack = async (variantId: string) =>
+      request(server)
+        .post('/warehouse/products/bundles')
+        .send(await packBody(variantId));
+    const editPack = async (id: string, variantId: string) => {
+      const pack = await db.warehouseProduct.findUniqueOrThrow({
+        where: { id },
+      });
+      return request(server)
+        .patch(`/warehouse/products/${id}`)
+        .send({
+          version: pack.version,
+          bundleComponents: [
+            { variantId, quantity: 1 },
+            { variantId: otherVariantId, quantity: 1 },
+          ],
+        });
+    };
+    const brokenPacks = () =>
+      db.productBundleComponent.count({
+        where: {
+          bundleProduct: { storeId, deletedAt: null },
+          componentVariant: { product: { deletedAt: { not: null } } },
+        },
+      });
+    const save = {
+      created: (variantId: string) => createPack(variantId),
+      edited: async (variantId: string) => {
+        const other = await product([1, 0]);
+        const pack = await createPack(other.variants[0].id);
+        return editPack((pack.body as ProductBody).id, variantId);
+      },
+    };
+
+    it.each(['created', 'edited'] as const)(
+      'pack %s first: the deletion gets 409 PRODUCT_IN_PACK',
+      async (how) => {
+        const p = await product([3, 0]);
+        let saved: request.Response | undefined;
+        const spy = interfere('after its snapshot', async () => {
+          saved = await save[how](p.variants[0].id);
+        });
+        let refused: request.Response;
+        try {
+          refused = await remove(p.id);
+        } finally {
+          spy.mockRestore();
+        }
+        expect([200, 201]).toContain(saved?.status);
+        expect(refused.status).toBe(409);
+        expect(refused.body).toMatchObject({ reason: 'PRODUCT_IN_PACK' });
+        expect(await brokenPacks()).toBe(0);
+      },
+    );
+
+    it.each(['created', 'edited'] as const)(
+      'deletion first: the pack being %s gets a clear 400',
+      async (how) => {
+        const p = await product([3, 0]);
+        const variantId = p.variants[0].id;
+        let removed: request.Response | undefined;
+        let refused: request.Response;
+        const change = async () => {
+          removed = await remove(p.id);
+        };
+        // The pack to edit must exist before the interference starts.
+        const pack =
+          how === 'edited'
+            ? await createPack((await product([1, 0])).variants[0].id)
+            : null;
+        const spy = interfere('after its snapshot', change);
+        try {
+          refused = pack
+            ? await editPack((pack.body as ProductBody).id, variantId)
+            : await createPack(variantId);
+        } finally {
+          spy.mockRestore();
+        }
+        expect(removed?.status).toBe(200);
+        expect(refused.status).toBe(400);
+        expect(JSON.stringify(refused.body)).toContain(
+          'Every bundle component must be an active standard product',
+        );
+        expect(await brokenPacks()).toBe(0);
+      },
+    );
+
+    it('never lets both succeed when they run in parallel', async () => {
+      const outcomes: Record<string, number> = {};
+      for (let round = 0; round < 20; round += 1) {
+        const p = await product([2, 0]);
+        const [removed, saved] = await Promise.all([
+          remove(p.id),
+          createPack(p.variants[0].id),
+        ]);
+        const reason = (response: request.Response) => {
+          const body = response.body as { reason?: string; message?: string };
+          return response.status < 300
+            ? response.status
+            : `${response.status} ${body.reason ?? body.message}`;
+        };
+        const outcome = `delete ${reason(removed)}, pack ${reason(saved)}`;
+        outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+      }
+      console.log('Parallel pack and deletion:', outcomes);
+      for (const outcome of Object.keys(outcomes))
+        expect([
+          'delete 200, pack 400 Every bundle component must be an active standard product variant from this store',
+          'delete 409 PRODUCT_IN_PACK, pack 201',
+        ]).toContain(outcome);
+      expect(await brokenPacks()).toBe(0);
+    }, 60_000);
+  });
+
+  describe('real PostgreSQL conflicts', () => {
+    const serializable = {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    };
+    const balance = async () => {
+      const p = await product([5, 5]);
+      return p.variants.map((v) => v.inventoryItemId!);
+    };
+    const touch = (tx: Prisma.TransactionClient, inventoryItemId: string) =>
+      tx.inventoryBalance.updateMany({
+        where: { inventoryItemId },
+        data: { version: { increment: 1 } },
+      });
+    const failure = (work: Promise<unknown>) =>
+      work.then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+    const conflicts: Record<string, () => Promise<unknown>> = {
+      'a model query': async () => {
+        const [itemId] = await balance();
+        return failure(
+          db.$transaction(async (tx) => {
+            await tx.inventoryBalance.findMany();
+            await touch(db, itemId);
+            await touch(tx, itemId);
+          }, serializable),
+        );
+      },
+      'a raw query': async () => {
+        const [itemId] = await balance();
+        return failure(
+          db.$transaction(async (tx) => {
+            await tx.inventoryBalance.findMany();
+            await touch(db, itemId);
+            await tx.$queryRaw`SELECT "id" FROM "InventoryBalance" WHERE "inventoryItemId" = ${itemId} FOR UPDATE`;
+          }, serializable),
+        );
+      },
+      COMMIT: async () => {
+        // Each reads both balances and writes the other one's half.
+        const both = await balance();
+        const step = async (tx: Prisma.TransactionClient, itemId: string) => {
+          await tx.inventoryBalance.findMany({
+            where: { inventoryItemId: { in: both } },
+          });
+          await touch(tx, itemId);
+        };
+        let reachedCommit = false;
+        const error = await failure(
+          db.$transaction(async (tx) => {
+            await step(tx, both[0]);
+            await db.$transaction(
+              (other) => step(other, both[1]),
+              serializable,
+            );
+            reachedCommit = true;
+          }, serializable),
+        );
+        expect(reachedCommit).toBe(true);
+        return error;
+      },
+      'a deadlock': async () => {
+        const [first, second] = await balance();
+        let arrived = 0;
+        let open = () => {};
+        const bothHoldOne = new Promise<void>((resolve) => (open = resolve));
+        const cross = (mine: string, theirs: string) =>
+          failure(
+            db.$transaction(async (tx) => {
+              await touch(tx, mine);
+              if (++arrived === 2) open();
+              await bothHoldOne;
+              await touch(tx, theirs);
+            }),
+          );
+        const errors = await Promise.all([
+          cross(first, second),
+          cross(second, first),
+        ]);
+        expect(errors.filter((error) => error === null)).toHaveLength(1);
+        return errors.find((error) => error !== null);
+      },
+    };
+
+    it.each(Object.keys(conflicts))(
+      'recognizes a conflict reported by %s',
+      async (where) => {
+        const error = (await conflicts[where]()) as Error & {
+          code?: string;
+          meta?: unknown;
+        };
+        console.log(
+          `Raw error from ${where}:`,
+          JSON.stringify({
+            name: error.name,
+            code: error.code,
+            message: error.message.trim().split('\n').pop(),
+            meta: error.meta,
+            cause: error.cause,
+          }),
+        );
+        expect(isWriteConflict(error)).toBe(true);
+      },
+    );
+
+    const order1 = () =>
+      order([{ variantId: null, quantity: 1, total: 10 }]).then((o) => o.id);
+    const changeOrder = (id: string) =>
+      db.ecommerceOrder.update({
+        where: { id },
+        data: { fulfillmentStatus: `test-${randomUUID()}` },
+      });
+
+    it('runs an order transaction again when its row lock conflicts', async () => {
+      const id = await order1();
+      const work = jest.fn().mockResolvedValue('done');
+      const spy = interfere('after its snapshot', () => changeOrder(id));
+      try {
+        await expect(
+          withOrderTransaction(db as PrismaService, id, work),
+        ).resolves.toBe('done');
+      } finally {
+        spy.mockRestore();
+      }
+      expect(work).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers 409 when an order transaction loses every attempt', async () => {
+      const id = await order1();
+      const spy = interfere('after its snapshot', () => changeOrder(id), true);
+      try {
+        await expect(
+          withOrderTransaction(db as PrismaService, id, jest.fn()),
+        ).rejects.toMatchObject({ status: 409 });
+        expect(spy).toHaveBeenCalledTimes(5);
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
   it('soft-deletes a product, keeps its history and frees it from lists', async () => {

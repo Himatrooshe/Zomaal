@@ -677,7 +677,7 @@ describe('warehouse product bundles', () => {
         create: jest.fn().mockResolvedValue({ id: 'bundle-1' }),
         findUniqueOrThrow: jest.fn().mockResolvedValue(savedProduct),
       },
-      warehouseVariant: { create: variantCreate },
+      warehouseVariant: { create: variantCreate, findMany: componentFindMany },
       productBundleComponent: { createMany: jest.fn() },
       mediaAsset: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };

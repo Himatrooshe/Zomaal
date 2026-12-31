@@ -239,6 +239,9 @@ export class EcommerceOrderFinancialService {
       this.logger.error(
         `COD status sync failed for order ${orderId}: ${error instanceof Error ? error.message : String(error)}`,
       );
+      // PostgreSQL rejects everything after a failed statement, so going on
+      // would only hide a conflict that the order transaction can retry.
+      throw error;
     }
   }
 

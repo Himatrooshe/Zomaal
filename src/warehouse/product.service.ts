@@ -72,6 +72,7 @@ import {
   computeComparisonInsight,
   orderShippingCost,
 } from './product-comparison.util';
+import { serializableTransaction } from '../prisma/write-conflict';
 import { isWriteConflict, moveBucketInTx } from './inventory-balance.util';
 import { resolvePackagingUnitCosts } from './packaging-cost.util';
 import {
@@ -488,22 +489,6 @@ export class ProductService {
         'A variant can appear only once in a product bundle',
       );
     }
-    const components = await this.prisma.warehouseVariant.findMany({
-      where: {
-        id: { in: componentIds },
-        storeId: store.id,
-        product: {
-          status: WarehouseProductStatus.ACTIVE,
-          kind: WarehouseProductKind.STANDARD,
-        },
-      },
-      select: { id: true, costPrice: true },
-    });
-    if (components.length !== componentIds.length) {
-      throw new BadRequestException(
-        'Every bundle component must be an active standard product variant from this store',
-      );
-    }
     const upload = await this.prisma.mediaAsset.findFirst({
       where: {
         id: dto.mainImageUploadId,
@@ -520,24 +505,18 @@ export class ProductService {
       );
     }
 
-    const byId = new Map(
-      components.map((component) => [component.id, component]),
-    );
-    const costPrice = dto.components.reduce(
-      (total, component) =>
-        total.plus(
-          byId.get(component.variantId)!.costPrice.times(component.quantity),
-        ),
-      new Prisma.Decimal(0),
-    );
-
     // Pack code: a bundle is stored as a WarehouseProduct with its own single
     // variant, so that variant's productCode doubles as the pack code
     // (e.g. "PK82LQ7") — no separate field needed.
     const packCode = await this.barcodes.generateProductCodeForStore(store.id);
 
     try {
-      const product = await this.prisma.$transaction(async (tx) => {
+      const product = await serializableTransaction(this.prisma, async (tx) => {
+        const costPrice = await this.requirePackCost(
+          tx,
+          store.id,
+          dto.components,
+        );
         const created = await tx.warehouseProduct.create({
           data: {
             storeId: store.id,
@@ -1596,89 +1575,93 @@ export class ProductService {
     }
     const content = await this.prepareContentEdit(store.id, product, dto);
 
-    const detachedMediaIds = await this.prisma
-      .$transaction(async (tx) => {
-        const result = await tx.warehouseProduct.updateMany({
-          where: { id: productId, storeId: store.id, version: dto.version },
+    const apply = async (tx: Prisma.TransactionClient) => {
+      const result = await tx.warehouseProduct.updateMany({
+        where: { id: productId, storeId: store.id, version: dto.version },
+        data: {
+          ...(dto.name === undefined ? {} : { name: dto.name.trim() }),
+          ...(dto.supplierNames === undefined
+            ? {}
+            : { supplierNames: dto.supplierNames }),
+          ...(dto.description === undefined
+            ? {}
+            : { description: dto.description?.trim() || null }),
+          ...(dto.categoryId === undefined
+            ? {}
+            : { categoryId: dto.categoryId }),
+          ...(dto.status === undefined
+            ? {}
+            : {
+                status: dto.status,
+                archivedAt: dto.status === 'ARCHIVED' ? new Date() : null,
+              }),
+          version: { increment: 1 },
+        },
+      });
+      if (result.count === 0) {
+        throw new ConflictException(
+          'Product was changed by another request; reload and retry',
+        );
+      }
+
+      const defaultVariant = product.variants[0];
+      if (
+        dto.basePrice !== undefined ||
+        dto.costPrice !== undefined ||
+        dto.lowStockAlertThreshold !== undefined
+      ) {
+        await tx.warehouseVariant.update({
+          where: { id: defaultVariant.id },
           data: {
-            ...(dto.name === undefined ? {} : { name: dto.name.trim() }),
-            ...(dto.supplierNames === undefined
+            ...(dto.basePrice === undefined ? {} : { price: dto.basePrice }),
+            ...(dto.costPrice === undefined
               ? {}
-              : { supplierNames: dto.supplierNames }),
-            ...(dto.description === undefined
+              : { costPrice: dto.costPrice }),
+            ...(dto.lowStockAlertThreshold === undefined
               ? {}
-              : { description: dto.description?.trim() || null }),
-            ...(dto.categoryId === undefined
-              ? {}
-              : { categoryId: dto.categoryId }),
-            ...(dto.status === undefined
-              ? {}
-              : {
-                  status: dto.status,
-                  archivedAt: dto.status === 'ARCHIVED' ? new Date() : null,
-                }),
-            version: { increment: 1 },
+              : { lowStockThreshold: dto.lowStockAlertThreshold }),
           },
         });
-        if (result.count === 0) {
-          throw new ConflictException(
-            'Product was changed by another request; reload and retry',
-          );
-        }
-
-        const defaultVariant = product.variants[0];
-        if (
-          dto.basePrice !== undefined ||
-          dto.costPrice !== undefined ||
-          dto.lowStockAlertThreshold !== undefined
-        ) {
-          await tx.warehouseVariant.update({
-            where: { id: defaultVariant.id },
-            data: {
-              ...(dto.basePrice === undefined ? {} : { price: dto.basePrice }),
-              ...(dto.costPrice === undefined
-                ? {}
-                : { costPrice: dto.costPrice }),
-              ...(dto.lowStockAlertThreshold === undefined
-                ? {}
-                : { lowStockThreshold: dto.lowStockAlertThreshold }),
-            },
-          });
-        }
-        for (const variant of variantUpdates) {
-          await tx.warehouseVariant.update({
-            where: { id: variant.id },
-            data: {
-              ...(variant.price === undefined ? {} : { price: variant.price }),
-              ...(variant.costPrice === undefined
-                ? {}
-                : { costPrice: variant.costPrice }),
-              ...(variant.lowStockAlertThreshold === undefined
-                ? {}
-                : { lowStockThreshold: variant.lowStockAlertThreshold }),
-              ...(variant.sku === undefined
-                ? {}
-                : { sku: variant.sku.trim() || null }),
-            },
-          });
-        }
-        const changedCostVariantIds = [
-          ...(dto.costPrice !== undefined ? [defaultVariant.id] : []),
-          ...variantUpdates
-            .filter((variant) => variant.costPrice !== undefined)
-            .map((variant) => variant.id),
-        ];
-        await this.refreshBundleCosts(tx, changedCostVariantIds);
-        return this.applyContentEdit(tx, store.id, product, dto, content);
-      })
-      .catch((error: unknown) => {
-        if (isUniqueError(error)) {
-          throw new ConflictException(
-            'A SKU, barcode or product code is already used in this store',
-          );
-        }
-        throw error;
-      });
+      }
+      for (const variant of variantUpdates) {
+        await tx.warehouseVariant.update({
+          where: { id: variant.id },
+          data: {
+            ...(variant.price === undefined ? {} : { price: variant.price }),
+            ...(variant.costPrice === undefined
+              ? {}
+              : { costPrice: variant.costPrice }),
+            ...(variant.lowStockAlertThreshold === undefined
+              ? {}
+              : { lowStockThreshold: variant.lowStockAlertThreshold }),
+            ...(variant.sku === undefined
+              ? {}
+              : { sku: variant.sku.trim() || null }),
+          },
+        });
+      }
+      const changedCostVariantIds = [
+        ...(dto.costPrice !== undefined ? [defaultVariant.id] : []),
+        ...variantUpdates
+          .filter((variant) => variant.costPrice !== undefined)
+          .map((variant) => variant.id),
+      ];
+      await this.refreshBundleCosts(tx, changedCostVariantIds);
+      return this.applyContentEdit(tx, store.id, product, dto, content);
+    };
+    // New pack components must not be deleted at the same moment.
+    const detachedMediaIds = await (
+      dto.bundleComponents
+        ? serializableTransaction(this.prisma, apply)
+        : this.prisma.$transaction(apply)
+    ).catch((error: unknown) => {
+      if (isUniqueError(error)) {
+        throw new ConflictException(
+          'A SKU, barcode or product code is already used in this store',
+        );
+      }
+      throw error;
+    });
 
     for (const mediaId of detachedMediaIds) {
       await this.media.deleteAttachedAsset(mediaId);
@@ -1783,7 +1766,6 @@ export class ProductService {
       }
     }
 
-    let bundleCost: Prisma.Decimal | null = null;
     if (dto.bundleComponents) {
       const ids = dto.bundleComponents.map((c) => c.variantId);
       if (new Set(ids).size !== ids.length) {
@@ -1791,27 +1773,6 @@ export class ProductService {
           'A variant can appear only once in a product bundle',
         );
       }
-      const components = await this.prisma.warehouseVariant.findMany({
-        where: {
-          id: { in: ids },
-          storeId,
-          product: {
-            status: WarehouseProductStatus.ACTIVE,
-            kind: WarehouseProductKind.STANDARD,
-          },
-        },
-        select: { id: true, costPrice: true },
-      });
-      if (components.length !== ids.length) {
-        throw new BadRequestException(
-          'Every bundle component must be an active standard product variant from this store',
-        );
-      }
-      const costById = new Map(components.map((c) => [c.id, c.costPrice]));
-      bundleCost = dto.bundleComponents.reduce(
-        (total, c) => total.plus(costById.get(c.variantId)!.times(c.quantity)),
-        new Prisma.Decimal(0),
-      );
     }
 
     const removeVariantIds = [...new Set(dto.removeVariantIds ?? [])];
@@ -1935,7 +1896,7 @@ export class ProductService {
       validateUniqueRequestValues(addVariants);
     }
 
-    return { removeMediaIds, removeVariantIds, addVariants, bundleCost };
+    return { removeMediaIds, removeVariantIds, addVariants };
   }
 
   /** Applies a prepared content edit; returns media to delete from storage. */
@@ -2039,7 +2000,12 @@ export class ProductService {
       }
     }
 
-    if (dto.bundleComponents && content.bundleCost) {
+    if (dto.bundleComponents) {
+      const bundleCost = await this.requirePackCost(
+        tx,
+        storeId,
+        dto.bundleComponents,
+      );
       await tx.productBundleComponent.deleteMany({
         where: { bundleProductId: product.id },
       });
@@ -2053,7 +2019,7 @@ export class ProductService {
       });
       await tx.warehouseVariant.updateMany({
         where: { productId: product.id, isDefault: true },
-        data: { costPrice: content.bundleCost },
+        data: { costPrice: bundleCost },
       });
     }
 
@@ -2570,129 +2536,105 @@ export class ProductService {
     const store = await this.stores.requireStore(userId);
     const deletedAt = new Date();
     // Everything the decision depends on is read inside, on every attempt.
-    const attemptRemove = () =>
-      this.prisma.$transaction(
-        async (tx) => {
-          const product = await tx.warehouseProduct.findFirst({
-            where: { id: productId, storeId: store.id, deletedAt: null },
-            select: { archivedAt: true, variants: { select: { id: true } } },
-          });
-          if (!product)
-            throw new NotFoundException('Warehouse product not found');
-          const variantIds = product.variants.map((variant) => variant.id);
+    await serializableTransaction(this.prisma, async (tx) => {
+      const product = await tx.warehouseProduct.findFirst({
+        where: { id: productId, storeId: store.id, deletedAt: null },
+        select: { archivedAt: true, variants: { select: { id: true } } },
+      });
+      if (!product) throw new NotFoundException('Warehouse product not found');
+      const variantIds = product.variants.map((variant) => variant.id);
 
-          const packUses = await tx.productBundleComponent.findMany({
-            where: {
-              componentVariantId: { in: variantIds },
-              bundleProduct: { deletedAt: null, id: { not: productId } },
-            },
-            select: { bundleProduct: { select: { name: true } } },
-            distinct: ['bundleProductId'],
-          });
-          if (packUses.length) {
-            throw new ConflictException({
-              statusCode: 409,
-              error: 'Conflict',
-              reason: 'PRODUCT_IN_PACK',
-              message: `This product is part of ${packUses.length === 1 ? 'a pack' : `${packUses.length} packs`} (${packUses
-                .map((use) => use.bundleProduct.name)
-                .join(
-                  ', ',
-                )}). Remove it from the pack or delete the pack first.`,
-            });
-          }
-
-          const items = await tx.inventoryItem.findMany({
-            where: { storeId: store.id, variantId: { in: variantIds } },
-            include: { balances: true },
-          });
-          if (
-            items.some((item) =>
-              item.balances.some((balance) => balance.reserved > 0),
-            )
-          ) {
-            throw new ConflictException({
-              statusCode: 409,
-              error: 'Conflict',
-              reason: 'PRODUCT_STOCK_RESERVED',
-              message:
-                'Stock of this product is reserved for open orders. Finish or cancel those orders first.',
-            });
-          }
-          const writeOff = async (
-            itemId: string,
-            bucket: InventoryBucket,
-            quantity: number,
-          ) => {
-            if (quantity <= 0) return;
-            await moveBucketInTx(tx, store.id, itemId, {
-              type: InventoryMovementType.MANUAL_ADJUSTMENT,
-              bucket,
-              quantityDelta: -quantity,
-              reason: 'Product deleted',
-              referenceType: 'PRODUCT_DELETED',
-              referenceId: productId,
-            });
-          };
-          for (const item of items) {
-            const totals = item.balances.reduce(
-              (sum, balance) => ({
-                onHand: sum.onHand + balance.onHand,
-                damaged: sum.damaged + balance.damaged,
-                incoming: sum.incoming + balance.incoming,
-              }),
-              { onHand: 0, damaged: 0, incoming: 0 },
-            );
-            // Damaged first: on-hand can only go to 0 once nothing is
-            // counted as damaged inside it.
-            await writeOff(item.id, InventoryBucket.DAMAGED, totals.damaged);
-            await writeOff(item.id, InventoryBucket.INCOMING, totals.incoming);
-            await writeOff(item.id, InventoryBucket.ON_HAND, totals.onHand);
-          }
-          await tx.warehouseVariant.updateMany({
-            where: { productId, storeId: store.id },
-            data: { sku: null },
-          });
-          // The Ads module's contract: a deleted product's campaign link is
-          // cleared (the FK's SetNull only fires on a hard delete).
-          await tx.adsCampaign.updateMany({
-            where: { productId },
-            data: { productId: null, productLinkedAt: null },
-          });
-          const result = await tx.warehouseProduct.updateMany({
-            where: { id: productId, storeId: store.id, deletedAt: null },
-            data: {
-              deletedAt,
-              status: WarehouseProductStatus.ARCHIVED,
-              archivedAt: product.archivedAt ?? deletedAt,
-              idempotencyKey: null,
-              idempotencyFingerprint: null,
-              version: { increment: 1 },
-            },
-          });
-          if (result.count === 0) {
-            throw new NotFoundException('Warehouse product not found');
-          }
+      const packUses = await tx.productBundleComponent.findMany({
+        where: {
+          componentVariantId: { in: variantIds },
+          bundleProduct: { deletedAt: null, id: { not: productId } },
         },
-        {
-          maxWait: 10_000,
-          timeout: 30_000,
-          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        },
-      );
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        await attemptRemove();
-        break;
-      } catch (error) {
-        if (!isWriteConflict(error)) throw error;
-        if (attempt === 5) {
-          throw new ConflictException(
-            'Inventory changed concurrently; retry the request',
-          );
-        }
+        select: { bundleProduct: { select: { name: true } } },
+        distinct: ['bundleProductId'],
+      });
+      if (packUses.length) {
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          reason: 'PRODUCT_IN_PACK',
+          message: `This product is part of ${packUses.length === 1 ? 'a pack' : `${packUses.length} packs`} (${packUses
+            .map((use) => use.bundleProduct.name)
+            .join(', ')}). Remove it from the pack or delete the pack first.`,
+        });
       }
-    }
+
+      const items = await tx.inventoryItem.findMany({
+        where: { storeId: store.id, variantId: { in: variantIds } },
+        include: { balances: true },
+      });
+      if (
+        items.some((item) =>
+          item.balances.some((balance) => balance.reserved > 0),
+        )
+      ) {
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          reason: 'PRODUCT_STOCK_RESERVED',
+          message:
+            'Stock of this product is reserved for open orders. Finish or cancel those orders first.',
+        });
+      }
+      const writeOff = async (
+        itemId: string,
+        bucket: InventoryBucket,
+        quantity: number,
+      ) => {
+        if (quantity <= 0) return;
+        await moveBucketInTx(tx, store.id, itemId, {
+          type: InventoryMovementType.MANUAL_ADJUSTMENT,
+          bucket,
+          quantityDelta: -quantity,
+          reason: 'Product deleted',
+          referenceType: 'PRODUCT_DELETED',
+          referenceId: productId,
+        });
+      };
+      for (const item of items) {
+        const totals = item.balances.reduce(
+          (sum, balance) => ({
+            onHand: sum.onHand + balance.onHand,
+            damaged: sum.damaged + balance.damaged,
+            incoming: sum.incoming + balance.incoming,
+          }),
+          { onHand: 0, damaged: 0, incoming: 0 },
+        );
+        // Damaged first: on-hand can only go to 0 once nothing is
+        // counted as damaged inside it.
+        await writeOff(item.id, InventoryBucket.DAMAGED, totals.damaged);
+        await writeOff(item.id, InventoryBucket.INCOMING, totals.incoming);
+        await writeOff(item.id, InventoryBucket.ON_HAND, totals.onHand);
+      }
+      await tx.warehouseVariant.updateMany({
+        where: { productId, storeId: store.id },
+        data: { sku: null },
+      });
+      // The Ads module's contract: a deleted product's campaign link is
+      // cleared (the FK's SetNull only fires on a hard delete).
+      await tx.adsCampaign.updateMany({
+        where: { productId },
+        data: { productId: null, productLinkedAt: null },
+      });
+      const result = await tx.warehouseProduct.updateMany({
+        where: { id: productId, storeId: store.id, deletedAt: null },
+        data: {
+          deletedAt,
+          status: WarehouseProductStatus.ARCHIVED,
+          archivedAt: product.archivedAt ?? deletedAt,
+          idempotencyKey: null,
+          idempotencyFingerprint: null,
+          version: { increment: 1 },
+        },
+      });
+      if (result.count === 0) {
+        throw new NotFoundException('Warehouse product not found');
+      }
+    });
     return { id: productId, deleted: true, deletedAt: deletedAt.toISOString() };
   }
 
@@ -3024,6 +2966,43 @@ export class ProductService {
         data: { warehouseVariantId: variant.id },
       });
     }
+  }
+
+  /**
+   * Checks the components of a pack and returns their total cost. Runs in the
+   * Serializable transaction that saves the pack: remove() is Serializable
+   * too, so a pack and the deletion of its component cannot both succeed.
+   */
+  private async requirePackCost(
+    tx: Prisma.TransactionClient,
+    storeId: string,
+    components: Array<{ variantId: string; quantity: number }>,
+  ): Promise<Prisma.Decimal> {
+    const variants = await tx.warehouseVariant.findMany({
+      where: {
+        id: { in: components.map((component) => component.variantId) },
+        storeId,
+        product: {
+          status: WarehouseProductStatus.ACTIVE,
+          kind: WarehouseProductKind.STANDARD,
+          deletedAt: null,
+        },
+      },
+      select: { id: true, costPrice: true },
+    });
+    if (variants.length !== components.length) {
+      throw new BadRequestException(
+        'Every bundle component must be an active standard product variant from this store',
+      );
+    }
+    const costById = new Map(variants.map((v) => [v.id, v.costPrice]));
+    return components.reduce(
+      (total, component) =>
+        total.plus(
+          costById.get(component.variantId)!.times(component.quantity),
+        ),
+      new Prisma.Decimal(0),
+    );
   }
 
   private async refreshBundleCosts(

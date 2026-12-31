@@ -13453,6 +13453,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: The item kept changing at the same time; retry the request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
       summary: Add a Zomaal Shop item to the packaging list (before buying)

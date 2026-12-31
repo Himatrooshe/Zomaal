@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from './prisma.service';
 import { isWriteConflict } from './write-conflict';
@@ -43,16 +44,16 @@ export async function withOrderTransaction<T>(
         },
       );
     } catch (error) {
+      if (isWriteConflict(error)) continue;
       if (
         attempt === 4 ||
-        !(
-          isWriteConflict(error) ||
-          (error instanceof Prisma.PrismaClientKnownRequestError &&
-            error.code === 'P2002')
-        )
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== 'P2002'
       )
         throw error;
     }
   }
-  throw new Error('Order transaction retry limit exceeded');
+  throw new ConflictException(
+    'This order was changed by another request; retry the request',
+  );
 }
