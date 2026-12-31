@@ -46,14 +46,14 @@ describe('ShopifyRevenueAdapter', () => {
     } as unknown as ShopifyConnectionService);
 
     const result = await adapter.fetchOrdersPage(
-      'user-id',
+      'store-id',
       null,
       new Date('2026-07-01T00:00:00.000Z'),
       new Date('2026-07-19T00:00:00.000Z'),
     );
 
     expect(graphqlForUser).toHaveBeenCalledWith(
-      'user-id',
+      { storeId: 'store-id' },
       expect.stringContaining('query ZomaalRevenueOrders'),
       {
         first: 50,
@@ -129,7 +129,7 @@ describe('ShopifyRevenueAdapter', () => {
     } as unknown as ShopifyConnectionService);
 
     const result = await adapter.fetchOrdersPage(
-      'user-id',
+      'store-id',
       null,
       null,
       new Date(),

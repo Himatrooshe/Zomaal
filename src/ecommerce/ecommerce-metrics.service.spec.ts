@@ -28,12 +28,12 @@ describe('EcommerceMetricsService', () => {
     );
 
     const result = await service.refreshConnectionMetrics(
-      'user-id',
+      'store-id',
       'connection-id',
     );
 
     expect(shopify.graphqlForUser).toHaveBeenCalledWith(
-      'user-id',
+      { storeId: 'store-id' },
       expect.stringContaining('productsCount'),
     );
     expect(prisma.ecommerceConnection.update).toHaveBeenCalledWith({

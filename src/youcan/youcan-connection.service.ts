@@ -11,7 +11,10 @@ import {
   YouCanConnectionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { StoreAccessService } from '../access/store-access.service';
+import {
+  StoreAccessService,
+  type StoreScope,
+} from '../access/store-access.service';
 import type {
   YouCanConnectionStatusDto,
   YouCanStoreVerificationDto,
@@ -91,7 +94,7 @@ export class YouCanConnectionService {
   }
 
   async getJsonForUser<T>(
-    userId: string,
+    userId: StoreScope,
     path: string,
     query?: Record<string, string | number | null | undefined>,
   ): Promise<T> {
@@ -115,7 +118,7 @@ export class YouCanConnectionService {
     }
   }
 
-  async getStoreCurrency(userId: string): Promise<string> {
+  async getStoreCurrency(userId: StoreScope): Promise<string> {
     const __active = await this.storeAccess.requireStore(userId);
     const store = await this.prisma.store.findUnique({
       where: { id: __active.id },
@@ -191,7 +194,7 @@ export class YouCanConnectionService {
   }
 
   private async getAccessCredentials(
-    userId: string,
+    userId: StoreScope,
     forceRefresh = false,
   ): Promise<YouCanAccessCredentials> {
     const __active = await this.storeAccess.requireStore(userId);
@@ -233,7 +236,7 @@ export class YouCanConnectionService {
     };
   }
 
-  private async getStoreDetailsWithCredentials(userId: string): Promise<{
+  private async getStoreDetailsWithCredentials(userId: StoreScope): Promise<{
     credentials: YouCanAccessCredentials;
     details: YouCanStoreDetails;
   }> {

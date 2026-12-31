@@ -11,7 +11,10 @@ import {
   LightfunnelsConnectionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { StoreAccessService } from '../access/store-access.service';
+import {
+  StoreAccessService,
+  type StoreScope,
+} from '../access/store-access.service';
 import type {
   LightfunnelsConnectionStatusDto,
   LightfunnelsVerificationDto,
@@ -77,7 +80,7 @@ export class LightfunnelsConnectionService {
   }
 
   async graphqlForUser<T>(
-    userId: string,
+    userId: StoreScope,
     query: string,
     variables?: Record<string, unknown>,
     requiredScope?: string,
@@ -154,7 +157,7 @@ export class LightfunnelsConnectionService {
   }
 
   private async getAccessCredentials(
-    userId: string,
+    userId: StoreScope,
   ): Promise<LightfunnelsCredentials> {
     const __active = await this.storeAccess.requireStore(userId);
     const store = await this.prisma.store.findUnique({

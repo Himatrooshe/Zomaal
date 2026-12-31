@@ -40,19 +40,23 @@ describe('YouCanRevenueAdapter', () => {
     } as unknown as YouCanConnectionService);
 
     const result = await adapter.fetchOrdersPage(
-      'user-id',
+      'store-id',
       null,
       null,
       new Date('2026-07-20T00:00:00.000Z'),
     );
 
-    expect(getJsonForUser).toHaveBeenCalledWith('user-id', '/orders', {
-      page: 1,
-      limit: 50,
-      sort_field: 'created_at',
-      sort_order: 'asc',
-      include: 'payment,shipping,discount,refunds,variants,customer',
-    });
+    expect(getJsonForUser).toHaveBeenCalledWith(
+      { storeId: 'store-id' },
+      '/orders',
+      {
+        page: 1,
+        limit: 50,
+        sort_field: 'created_at',
+        sort_order: 'asc',
+        include: 'payment,shipping,discount,refunds,variants,customer',
+      },
+    );
     expect(result).toEqual({
       orders: [
         expect.objectContaining({
@@ -114,7 +118,7 @@ describe('YouCanRevenueAdapter', () => {
     } as unknown as YouCanConnectionService);
 
     const result = await adapter.fetchOrdersPage(
-      'user-id',
+      'store-id',
       null,
       null,
       new Date(),
@@ -154,7 +158,7 @@ describe('YouCanRevenueAdapter', () => {
     } as unknown as YouCanConnectionService);
 
     const result = await adapter.fetchOrdersPage(
-      'user-id',
+      'store-id',
       null,
       null,
       new Date(),
@@ -176,7 +180,7 @@ describe('YouCanRevenueAdapter', () => {
     } as unknown as YouCanConnectionService);
 
     await expect(
-      adapter.fetchOrdersPage('user-id', 'not-a-page', null, new Date()),
+      adapter.fetchOrdersPage('store-id', 'not-a-page', null, new Date()),
     ).rejects.toBeInstanceOf(BadGatewayException);
     expect(getJsonForUser).not.toHaveBeenCalled();
   });
@@ -222,7 +226,7 @@ describe('YouCanRevenueAdapter', () => {
     } as unknown as YouCanConnectionService);
 
     const result = await adapter.fetchOrdersPage(
-      'user-id',
+      'store-id',
       null,
       null,
       new Date(),

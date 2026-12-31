@@ -38,11 +38,11 @@ export class EcommerceMetricsService {
   ) {}
 
   async refreshConnectionMetrics(
-    userId: string,
+    storeId: string,
     connectionId: string,
   ): Promise<EcommerceMetricsRefreshDto> {
     const connection = await this.prisma.ecommerceConnection.findFirst({
-      where: { id: connectionId, store: { userId } },
+      where: { id: connectionId, storeId },
       select: { id: true, platform: true, status: true },
     });
     if (!connection) {
@@ -55,7 +55,7 @@ export class EcommerceMetricsService {
     }
 
     try {
-      const counts = await this.countsFor(userId, connection.platform);
+      const counts = await this.countsFor(storeId, connection.platform);
       const metricsSyncedAt = new Date();
       await this.prisma.ecommerceConnection.update({
         where: { id: connection.id },
@@ -94,7 +94,7 @@ export class EcommerceMetricsService {
       select: {
         id: true,
         platform: true,
-        store: { select: { userId: true } },
+        storeId: true,
       },
       orderBy: [{ metricsSyncedAt: 'asc' }, { createdAt: 'asc' }],
       take: 100,
@@ -110,7 +110,7 @@ export class EcommerceMetricsService {
         }
         try {
           await this.refreshConnectionMetrics(
-            connection.store.userId,
+            connection.storeId,
             connection.id,
           );
           succeededConnections++;
@@ -136,28 +136,28 @@ export class EcommerceMetricsService {
   }
 
   private countsFor(
-    userId: string,
+    storeId: string,
     platform: EcommercePlatform,
   ): Promise<CountResult> {
     switch (platform) {
       case EcommercePlatform.SHOPIFY:
-        return this.shopifyCounts(userId);
+        return this.shopifyCounts(storeId);
       case EcommercePlatform.YOUCAN:
-        return this.youCanCounts(userId);
+        return this.youCanCounts(storeId);
       case EcommercePlatform.LIGHTFUNNELS:
-        return this.lightfunnelsCounts(userId);
+        return this.lightfunnelsCounts(storeId);
       case EcommercePlatform.MANUAL:
         // No external platform catalog to count against.
         return Promise.resolve({ productCount: 0, customerCount: 0 });
     }
   }
 
-  private async shopifyCounts(userId: string): Promise<CountResult> {
+  private async shopifyCounts(storeId: string): Promise<CountResult> {
     const data = await this.shopifyConnection.graphqlForUser<{
       productsCount?: { count?: unknown };
       customersCount?: { count?: unknown };
     }>(
-      userId,
+      { storeId },
       `#graphql
         query ZomaalHomeCounts {
           productsCount(limit: null) { count }
@@ -171,10 +171,10 @@ export class EcommerceMetricsService {
     };
   }
 
-  private async youCanCounts(userId: string): Promise<CountResult> {
+  private async youCanCounts(storeId: string): Promise<CountResult> {
     const [products, customers] = await Promise.all([
-      this.youCanData.listProducts(userId, { page: 1, limit: 1 }),
-      this.youCanData.listCustomers(userId, { page: 1, limit: 1 }),
+      this.youCanData.listProducts({ storeId }, { page: 1, limit: 1 }),
+      this.youCanData.listCustomers({ storeId }, { page: 1, limit: 1 }),
     ]);
     return {
       productCount: paginationTotal(products, 'product'),
@@ -182,16 +182,16 @@ export class EcommerceMetricsService {
     };
   }
 
-  private async lightfunnelsCounts(userId: string): Promise<CountResult> {
+  private async lightfunnelsCounts(storeId: string): Promise<CountResult> {
     const [productCount, customerCount] = await Promise.all([
-      this.countLightfunnelsResource(userId, 'products'),
-      this.countLightfunnelsResource(userId, 'customers'),
+      this.countLightfunnelsResource(storeId, 'products'),
+      this.countLightfunnelsResource(storeId, 'customers'),
     ]);
     return { productCount, customerCount };
   }
 
   private async countLightfunnelsResource(
-    userId: string,
+    storeId: string,
     resource: 'products' | 'customers',
   ): Promise<number> {
     let after: string | null = null;
@@ -199,7 +199,7 @@ export class EcommerceMetricsService {
     for (let page = 0; page < LIGHTFUNNELS_MAX_COUNT_PAGES; page++) {
       const response =
         await this.lightfunnelsConnection.graphqlForUser<unknown>(
-          userId,
+          { storeId },
           `query ZomaalCount${resource === 'products' ? 'Products' : 'Customers'}(
           $first: Int!
           $after: String

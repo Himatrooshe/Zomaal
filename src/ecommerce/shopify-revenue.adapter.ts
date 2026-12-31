@@ -52,14 +52,14 @@ export class ShopifyRevenueAdapter implements EcommerceRevenueAdapter {
   ) {}
 
   async fetchOrdersPage(
-    userId: string,
+    storeId: string,
     after: string | null,
     updatedSince: Date | null,
     updatedThrough: Date,
   ): Promise<EcommerceOrderPage> {
     const response =
       await this.shopifyConnectionService.graphqlForUser<RawShopifyOrdersResponse>(
-        userId,
+        { storeId },
         SHOPIFY_REVENUE_ORDERS_QUERY,
         {
           first: SHOPIFY_SYNC_PAGE_SIZE,

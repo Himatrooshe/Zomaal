@@ -47,8 +47,9 @@ export interface EcommerceOrderPage {
 }
 
 export interface EcommerceRevenueAdapter {
+  /** `storeId` owns the connection; its own platform account is read. */
   fetchOrdersPage(
-    userId: string,
+    storeId: string,
     cursor: string | null,
     updatedSince: Date | null,
     updatedThrough: Date,

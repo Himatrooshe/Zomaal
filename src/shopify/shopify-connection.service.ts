@@ -12,7 +12,10 @@ import {
   ShopifyConnectionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { StoreAccessService } from '../access/store-access.service';
+import {
+  StoreAccessService,
+  type StoreScope,
+} from '../access/store-access.service';
 import type {
   ShopifyConnectionStatusDto,
   ShopifyShopVerificationDto,
@@ -127,7 +130,7 @@ export class ShopifyConnectionService {
   }
 
   async graphqlForUser<T>(
-    userId: string,
+    userId: StoreScope,
     operation: string,
     variables?: Record<string, unknown>,
   ): Promise<T> {
@@ -161,20 +164,20 @@ export class ShopifyConnectionService {
     const normalizedDomain = this.shopifyApi.normalizeShopDomain(shopDomain);
     const connection = await this.prisma.shopifyConnection.findUnique({
       where: { shopDomain: normalizedDomain },
-      select: { store: { select: { userId: true } } },
+      select: { storeId: true },
     });
     if (!connection) {
       throw new NotFoundException('Shopify connection not found');
     }
     return this.graphqlForUser<T>(
-      connection.store.userId,
+      { storeId: connection.storeId },
       operation,
       variables,
     );
   }
 
   private async getAccessCredentials(
-    userId: string,
+    userId: StoreScope,
     forceRefresh = false,
   ): Promise<AccessCredentials> {
     const __active = await this.storeAccess.requireStore(userId);

@@ -34,6 +34,13 @@ export interface StoreAccess {
   permissions: Permission[];
 }
 
+/**
+ * A user ID means the store that user has selected. `{ storeId }` names the
+ * store itself, for schedules, webhooks and callers that already checked
+ * access: an owner's selected store is not always the store being worked on.
+ */
+export type StoreScope = string | { storeId: string };
+
 @Injectable()
 export class StoreAccessService {
   constructor(private readonly prisma: PrismaService) {}
@@ -137,10 +144,13 @@ export class StoreAccessService {
    * Full Store row for the caller's active context. Prefer this over
    * `prisma.store.findUnique({ where: { userId } })` — userId is no longer unique.
    */
-  async requireStore(userId: string) {
-    const access = await this.require(userId);
+  async requireStore(scope: StoreScope) {
+    const storeId =
+      typeof scope === 'string'
+        ? (await this.require(scope)).storeId
+        : scope.storeId;
     const store = await this.prisma.store.findUnique({
-      where: { id: access.storeId },
+      where: { id: storeId },
     });
     if (!store) {
       throw new NotFoundException('Store not found');

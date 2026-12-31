@@ -44,7 +44,7 @@ describe('LightfunnelsRevenueAdapter', () => {
       graphqlForUser,
     } as unknown as LightfunnelsConnectionService);
 
-    const result = await adapter.fetchOrdersPage('user-id', null);
+    const result = await adapter.fetchOrdersPage('store-id', null);
 
     expect(result).toEqual({
       orders: [
@@ -69,7 +69,7 @@ describe('LightfunnelsRevenueAdapter', () => {
       endCursor: 'cursor-2',
     });
     expect(graphqlForUser).toHaveBeenCalledWith(
-      'user-id',
+      { storeId: 'store-id' },
       expect.stringContaining('query ZomaalLightfunnelsOrders'),
       {
         first: 25,
@@ -112,7 +112,7 @@ describe('LightfunnelsRevenueAdapter', () => {
       }),
     } as unknown as LightfunnelsConnectionService);
 
-    const result = await adapter.fetchOrdersPage('user-id', null);
+    const result = await adapter.fetchOrdersPage('store-id', null);
 
     expect(result.orders[0]).toEqual(
       expect.objectContaining({
@@ -134,7 +134,7 @@ describe('LightfunnelsRevenueAdapter', () => {
     } as unknown as LightfunnelsConnectionService);
 
     await expect(
-      adapter.fetchOrdersPage('user-id', null),
+      adapter.fetchOrdersPage('store-id', null),
     ).rejects.toBeInstanceOf(BadGatewayException);
   });
 });

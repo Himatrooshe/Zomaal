@@ -78,7 +78,7 @@ export class LightfunnelsRevenueAdapter implements EcommerceRevenueAdapter {
   ) {}
 
   async fetchOrdersPage(
-    userId: string,
+    storeId: string,
     cursor: string | null,
     updatedSince?: Date | null,
     updatedThrough?: Date,
@@ -86,7 +86,7 @@ export class LightfunnelsRevenueAdapter implements EcommerceRevenueAdapter {
     void updatedSince;
     void updatedThrough;
     const data = await this.connectionService.graphqlForUser<OrdersQueryData>(
-      userId,
+      { storeId },
       ORDERS_QUERY,
       {
         first: PAGE_SIZE,

@@ -1,3 +1,4 @@
+import type { StoreScope } from '../access/store-access.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { YouCanConnectionService } from './youcan-connection.service';
 import { unwrapYouCanOrder } from './youcan-order-response.util';
@@ -15,7 +16,7 @@ export class YouCanDataService {
   constructor(private readonly connectionService: YouCanConnectionService) {}
 
   async listProducts(
-    userId: string,
+    userId: StoreScope,
     query: YouCanDataPageQueryDto,
   ): Promise<YouCanPaginatedResponseDto<YouCanProductDto>> {
     return this.connectionService.getJsonForUser(userId, '/products', {
@@ -73,7 +74,7 @@ export class YouCanDataService {
   }
 
   async listCustomers(
-    userId: string,
+    userId: StoreScope,
     query: YouCanDataPageQueryDto,
   ): Promise<YouCanPaginatedResponseDto<YouCanCustomerDto>> {
     return this.connectionService.getJsonForUser(userId, '/customers', {

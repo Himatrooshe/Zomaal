@@ -65,13 +65,13 @@ export class EcommerceSyncService {
   ) {}
 
   async syncConnection(
-    userId: string,
+    storeId: string,
     connectionId: string,
   ): Promise<EcommerceSyncResponseDto> {
     const connection = await this.prisma.ecommerceConnection.findFirst({
       where: {
         id: connectionId,
-        store: { userId },
+        storeId,
       },
       include: {
         shopifyConnection: true,
@@ -102,7 +102,7 @@ export class EcommerceSyncService {
       return running;
     }
 
-    const sync = this.runSync(userId, connection).finally(() => {
+    const sync = this.runSync(connection).finally(() => {
       this.runningSyncs.delete(connection.id);
     });
     this.runningSyncs.set(connection.id, sync);
@@ -145,7 +145,7 @@ export class EcommerceSyncService {
       select: {
         id: true,
         platform: true,
-        store: { select: { userId: true } },
+        storeId: true,
       },
       orderBy: [{ lastSyncedAt: 'asc' }, { createdAt: 'asc' }],
       take: maxConnections,
@@ -167,7 +167,7 @@ export class EcommerceSyncService {
 
         try {
           const result = await this.syncConnection(
-            connection.store.userId,
+            connection.storeId,
             connection.id,
           );
           succeededConnections++;
@@ -211,18 +211,15 @@ export class EcommerceSyncService {
     return result;
   }
 
-  private async runSync(
-    userId: string,
-    connection: {
-      id: string;
-      storeId: string;
-      platform: EcommercePlatform;
-      syncCursor: string | null;
-      syncFrom: Date | null;
-      syncStartedAt: Date | null;
-      lastSyncedAt: Date | null;
-    },
-  ): Promise<EcommerceSyncResponseDto> {
+  private async runSync(connection: {
+    id: string;
+    storeId: string;
+    platform: EcommercePlatform;
+    syncCursor: string | null;
+    syncFrom: Date | null;
+    syncStartedAt: Date | null;
+    lastSyncedAt: Date | null;
+  }): Promise<EcommerceSyncResponseDto> {
     const adapter = this.adapterFor(connection.platform);
 
     let cursor = connection.syncCursor;
@@ -249,7 +246,7 @@ export class EcommerceSyncService {
         pageNumber++
       ) {
         const page = await adapter.fetchOrdersPage(
-          userId,
+          connection.storeId,
           cursor,
           syncFrom,
           syncStartedAt,

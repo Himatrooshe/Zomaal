@@ -1,3 +1,5 @@
+import { CurrentStoreAccess } from '../access/current-store-access.decorator';
+import type { StoreAccess } from '../access/store-access.service';
 import {
   Body,
   Controller,
@@ -209,10 +211,10 @@ export class EcommerceController {
     type: ApiErrorDto,
   })
   syncConnection(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('connectionId', new ParseUUIDPipe()) connectionId: string,
   ): Promise<EcommerceSyncResponseDto> {
-    return this.syncService.syncConnection(user.userId, connectionId);
+    return this.syncService.syncConnection(access.storeId, connectionId);
   }
 
   @Post('connections/:connectionId/metrics/refresh')
@@ -236,11 +238,11 @@ export class EcommerceController {
   })
   @ApiRevenueReadErrors()
   refreshMetrics(
-    @CurrentUser() user: JwtPayload,
+    @CurrentStoreAccess() access: StoreAccess,
     @Param('connectionId', new ParseUUIDPipe()) connectionId: string,
   ): Promise<EcommerceMetricsRefreshDto> {
     return this.metricsService.refreshConnectionMetrics(
-      user.userId,
+      access.storeId,
       connectionId,
     );
   }

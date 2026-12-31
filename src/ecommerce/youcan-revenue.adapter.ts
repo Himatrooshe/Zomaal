@@ -47,7 +47,7 @@ export class YouCanRevenueAdapter implements EcommerceRevenueAdapter {
   ) {}
 
   async fetchOrdersPage(
-    userId: string,
+    storeId: string,
     cursor: string | null,
     updatedSince?: Date | null,
     updatedThrough?: Date,
@@ -57,7 +57,7 @@ export class YouCanRevenueAdapter implements EcommerceRevenueAdapter {
     const page = parsePage(cursor);
     const [response, storeCurrency] = await Promise.all([
       this.youCanConnectionService.getJsonForUser<RawYouCanOrdersResponse>(
-        userId,
+        { storeId },
         '/orders',
         {
           page,
@@ -67,7 +67,7 @@ export class YouCanRevenueAdapter implements EcommerceRevenueAdapter {
           include: 'payment,shipping,discount,refunds,variants,customer',
         },
       ),
-      this.youCanConnectionService.getStoreCurrency(userId),
+      this.youCanConnectionService.getStoreCurrency({ storeId }),
     ]);
 
     if (!Array.isArray(response.data)) {
