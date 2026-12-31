@@ -16,6 +16,8 @@ import { OrderStockService } from '../src/ecommerce/order-stock.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { CathedisService } from '../src/shipping/cathedis.service';
 import { DigylogService } from '../src/shipping/digylog.service';
+import { CourierStatusSyncService } from '../src/shipping/courier-status-sync.service';
+import { QuickLivraisonSyncService } from '../src/shipping/quicklivraison-sync.service';
 import { CourierCredentialCipher } from '../src/shipping/courier-credentials';
 import { buildCourierOverview } from '../src/shipping/courier-range';
 import { NewCourierShipmentsService } from '../src/shipping/new-courier-shipments.service';
@@ -673,6 +675,61 @@ postgres(
           include: { dispatch: true },
         });
         expect(shipment.dispatch?.orderId).toBe(order.id);
+      });
+
+      it('schedules the sync of accounts saved without a connecting user', async () => {
+        const storeId = stores[0];
+        const encryptedApiKey = 'test';
+        await db.subscription.create({
+          data: {
+            userId: users[0],
+            accessEndsAt: new Date(Date.now() + 86_400_000),
+          },
+        });
+        await db.quickLivraisonConnection.create({
+          data: { storeId, encryptedApiKey, keyType: 'test' },
+        });
+        await db.forceLogConnection.create({
+          data: { storeId, encryptedApiKey },
+        });
+        await db.ozoneExpressConnection.create({
+          data: { storeId, encryptedApiKey, encryptedCustomerId: 'test' },
+        });
+        await db.ameexConnection.create({
+          data: { storeId, encryptedApiKey, encryptedApiId: 'test' },
+        });
+
+        const synced = () => ({
+          sync: jest
+            .fn()
+            .mockResolvedValue({ refreshed: 0, failed: 0, importFailed: 0 }),
+        });
+        const [forceLog, ozone, ameex] = [synced(), synced(), synced()];
+        await new CourierStatusSyncService(
+          db as never,
+          {} as never,
+          forceLog as never,
+          ozone as never,
+          ameex as never,
+          synced() as never,
+          synced() as never,
+        ).syncAllActiveConnections();
+        for (const courier of [forceLog, ozone, ameex]) {
+          expect(courier.sync).toHaveBeenCalledWith(storeId, expect.anything());
+        }
+
+        const quickLivraison = new QuickLivraisonSyncService(
+          {} as never,
+          {} as never,
+          {} as never,
+          db as never,
+          { get: (_: string, fallback: unknown) => fallback } as never,
+        );
+        const sync = jest
+          .spyOn(quickLivraison, 'sync')
+          .mockResolvedValue({ processed: 0 } as never);
+        await quickLivraison.syncAllActiveConnections();
+        expect(sync).toHaveBeenCalledWith(storeId);
       });
 
       it('ships an order through Digylog and books it once delivered', async () => {
