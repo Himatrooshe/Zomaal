@@ -7,9 +7,8 @@ export async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
       ms,
     );
   });
-  // Nobody listens to the work any more once it is late.
-  work.catch(() => undefined);
   try {
+    // The race also handles an error that arrives once the work is late.
     return await Promise.race([work, late]);
   } finally {
     clearTimeout(timer);
