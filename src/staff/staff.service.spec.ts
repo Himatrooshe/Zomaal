@@ -194,7 +194,12 @@ describe('StaffService', () => {
 
     expect(result.status).toBe(StaffStatus.INACTIVE);
     expect(prisma.staffMember.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { status: StaffStatus.INACTIVE } }),
+      expect.objectContaining({
+        data: {
+          status: StaffStatus.INACTIVE,
+          user: { update: { hashedRefreshToken: null } },
+        },
+      }),
     );
   });
 

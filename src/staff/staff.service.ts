@@ -250,6 +250,7 @@ export class StaffService {
               update: {
                 phone: dto.phone,
                 passwordHash,
+                ...endSessionIfDeactivated(dto.status),
               },
             },
           },
@@ -281,7 +282,12 @@ export class StaffService {
       await resumeSalaryIfReactivated(tx, staffId, status);
       return tx.staffMember.update({
         where: { id: staffId },
-        data: { status },
+        data: {
+          status,
+          ...(status === StaffStatus.INACTIVE && {
+            user: { update: endSessionIfDeactivated(status) },
+          }),
+        },
         include: STAFF_DETAIL_INCLUDE,
       });
     });
@@ -334,6 +340,11 @@ function toStaffResponse(staff: StaffWithBasics): StaffResponseDto {
     nextPaymentDate:
       staff.salaryProfile?.nextPaymentDate?.toISOString() ?? null,
   };
+}
+
+/** A deactivated staff member must not be able to renew an open session. */
+function endSessionIfDeactivated(status?: StaffStatus) {
+  return status === StaffStatus.INACTIVE ? { hashedRefreshToken: null } : {};
 }
 
 function toStaffDetailResponse(staff: StaffWithDetail): StaffDetailResponseDto {

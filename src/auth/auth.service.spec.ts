@@ -22,7 +22,7 @@ type PrismaStub = {
 function build() {
   const prisma: PrismaStub = {
     user: {
-      updateMany: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUnique: jest.fn(),
       update: jest.fn(),
     },
@@ -53,7 +53,7 @@ function build() {
 function buildWithRealJwt() {
   const prisma: PrismaStub = {
     user: {
-      updateMany: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUnique: jest.fn(),
       update: jest.fn().mockResolvedValue({}),
     },
@@ -296,12 +296,12 @@ describe('AuthService.refreshTokens rotation', () => {
       hashedRefreshToken: null as string | null,
     };
     prisma.user.findUnique.mockImplementation(() => Promise.resolve(user));
-    prisma.user.update.mockImplementation(
+    prisma.user.updateMany.mockImplementation(
       (args: { data: { hashedRefreshToken?: string } }) => {
         if (args.data.hashedRefreshToken !== undefined) {
           user.hashedRefreshToken = args.data.hashedRefreshToken;
         }
-        return Promise.resolve(user);
+        return Promise.resolve({ count: 1 });
       },
     );
 

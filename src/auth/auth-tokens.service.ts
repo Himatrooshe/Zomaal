@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { StaffStatus } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import type { JwtTokenPayload } from './interfaces/jwt-payload.interface';
@@ -14,7 +15,8 @@ export interface TokenPair {
 /**
  * Issues a merchant/staff access + refresh token pair and stores the refresh
  * token hash, which revokes any refresh token issued before it (one active
- * session per account).
+ * session per account). Every sign-in and renewal goes through here, so this is
+ * where a deactivated staff member is refused.
  */
 @Injectable()
 export class AuthTokensService {
@@ -52,10 +54,23 @@ export class AuthTokensService {
       ),
     ]);
 
-    await this.prisma.user.update({
-      where: { id: userId },
+    // Checked in the same statement that opens the session, so a deactivation
+    // happening at the same moment cannot leave a usable session behind.
+    const { count } = await this.prisma.user.updateMany({
+      where: {
+        id: userId,
+        OR: [
+          { staffMembership: { is: null } },
+          { staffMembership: { is: { status: StaffStatus.ACTIVE } } },
+        ],
+      },
       data: { hashedRefreshToken: hashRefreshToken(refreshToken) },
     });
+    if (count === 0) {
+      throw new UnauthorizedException(
+        'This staff account has been deactivated',
+      );
+    }
 
     return { accessToken, refreshToken };
   }
