@@ -24,6 +24,9 @@ interface ExchangeRateResponse {
   rates: Record<string, number>;
 }
 
+// Covers the whole answer. Requests of merchants wait for these rates.
+const FETCH_TIMEOUT_MS = 5000;
+
 @Injectable()
 export class CurrencyService {
   private readonly logger = new Logger(CurrencyService.name);
@@ -56,7 +59,9 @@ export class CurrencyService {
 
     try {
       this.logger.log(`Fetching latest exchange rates from ${this.API_URL}`);
-      const response = await fetch(this.API_URL);
+      const response = await fetch(this.API_URL, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
       if (!response.ok) {
         throw new Error(
           `Failed to fetch exchange rates: ${response.statusText}`,

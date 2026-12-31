@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { CurrencyService } from './currency.service';
@@ -64,6 +66,36 @@ describe('CurrencyService', () => {
     const value = await service.convertOrNull('3', 'USD', 'MAD');
     expect(value?.toFixed(2)).toBe('30.00');
   });
+
+  it.each(['never answers', 'stops halfway'])(
+    'uses the last good rates when the provider %s',
+    async (how) => {
+      const server = createServer((_, res) => {
+        if (how === 'stops halfway') res.writeHead(200).write('{"result":');
+      });
+      await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+      const { port } = server.address() as AddressInfo;
+      const realFetch: typeof fetch = global.fetch;
+      const short = AbortSignal.timeout(50);
+      const limit = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(short);
+      jest
+        .spyOn(global, 'fetch')
+        .mockImplementation((_, init) =>
+          realFetch(`http://127.0.0.1:${port}`, init),
+        );
+      try {
+        const { service } = build({
+          'zomaal:exchange_rates:USD:last-good': JSON.stringify(RATES),
+        });
+        const value = await service.convertOrNull('3', 'USD', 'MAD');
+        expect(value?.toFixed(2)).toBe('30.00');
+        expect(limit).toHaveBeenCalledWith(5000);
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
+    },
+  );
 
   it('returns null rather than inventing a rate when none is known', async () => {
     jest.spyOn(global, 'fetch').mockRejectedValue(new Error('offline'));
