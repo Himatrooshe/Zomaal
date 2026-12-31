@@ -27,7 +27,7 @@ describe('Stripe browser return HTTP', () => {
       .useValue({ canActivate: () => false })
       .compile();
     app = module.createNestApplication();
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     server = app.getHttpServer<Server>() as Server;
   });
 

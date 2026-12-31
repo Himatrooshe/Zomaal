@@ -203,7 +203,7 @@ postgres('WhatsApp automation, campaign launch alerts and settings', () => {
       .compile();
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(new ValidationPipe(GLOBAL_VALIDATION_PIPE_OPTIONS));
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     server = app.getHttpServer() as Server;
 
     const encryption = app.get(WhatsAppTokenEncryptionService);

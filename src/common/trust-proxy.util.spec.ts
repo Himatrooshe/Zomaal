@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import express from 'express';
 import request from 'supertest';
 import { parseTrustProxy } from './trust-proxy.util';
@@ -36,10 +37,16 @@ describe('client IP behind a proxy', () => {
     app.get('/', (req, res) => {
       res.json({ ip: req.ip });
     });
-    const response = await request(app)
-      .get('/')
-      .set('X-Forwarded-For', forwardedFor);
-    return (response.body as { ip: string }).ip;
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const response = await request(server)
+        .get('/')
+        .set('X-Forwarded-For', forwardedFor);
+      return (response.body as { ip: string }).ip;
+    } finally {
+      server.close();
+    }
   };
 
   it('ignores X-Forwarded-For by default', async () => {

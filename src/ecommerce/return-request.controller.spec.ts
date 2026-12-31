@@ -48,7 +48,7 @@ describe('Returns HTTP validation', () => {
       .compile();
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(new ValidationPipe(GLOBAL_VALIDATION_PIPE_OPTIONS));
-    await app.init();
+    await app.listen(0, '127.0.0.1');
   });
 
   beforeEach(() => {

@@ -13,8 +13,9 @@ describe('AppController (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    await app.init();
-  });
+    await app.listen(0, '127.0.0.1');
+    // Startup waits up to 5 s for an optional Redis.
+  }, 30_000);
 
   // Health check for CI / Cloud Run. Bare '/' returns 404 so the admin
   // portal is not advertised (operators open /login deliberately).
