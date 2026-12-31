@@ -103,6 +103,25 @@ describe('CurrencyService', () => {
     await expect(service.convertOrNull('3', 'USD', 'MAD')).resolves.toBeNull();
   });
 
+  it('asks a failing provider again only after 30 seconds', async () => {
+    const start = Date.now();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+    const failing = jest
+      .spyOn(global, 'fetch')
+      .mockRejectedValue(new Error('offline'));
+    const { service } = build();
+    for (let i = 0; i < 3; i += 1)
+      await expect(
+        service.convertOrNull('3', 'USD', 'MAD'),
+      ).resolves.toBeNull();
+    expect(failing).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(start + 30_000);
+    mockFetch({ result: 'success', rates: RATES });
+    const value = await service.convertOrNull('3', 'USD', 'MAD');
+    expect(value?.toFixed(2)).toBe('30.00');
+  });
+
   it('returns null for a currency the provider does not list', async () => {
     mockFetch({ result: 'success', rates: RATES });
     const { service } = build();

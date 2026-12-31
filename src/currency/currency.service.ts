@@ -26,6 +26,8 @@ interface ExchangeRateResponse {
 
 // Covers the whole answer. Requests of merchants wait for these rates.
 const FETCH_TIMEOUT_MS = 5000;
+// With no rates at all, the provider is not asked again for this long.
+const RETRY_AFTER_MS = 30_000;
 
 @Injectable()
 export class CurrencyService {
@@ -39,6 +41,7 @@ export class CurrencyService {
   private memoryCache: Record<string, number> | null = null;
   private memoryCacheExpiresAt = 0;
   private lastGood: Record<string, number> | null = null;
+  private retryAt = 0;
 
   constructor(@Inject(REDIS_CLIENT) private readonly redis: RedisClientType) {}
 
@@ -56,6 +59,7 @@ export class CurrencyService {
       this.remember(cached);
       return cached;
     }
+    if (Date.now() < this.retryAt) return null;
 
     try {
       this.logger.log(`Fetching latest exchange rates from ${this.API_URL}`);
@@ -100,6 +104,7 @@ export class CurrencyService {
         this.remember(lastGood);
         return lastGood;
       }
+      this.retryAt = Date.now() + RETRY_AFTER_MS;
       return null;
     }
   }
