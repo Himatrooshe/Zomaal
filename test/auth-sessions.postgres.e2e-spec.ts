@@ -302,5 +302,62 @@ postgres('Sign-in and sessions through HTTP and PostgreSQL', () => {
       );
       log.mockRestore();
     });
+
+    it('does not count resets for unknown numbers towards the hourly total', async () => {
+      for (let i = 0; i < 10; i++) {
+        await from(`198.51.100.${40 + i}`, '/auth/forgot-password/request', {
+          phone: newPhone(),
+        }).expect(200);
+      }
+      expect(otp.sendOtp).not.toHaveBeenCalled();
+
+      for (let i = 0; i < 8; i++) {
+        await from(`198.51.100.${60 + i}`, '/auth/send-otp', {
+          phone: newPhone(),
+        }).expect(200);
+      }
+      expect(otp.sendOtp).toHaveBeenCalledTimes(8);
+    });
+
+    it('answers resets the same for known and unknown numbers once the total is reached', async () => {
+      const log = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const known = newPhone();
+      await db.user.create({ data: { phone: known } });
+      const signedIn = await post('/auth/verify-otp', {
+        phone: newPhone(),
+        otp: CODE,
+      }).expect(200);
+      for (let i = 0; i < 8; i++) {
+        await from(`198.51.100.${70 + i}`, '/auth/send-otp', {
+          phone: newPhone(),
+        }).expect(200);
+      }
+      otp.sendOtp.mockClear();
+
+      const reset = (address: string, phone: string) =>
+        from(address, '/auth/forgot-password/request', { phone });
+      const unknownReply = await reset('198.51.100.80', newPhone());
+      expect(log).not.toHaveBeenCalled();
+      const knownReply = await reset('198.51.100.81', known);
+
+      expect(knownReply.status).toBe(200);
+      expect(unknownReply.status).toBe(200);
+      expect(knownReply.body).toEqual(unknownReply.body);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('OTP_SEND_MAX_PER_HOUR (8) reached'),
+      );
+
+      await from('198.51.100.82', '/auth/send-otp', {
+        phone: newPhone(),
+      }).expect(429);
+      await from(
+        '198.51.100.83',
+        '/auth/change-phone/request',
+        { phone: newPhone() },
+        (signedIn.body as Tokens).accessToken,
+      ).expect(429);
+      expect(otp.sendOtp).not.toHaveBeenCalled();
+      log.mockRestore();
+    });
   });
 });

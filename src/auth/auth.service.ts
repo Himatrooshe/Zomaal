@@ -17,7 +17,10 @@ import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { RateLimitService } from '../redis/rate-limit.service';
 import { AuthTokensService } from './auth-tokens.service';
 import { OtpCountriesService } from './otp-countries.service';
-import { OtpSendLimitService } from './otp-send-limit.service';
+import {
+  isTooManyRequests,
+  OtpSendLimitService,
+} from './otp-send-limit.service';
 import type { JwtTokenPayload } from './interfaces/jwt-payload.interface';
 import { LoginDto } from './dto/login.dto';
 import { ResetPasswordDto } from './dto/forgot-password.dto';
@@ -283,7 +286,7 @@ export class AuthService {
     address?: string,
   ) {
     // Counted whether or not the account exists, so a 429 reveals nothing.
-    await this.otpSendLimit.assertCanSend(phone, address);
+    await this.otpSendLimit.assertCanRequest(phone, address);
 
     const user = await this.prisma.user.findUnique({
       where: { phone },
@@ -291,11 +294,18 @@ export class AuthService {
     });
     if (user) {
       try {
+        // Only counted here, so requests for unknown numbers cannot use up
+        // the codes of everyone else.
+        await this.otpSendLimit.assertTotal();
         await this.otpProvider.sendOtp(phone, channel);
       } catch (error) {
-        // A 400 (blocked country, landline…) only happens for existing
-        // accounts, so returning it would reveal the number is registered.
-        if (!(error instanceof BadRequestException)) {
+        // A 400 (blocked country, landline…) or a used-up server total only
+        // happens for existing accounts, so returning it would reveal the
+        // number is registered.
+        if (
+          !(error instanceof BadRequestException) &&
+          !isTooManyRequests(error)
+        ) {
           throw error;
         }
       }

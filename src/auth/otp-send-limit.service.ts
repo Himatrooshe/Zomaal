@@ -25,8 +25,15 @@ export class OtpSendLimitService {
     private readonly config: ConfigService,
   ) {}
 
+  /** All limits, for routes that always send a code. */
   async assertCanSend(phone: string, address?: string): Promise<void> {
     // In this order, a refused request does not use up the wider limits.
+    await this.assertCanRequest(phone, address);
+    await this.assertTotal();
+  }
+
+  /** The limits that count a request even when no code will be sent. */
+  async assertCanRequest(phone: string, address?: string): Promise<void> {
     await this.rateLimit.assert(
       `auth:otp:send:${phone}`,
       PHONE_LIMIT,
@@ -39,6 +46,10 @@ export class OtpSendLimitService {
       HOUR_SECONDS,
       TOO_MANY,
     );
+  }
+
+  /** Counts one code towards the server total; 429 once it is used up. */
+  async assertTotal(): Promise<void> {
     const total = this.limit('OTP_SEND_MAX_PER_HOUR', DEFAULT_TOTAL);
     try {
       await this.rateLimit.assert(
@@ -48,10 +59,7 @@ export class OtpSendLimitService {
         TOO_MANY,
       );
     } catch (error) {
-      if (
-        error instanceof HttpException &&
-        error.getStatus() === Number(HttpStatus.TOO_MANY_REQUESTS)
-      ) {
+      if (isTooManyRequests(error)) {
         this.logger.error(
           `OTP_SEND_MAX_PER_HOUR (${total}) reached: no codes are sent until the hour ends`,
         );
@@ -64,4 +72,11 @@ export class OtpSendLimitService {
     const value = Number(this.config.get<string>(name));
     return Number.isInteger(value) && value > 0 ? value : fallback;
   }
+}
+
+export function isTooManyRequests(error: unknown): boolean {
+  return (
+    error instanceof HttpException &&
+    error.getStatus() === Number(HttpStatus.TOO_MANY_REQUESTS)
+  );
 }
