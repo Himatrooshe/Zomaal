@@ -66,6 +66,9 @@ export class AmeexShipmentService {
   async reconcileInfo(storeId: string, code: string, response: unknown) {
     const recordValue = findParcelRecord(response) ?? record(response);
     if (!recordValue) throw malformed('parcel information');
+    // Ameex can answer "success" with no data, also for an unknown code.
+    if (!parcelCode(recordValue) && !first(recordValue, 'STATUT', 'STATUS'))
+      return null;
     return this.persistSnapshot(storeId, code, recordValue, {
       rawPayload: response,
     });
@@ -74,9 +77,14 @@ export class AmeexShipmentService {
   async reconcileTracking(storeId: string, code: string, response: unknown) {
     const events = trackingRecords(response);
     if (!events.length) {
-      const value = findParcelRecord(response) ?? record(response);
-      if (!value) throw malformed('tracking history');
-      events.push(value);
+      if (!record(response)) throw malformed('tracking history');
+      // No status yet: keep what is stored and only note that we asked, so
+      // the next sync turns to other parcels first.
+      await this.prisma.ameexShipment.updateMany({
+        where: { storeId, providerCode: code },
+        data: { updatedAt: new Date() },
+      });
+      return { reconciled: 0 };
     }
     const latest = [...events]
       .sort((a, b) => eventDate(a).getTime() - eventDate(b).getTime())

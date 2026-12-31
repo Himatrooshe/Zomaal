@@ -23,6 +23,7 @@ describe('AmeexShipmentService', () => {
     $transaction: jest.fn((callback: (value: typeof tx) => unknown) =>
       callback(tx),
     ),
+    ameexShipment: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
   const customerRisk = {
     recordShipmentOutcome: jest.fn().mockResolvedValue(undefined),
@@ -80,6 +81,21 @@ describe('AmeexShipmentService', () => {
       cityId: 1,
     });
     expect(eventUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { api: { type: 'success', data: [] } },
+    { api: { type: 'success', data: {} } },
+    { login: 'success', api: { type: 'success', msg: 'OK', data: null } },
+  ])('does not store a parcel from an empty answer', async (empty) => {
+    await expect(
+      service.reconcileInfo('store-1', 'NOT-A-PARCEL', empty),
+    ).resolves.toBeNull();
+    await expect(
+      service.reconcileTracking('store-1', 'NOT-A-PARCEL', empty),
+    ).resolves.toEqual({ reconciled: 0 });
+    expect(shipmentUpsert).not.toHaveBeenCalled();
+    expect(eventUpsert).not.toHaveBeenCalled();
   });
 
   describe('manual synchronization', () => {
