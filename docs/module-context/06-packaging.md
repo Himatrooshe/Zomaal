@@ -87,4 +87,5 @@ Client decisions: the merchant can add a Shop item to packaging before buying it
   - If it can't order, the merchant gets one notification per reason, the switch stays on, and it retries on the next stock change. Reasons: no address, out of stock, item removed, subscription inactive, and so on.
   - Every attempt is kept in `PackagingAutoOrder`.
 - **When it runs:** immediately when switched on, and a few seconds after any packaging stock change in that store. A sweep, `POST /internal/packaging/auto-orders/run` (`PACKAGING_AUTO_ORDER_SCHEDULER_ENABLED` / `_SECRET`), is an optional safety net and is off by default.
+- **Missed delivery credit:** if adding a delivered Shop item to packaging fails, the notifications job (`POST /internal/notifications/run`) adds it later, once, for deliveries of the last 3 days. Auto Order chosen at checkout is switched on only when the item's stock has been added.
 - **Notifications:** in-app rows with type `PACKAGING_AUTO_ORDER`, shown to members with `products.view`. Push delivery for this type has to be registered by the Notifications module.

@@ -18,7 +18,10 @@ import { CurrencyService } from '../currency/currency.service';
 import { assertPersistedMoney } from '../common/persisted-money';
 import { lockShopOrder } from './shop-lock.util';
 import { allocateShopCosts } from './shop-cost-allocation.util';
-import { PackagingService } from '../warehouse/packaging.service';
+import {
+  PackagingService,
+  SHOP_DELIVERY_REFERENCE,
+} from '../warehouse/packaging.service';
 import { signalPackagingStockChanged } from '../common/packaging-stock-signal';
 import {
   SHOP_ORDER_LIST_TABS,
@@ -67,6 +70,13 @@ export const ADMIN_CANCELLABLE: ShopOrderStatus[] = [
   ShopOrderStatus.CONFIRMED,
   ShopOrderStatus.SHIPPED,
 ];
+
+// Covers a weekend with a failing database or a bug to fix. Longer would raise
+// the chance that the merchant has already added the stock by hand.
+const CREDIT_REPAIR_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+// The job runs every 5 minutes and also sends alerts, so a run stays short.
+// Picked at random: items that keep failing cannot fill every run.
+const CREDIT_REPAIR_LIMIT = 50;
 
 type Tx = Prisma.TransactionClient;
 
@@ -328,29 +338,84 @@ export class ShopOrdersService {
     });
 
     // Packaging ownership is credited after the order txn commits so each
-    // line uses PackagingService's own idempotent transaction. Failures are
-    // logged and retried on a later deliver attempt / ops fix — purchases
-    // already persisted above.
+    // line uses PackagingService's own idempotent transaction. A failed line
+    // is logged and credited later by repairPackagingCredits(); an order
+    // cannot be delivered a second time.
     if (to === ShopOrderStatus.DELIVERED) {
-      await this.creditPackagingFromDelivery(orderId);
-      await this.armAutoOrderFromDelivery(orderId);
+      const credited = await this.creditPackagingFromDelivery(orderId);
+      await this.armAutoOrderFromDelivery(orderId, credited);
     }
+  }
+
+  /**
+   * Credits delivered items whose packaging credit failed at delivery. Runs
+   * with the notifications job, before its stock alerts. The credit's own
+   * key keeps an item from being added twice, whoever gets there first.
+   */
+  async repairPackagingCredits(
+    now: Date = new Date(),
+  ): Promise<{ repaired: number; failed: number }> {
+    const since = new Date(now.getTime() - CREDIT_REPAIR_WINDOW_MS);
+    // By the item's reference, not by packaging item: once a Shop variant is
+    // deleted, the same line would point to another packaging item.
+    const missing = await this.prisma.$queryRaw<
+      { id: string; orderId: string }[]
+    >`
+      SELECT i."id", i."orderId"
+      FROM "ShopOrderItem" i
+      INNER JOIN "ShopOrder" o ON o."id" = i."orderId"
+      WHERE o."status" = 'DELIVERED'
+        AND o."deliveredAt" >= ${since}
+        AND COALESCE(i."variantId", i."productId") IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM "InventoryMovement" m
+          WHERE m."referenceType" = ${SHOP_DELIVERY_REFERENCE}
+            AND m."referenceId" = i."id"
+        )
+      ORDER BY random()
+      LIMIT ${CREDIT_REPAIR_LIMIT}`;
+    const byOrder = new Map<string, string[]>();
+    for (const item of missing)
+      byOrder.set(item.orderId, [
+        ...(byOrder.get(item.orderId) ?? []),
+        item.id,
+      ]);
+
+    let repaired = 0;
+    for (const [orderId, itemIds] of byOrder) {
+      try {
+        const credited = await this.creditPackagingFromDelivery(
+          orderId,
+          itemIds,
+        );
+        repaired += credited.length;
+        await this.armAutoOrderFromDelivery(orderId, credited);
+      } catch (error) {
+        this.logger.error(
+          `Packaging credit repair failed for shop order ${orderId}: ${String(error)}`,
+        );
+      }
+    }
+    return { repaired, failed: missing.length - repaired };
   }
 
   /**
    * My Cart "Auto Order": after a delivered order credits its packaging,
    * switch Auto Order on for those items with the minimum chosen at checkout
    * and the delivered quantity. Done at delivery (not at checkout) so the
-   * order already on its way is not reordered while stock is still 0. The
-   * stock signal lets PackagingAutoOrderService re-check right away.
+   * order already on its way is not reordered while stock is still 0, and
+   * only for the credited items for the same reason. The stock signal lets
+   * PackagingAutoOrderService re-check right away.
    */
-  private async armAutoOrderFromDelivery(orderId: string) {
+  private async armAutoOrderFromDelivery(orderId: string, itemIds: string[]) {
+    if (!itemIds.length) return;
     const order = await this.prisma.shopOrder.findUnique({
       where: { id: orderId },
       select: {
         storeId: true,
         autoOrderMinStockLevel: true,
         items: {
+          where: { id: { in: itemIds } },
           select: { productId: true, variantId: true, quantity: true },
         },
       },
@@ -455,13 +520,18 @@ export class ShopOrdersService {
   /**
    * Credits owned packaging materials so Add Product → Select packaging can
    * list them. Catalog key is the shop variant id when present, otherwise the
-   * shop product id (simple products without size/color options).
+   * shop product id (simple products without size/color options). Returns
+   * the items that are credited; a failed one does not stop the others.
    */
-  private async creditPackagingFromDelivery(orderId: string) {
+  private async creditPackagingFromDelivery(
+    orderId: string,
+    onlyItemIds?: string[],
+  ): Promise<string[]> {
     const order = await this.prisma.shopOrder.findUnique({
       where: { id: orderId },
       include: {
         items: {
+          ...(onlyItemIds ? { where: { id: { in: onlyItemIds } } } : {}),
           include: {
             product: {
               include: {
@@ -473,7 +543,8 @@ export class ShopOrdersService {
         },
       },
     });
-    if (!order) return;
+    if (!order) return [];
+    const credited: string[] = [];
 
     for (const item of order.items) {
       const catalogId = item.variantId ?? item.productId;
@@ -487,12 +558,14 @@ export class ShopOrdersService {
           quantity: item.quantity,
           deliveryReference: item.id,
         });
+        credited.push(item.id);
       } catch (error) {
         this.logger.error(
           `Failed to credit packaging for shop order item ${item.id}: ${String(error)}`,
         );
       }
     }
+    return credited;
   }
 
   // Returns stock for items whose product/variant still exists. A product's

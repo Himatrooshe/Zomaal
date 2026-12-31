@@ -100,6 +100,9 @@ export interface DeliveredPackagingPurchase {
   deliveryReference: string;
 }
 
+/** Reference type of the stock a delivered Zomaal Shop order item added. */
+export const SHOP_DELIVERY_REFERENCE = 'ZOMAAL_SHOP_DELIVERY';
+
 @Injectable()
 export class PackagingService {
   private readonly logger = new Logger(PackagingService.name);
@@ -689,7 +692,7 @@ export class PackagingService {
             quantityDelta: item.quantity,
             resultingQuantity: balance.onHand,
             reason: 'Packaging received from a delivered Zomaal Shop order',
-            referenceType: 'ZOMAAL_SHOP_DELIVERY',
+            referenceType: SHOP_DELIVERY_REFERENCE,
             referenceId: item.deliveryReference,
             idempotencyKey: `shop-delivery:${item.deliveryReference}`,
           },

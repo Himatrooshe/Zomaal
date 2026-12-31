@@ -593,6 +593,243 @@ postgres('Packaging Shop links and Auto Order with PostgreSQL', () => {
     }
   }, 15_000);
 
+  describe('repairing a missed packaging credit', () => {
+    const HOUR = 60 * 60 * 1000;
+    /** A delivered order: 4 boxes (a variant) and 2 tapes (no variant). */
+    async function delivered(
+      fail: 'box' | 'all' | 'none' = 'box',
+      autoOrderMinStockLevel: number | null = null,
+    ) {
+      const line = (
+        productId: string,
+        variantId: string | null,
+        quantity: number,
+      ) => ({
+        productId,
+        variantId,
+        productName: variantId ? 'QA box' : 'QA tape',
+        unitLabel: 'piece',
+        unitPrice: 10,
+        quantity,
+        lineTotal: 10 * quantity,
+      });
+      const order = await db.shopOrder.create({
+        data: {
+          storeId: store,
+          status: 'SHIPPED',
+          paymentMethod: 'COD',
+          currency: 'MAD',
+          subtotal: 60,
+          total: 60,
+          shipLabel: 'Home',
+          shipName: 'QA Tester',
+          shipPhone: '+212600000001',
+          shipCountry: 'Morocco',
+          shipCity: 'Casablanca',
+          shipAddress: 'Synthetic address',
+          autoOrderMinStockLevel,
+          items: {
+            create: [line(product, variant, 4), line(plainProduct, null, 2)],
+          },
+        },
+      });
+      const broken = breakCredit(
+        (name) => fail === 'all' || (fail === 'box' && name === 'QA box'),
+      );
+      try {
+        await orders.advance(order.id, 'DELIVERED');
+      } finally {
+        broken.mockRestore();
+      }
+      return order.id;
+    }
+    function breakCredit(fails: (name: string) => boolean) {
+      const real = packaging.creditDeliveredPurchase.bind(
+        packaging,
+      ) as PackagingService['creditDeliveredPurchase'];
+      return jest
+        .spyOn(packaging, 'creditDeliveredPurchase')
+        .mockImplementation((storeId, item) =>
+          fails(item.name)
+            ? Promise.reject(new Error('Synthetic credit failure'))
+            : real(storeId, item),
+        );
+    }
+    const material = (catalogId: string) =>
+      db.packagingMaterial.findUnique({
+        where: {
+          storeId_zomaalShopVariantId: {
+            storeId: store,
+            zomaalShopVariantId: catalogId,
+          },
+        },
+        include: {
+          inventoryItem: { include: { balances: true, movements: true } },
+        },
+      });
+    const onHand = async (catalogId: string) =>
+      (await material(catalogId))?.inventoryItem?.balances[0]?.onHand ?? null;
+    const credits = () =>
+      db.inventoryMovement.count({
+        where: {
+          referenceType: 'ZOMAAL_SHOP_DELIVERY',
+          inventoryItem: { storeId: store },
+        },
+      });
+    const deliveredAt = (orderId: string, hoursAgo: number) =>
+      db.shopOrder.update({
+        where: { id: orderId },
+        data: { deliveredAt: new Date(Date.now() - hoursAgo * HOUR) },
+      });
+
+    it('adds a missed item once and leaves the credited one alone', async () => {
+      await delivered();
+      expect(await onHand(variant)).toBeNull();
+      expect(await onHand(plainProduct)).toBe(2);
+
+      expect(await orders.repairPackagingCredits()).toEqual({
+        repaired: 1,
+        failed: 0,
+      });
+      expect(await onHand(variant)).toBe(4);
+      expect(await onHand(plainProduct)).toBe(2);
+      expect(await orders.repairPackagingCredits()).toEqual({
+        repaired: 0,
+        failed: 0,
+      });
+      expect(await credits()).toBe(2);
+    });
+
+    it('adds it once when two repairs run at the same time', async () => {
+      await delivered('all');
+      const real = packaging.creditDeliveredPurchase.bind(
+        packaging,
+      ) as PackagingService['creditDeliveredPurchase'];
+      // Both repairs have chosen the same items before either adds one.
+      let waiting = 0;
+      let open = () => {};
+      const both = new Promise<void>((resolve) => (open = resolve));
+      const spy = jest
+        .spyOn(packaging, 'creditDeliveredPurchase')
+        .mockImplementation(async (storeId, item) => {
+          if (++waiting === 2) open();
+          await both;
+          return real(storeId, item);
+        });
+      try {
+        await Promise.all([
+          orders.repairPackagingCredits(),
+          orders.repairPackagingCredits(),
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await onHand(variant)).toBe(4);
+      expect(await onHand(plainProduct)).toBe(2);
+      expect(await credits()).toBe(2);
+    });
+
+    it('adds nothing after the merchant used or adjusted the stock', async () => {
+      await delivered('none');
+      const item = (await material(variant))!.inventoryItem!;
+      await setStock((await material(variant))!.id, 0);
+      await db.inventoryMovement.create({
+        data: {
+          inventoryItemId: item.id,
+          locationId: item.balances[0].locationId,
+          type: 'MANUAL_ADJUSTMENT',
+          bucket: 'ON_HAND',
+          quantityDelta: -4,
+          resultingQuantity: 0,
+        },
+      });
+      expect(await orders.repairPackagingCredits()).toEqual({
+        repaired: 0,
+        failed: 0,
+      });
+      expect(await onHand(variant)).toBe(0);
+    });
+
+    it('adds nothing again after the Shop variant is deleted', async () => {
+      await delivered('none');
+      await db.shopProductVariant.delete({ where: { id: variant } });
+      expect(await orders.repairPackagingCredits()).toEqual({
+        repaired: 0,
+        failed: 0,
+      });
+      expect(await material(product)).toBeNull();
+      expect(await credits()).toBe(2);
+    });
+
+    it('skips items without a Shop product, like the delivery does', async () => {
+      const orderId = await delivered('all');
+      await db.shopOrderItem.updateMany({
+        where: { orderId },
+        data: { productId: null, variantId: null },
+      });
+      expect(await orders.repairPackagingCredits()).toEqual({
+        repaired: 0,
+        failed: 0,
+      });
+      expect(await credits()).toBe(0);
+    });
+
+    it.each(['CANCELLED', 'SHIPPED'] as const)(
+      'gives a %s order nothing',
+      async (status) => {
+        const orderId = await delivered('all');
+        await db.shopOrder.update({ where: { id: orderId }, data: { status } });
+        expect(await orders.repairPackagingCredits()).toEqual({
+          repaired: 0,
+          failed: 0,
+        });
+        expect(await credits()).toBe(0);
+      },
+    );
+
+    it('repairs deliveries of the last 3 days only', async () => {
+      const orderId = await delivered('all');
+      await deliveredAt(orderId, 73);
+      expect((await orders.repairPackagingCredits()).repaired).toBe(0);
+      await deliveredAt(orderId, 71);
+      expect((await orders.repairPackagingCredits()).repaired).toBe(2);
+    });
+
+    it('goes on after an item that keeps failing', async () => {
+      await delivered('all');
+      const broken = breakCredit((name) => name === 'QA box');
+      try {
+        expect(await orders.repairPackagingCredits()).toEqual({
+          repaired: 1,
+          failed: 1,
+        });
+      } finally {
+        broken.mockRestore();
+      }
+      expect(await onHand(plainProduct)).toBe(2);
+      expect((await orders.repairPackagingCredits()).repaired).toBe(1);
+    });
+
+    it('switches Auto Order on only once the stock is there', async () => {
+      await addShopPackaging();
+      await delivered('box', 3);
+      expect(await material(variant)).toMatchObject({
+        autoOrderEnabled: false,
+      });
+      expect(await material(plainProduct)).toMatchObject({
+        autoOrderEnabled: true,
+        autoOrderQuantity: 2,
+      });
+      await orders.repairPackagingCredits();
+      expect(await material(variant)).toMatchObject({
+        autoOrderEnabled: true,
+        autoOrderQuantity: 4,
+        minimumLevel: 3,
+      });
+      expect(await onHand(variant)).toBe(4);
+    });
+  });
+
   it('AO-11 the sweep covers every store with Auto Order on', async () => {
     await addAddress();
     const shop = await addShopPackaging();

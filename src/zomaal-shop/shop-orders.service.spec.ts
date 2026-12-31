@@ -494,7 +494,7 @@ describe('ShopOrdersService Auto Order from My Cart', () => {
     });
     prisma.packagingMaterial.updateMany.mockResolvedValue({ count: 1 });
 
-    await service['armAutoOrderFromDelivery']('o1');
+    await service['armAutoOrderFromDelivery']('o1', ['item-1']);
 
     const calls = prisma.packagingMaterial.updateMany.mock.calls as {
       where: unknown;
@@ -523,7 +523,7 @@ describe('ShopOrdersService Auto Order from My Cart', () => {
       items: [{ productId: 'p1', variantId: null, quantity: 1 }],
     });
 
-    await service['armAutoOrderFromDelivery']('o1');
+    await service['armAutoOrderFromDelivery']('o1', ['item-1']);
 
     expect(prisma.packagingMaterial.updateMany).not.toHaveBeenCalled();
   });
