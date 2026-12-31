@@ -25429,6 +25429,8 @@ components:
             - forcelog
             - ozoneexpress
             - ameex
+            - olivraison
+            - cathedis
       required:
         - cost
         - shipments

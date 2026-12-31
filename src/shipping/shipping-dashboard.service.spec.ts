@@ -12,6 +12,10 @@ describe('ShippingDashboardService', () => {
   const forceLogFindFirst = jest.fn();
   const ozoneFindFirst = jest.fn();
   const ameexFindFirst = jest.fn();
+  const olivraisonGroupBy = jest.fn();
+  const olivraisonFindFirst = jest.fn();
+  const cathedisGroupBy = jest.fn();
+  const cathedisFindFirst = jest.fn();
   const service = new ShippingDashboardService({
     senditShipment: {
       groupBy: senditGroupBy,
@@ -33,6 +37,14 @@ describe('ShippingDashboardService', () => {
       groupBy: ameexGroupBy,
       findFirst: ameexFindFirst,
     },
+    olivraisonShipment: {
+      groupBy: olivraisonGroupBy,
+      findFirst: olivraisonFindFirst,
+    },
+    cathedisShipment: {
+      groupBy: cathedisGroupBy,
+      findFirst: cathedisFindFirst,
+    },
   } as never);
 
   beforeEach(() => {
@@ -52,6 +64,10 @@ describe('ShippingDashboardService', () => {
     });
     ameexGroupBy.mockResolvedValue([]);
     ameexFindFirst.mockResolvedValue(null);
+    olivraisonGroupBy.mockResolvedValue([]);
+    olivraisonFindFirst.mockResolvedValue(null);
+    cathedisGroupBy.mockResolvedValue([]);
+    cathedisFindFirst.mockResolvedValue(null);
   });
 
   afterEach(() => jest.useRealTimers());
@@ -121,6 +137,18 @@ describe('ShippingDashboardService', () => {
       },
       {
         provider: 'ameex',
+        cost: '0.0000',
+        shipments: 0,
+        pricedShipments: 0,
+      },
+      {
+        provider: 'olivraison',
+        cost: '0.0000',
+        shipments: 0,
+        pricedShipments: 0,
+      },
+      {
+        provider: 'cathedis',
         cost: '0.0000',
         shipments: 0,
         pricedShipments: 0,

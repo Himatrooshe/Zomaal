@@ -2,11 +2,17 @@ import { Injectable } from '@nestjs/common';
 import { Prisma, ShippingShipmentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { ShippingHomeQueryDto } from './dto/shipping-home.dto';
+import type { ShippingCompanyCode } from './dto/shipping-integration.dto';
 
 type CostGroup = {
   normalizedStatus: ShippingShipmentStatus;
   _count: { _all: number; fee: number };
   _sum: { fee: Prisma.Decimal | null };
+};
+
+type CourierDelegate = {
+  groupBy(args: unknown): Promise<unknown>;
+  findFirst(args: unknown): Promise<unknown>;
 };
 
 const PICKUP_STATUSES = [
@@ -34,95 +40,28 @@ export class ShippingDashboardService {
       ],
     };
 
-    const [
-      senditGroups,
-      quickGroups,
-      forceLogGroups,
-      ozoneGroups,
-      ameexGroups,
-      latestSendit,
-      latestQuick,
-      latestForceLog,
-      latestOzone,
-      latestAmeex,
-    ] = await Promise.all([
-      this.prisma.senditShipment.groupBy({
-        by: ['normalizedStatus'],
-        where: { storeId, ...dateWhere },
-        _count: { _all: true, fee: true },
-        _sum: { fee: true },
+    const results = await Promise.all(
+      this.couriers().map(async ([provider, delegate]) => {
+        const where = { storeId, ...dateWhere };
+        const [groups, latest] = await Promise.all([
+          delegate.groupBy({
+            by: ['normalizedStatus'],
+            where,
+            _count: { _all: true, fee: true },
+            _sum: { fee: true },
+          }) as Promise<CostGroup[]>,
+          delegate.findFirst({
+            where,
+            orderBy: { updatedAt: 'desc' },
+            select: { updatedAt: true },
+          }) as Promise<{ updatedAt: Date } | null>,
+        ]);
+        return { provider, groups, updatedAt: latest?.updatedAt ?? null };
       }),
-      this.prisma.quickLivraisonShipment.groupBy({
-        by: ['normalizedStatus'],
-        where: { storeId, ...dateWhere },
-        _count: { _all: true, fee: true },
-        _sum: { fee: true },
-      }),
-      this.prisma.forceLogShipment.groupBy({
-        by: ['normalizedStatus'],
-        where: { storeId, ...dateWhere },
-        _count: { _all: true, fee: true },
-        _sum: { fee: true },
-      }),
-      this.prisma.ozoneExpressShipment.groupBy({
-        by: ['normalizedStatus'],
-        where: { storeId, ...dateWhere },
-        _count: { _all: true, fee: true },
-        _sum: { fee: true },
-      }),
-      this.prisma.ameexShipment.groupBy({
-        by: ['normalizedStatus'],
-        where: { storeId, ...dateWhere },
-        _count: { _all: true, fee: true },
-        _sum: { fee: true },
-      }),
-      this.prisma.senditShipment.findFirst({
-        where: { storeId, ...dateWhere },
-        orderBy: { updatedAt: 'desc' },
-        select: { updatedAt: true },
-      }),
-      this.prisma.quickLivraisonShipment.findFirst({
-        where: { storeId, ...dateWhere },
-        orderBy: { updatedAt: 'desc' },
-        select: { updatedAt: true },
-      }),
-      this.prisma.forceLogShipment.findFirst({
-        where: { storeId, ...dateWhere },
-        orderBy: { updatedAt: 'desc' },
-        select: { updatedAt: true },
-      }),
-      this.prisma.ozoneExpressShipment.findFirst({
-        where: { storeId, ...dateWhere },
-        orderBy: { updatedAt: 'desc' },
-        select: { updatedAt: true },
-      }),
-      this.prisma.ameexShipment.findFirst({
-        where: { storeId, ...dateWhere },
-        orderBy: { updatedAt: 'desc' },
-        select: { updatedAt: true },
-      }),
-    ]);
-
-    const sendit = providerCost('sendit', senditGroups);
-    const quickLivraison = providerCost('quicklivraison', quickGroups);
-    const forceLog = providerCost('forcelog', forceLogGroups);
-    const ozoneExpress = providerCost('ozoneexpress', ozoneGroups);
-    const ameex = providerCost('ameex', ameexGroups);
-    const groups = [
-      ...senditGroups,
-      ...quickGroups,
-      ...forceLogGroups,
-      ...ozoneGroups,
-      ...ameexGroups,
-    ];
-    const total = costMetric(groups);
-    const latest = latestDate(
-      latestSendit?.updatedAt ?? null,
-      latestQuick?.updatedAt ?? null,
-      latestForceLog?.updatedAt ?? null,
-      latestOzone?.updatedAt ?? null,
-      latestAmeex?.updatedAt ?? null,
     );
+    const groups = results.flatMap((result) => result.groups);
+    const total = costMetric(groups);
+    const latest = latestDate(...results.map((result) => result.updatedAt));
 
     return {
       period: {
@@ -146,17 +85,25 @@ export class ShippingDashboardService {
       cancelled: costMetric(groups, [ShippingShipmentStatus.CANCELLED]),
       refused: costMetric(groups, [ShippingShipmentStatus.REFUSED]),
       pickup: costMetric(groups, [...PICKUP_STATUSES]),
-      providers: [sendit, quickLivraison, forceLog, ozoneExpress, ameex],
+      providers: results.map((result) => ({
+        provider: result.provider,
+        ...costMetric(result.groups),
+      })),
       dataUpdatedAt: latest?.toISOString() ?? null,
     };
   }
-}
 
-function providerCost(
-  provider: 'sendit' | 'quicklivraison' | 'forcelog' | 'ozoneexpress' | 'ameex',
-  groups: CostGroup[],
-) {
-  return { provider, ...costMetric(groups) };
+  private couriers(): Array<[ShippingCompanyCode, CourierDelegate]> {
+    return [
+      ['sendit', this.prisma.senditShipment],
+      ['quicklivraison', this.prisma.quickLivraisonShipment],
+      ['forcelog', this.prisma.forceLogShipment],
+      ['ozoneexpress', this.prisma.ozoneExpressShipment],
+      ['ameex', this.prisma.ameexShipment],
+      ['olivraison', this.prisma.olivraisonShipment],
+      ['cathedis', this.prisma.cathedisShipment],
+    ];
+  }
 }
 
 function costMetric(groups: CostGroup[], statuses?: ShippingShipmentStatus[]) {

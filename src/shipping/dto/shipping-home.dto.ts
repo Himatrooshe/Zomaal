@@ -1,3 +1,7 @@
+import {
+  SHIPPING_COMPANY_CODES,
+  type ShippingCompanyCode,
+} from './shipping-integration.dto';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional } from 'class-validator';
@@ -29,10 +33,8 @@ class ShippingCostMetricDto {
 }
 
 class ShippingProviderCostDto extends ShippingCostMetricDto {
-  @ApiProperty({
-    enum: ['sendit', 'quicklivraison', 'forcelog', 'ozoneexpress', 'ameex'],
-  })
-  provider: 'sendit' | 'quicklivraison' | 'forcelog' | 'ozoneexpress' | 'ameex';
+  @ApiProperty({ enum: SHIPPING_COMPANY_CODES })
+  provider: ShippingCompanyCode;
 }
 
 export class ShippingHomeResponseDto {
