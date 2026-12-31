@@ -115,6 +115,12 @@ jobs:
       - name: Apply committed migrations to a throwaway database
         run: npx prisma migrate deploy
 
+      # The app switches JIT off on its own connections; the suites open theirs.
+      - name: Switch JIT off for the test database, as in the app
+        run: |
+          echo 'ALTER SYSTEM SET jit = off;' | npx prisma db execute --stdin
+          echo 'SELECT pg_reload_conf();' | npx prisma db execute --stdin
+
       - name: Detect schema.prisma changes missing a migration
         shell: bash
         run: |
