@@ -826,7 +826,7 @@ postgres('Products, stock views, delete and compare with PostgreSQL', () => {
 
     const row = await db.warehouseProduct.findUniqueOrThrow({
       where: { id: p.id },
-      include: { variants: true },
+      include: { variants: { orderBy: { position: 'asc' } } },
     });
     expect(row.deletedAt).not.toBeNull();
     expect(row.idempotencyKey).toBeNull();
