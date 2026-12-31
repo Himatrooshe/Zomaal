@@ -9,17 +9,27 @@ export class PrismaService
   implements OnModuleInit, OnModuleDestroy
 {
   constructor() {
-    const connectionString = process.env.DATABASE_URL;
-    const configuredConnectionTimeout = Number(
-      process.env.DATABASE_CONNECTION_TIMEOUT_MS ?? 10000,
+    const statementTimeoutMs = milliseconds(
+      process.env.DATABASE_STATEMENT_TIMEOUT_MS,
+      30_000,
     );
-    const connectionTimeoutMillis =
-      Number.isFinite(configuredConnectionTimeout) &&
-      configuredConnectionTimeout > 0
-        ? configuredConnectionTimeout
-        : 10000;
-    const pool = new Pool({ connectionString, connectionTimeoutMillis });
-    const adapter = new PrismaPg(pool);
+    const pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      connectionTimeoutMillis: milliseconds(
+        process.env.DATABASE_CONNECTION_TIMEOUT_MS,
+        10_000,
+      ),
+      // PostgreSQL stops the statement itself. The longer client limit is for
+      // a server that no longer answers at all. Migrations and backups open
+      // their own connections and have no such limit.
+      statement_timeout: statementTimeoutMs,
+      query_timeout: statementTimeoutMs + 5_000,
+      keepAlive: true,
+    });
+    // An idle connection that breaks is replaced by the pool. Without a
+    // listener of ours, one breaking during shutdown would crash the process.
+    pool.on('error', () => undefined);
+    const adapter = new PrismaPg(pool, { disposeExternalPool: true });
     super({ adapter });
   }
 
@@ -30,4 +40,9 @@ export class PrismaService
   async onModuleDestroy() {
     await this.$disconnect();
   }
+}
+
+function milliseconds(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
