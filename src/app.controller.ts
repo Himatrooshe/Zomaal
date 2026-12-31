@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Header } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { AppService } from './app.service';
 
@@ -12,5 +12,14 @@ export class AppController {
   @ApiExcludeEndpoint()
   getHello(): string {
     return this.appService.getHello();
+  }
+
+  // For monitoring only. Restarts, deploys and the proxy use /health: a short
+  // database problem must not take the API down.
+  @Get('health/ready')
+  @Header('Cache-Control', 'no-store')
+  @ApiExcludeEndpoint()
+  getReadiness(): Promise<{ status: 'ok' }> {
+    return this.appService.getReadiness();
   }
 }
