@@ -153,7 +153,7 @@ describe('SubscriptionService', () => {
       const { service, prisma } = build();
       prisma.store.count.mockResolvedValue(0);
       await expect(
-        service.assertCanCreateStore('owner-1'),
+        service.assertCanCreateStore('owner-1', prisma as never),
       ).resolves.toBeUndefined();
       expect(prisma.subscription.findUnique).not.toHaveBeenCalled();
     });
@@ -169,7 +169,7 @@ describe('SubscriptionService', () => {
         }),
       );
       const err = await service
-        .assertCanCreateStore('owner-1')
+        .assertCanCreateStore('owner-1', prisma as never)
         .catch((e: unknown) => e);
       expect(err).toBeInstanceOf(ForbiddenException);
       expect((err as ForbiddenException).getResponse()).toMatchObject({
@@ -189,7 +189,7 @@ describe('SubscriptionService', () => {
         }),
       );
       await expect(
-        service.assertCanCreateStore('owner-1'),
+        service.assertCanCreateStore('owner-1', prisma as never),
       ).resolves.toBeUndefined();
     });
   });

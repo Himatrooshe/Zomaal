@@ -157,6 +157,93 @@ postgres('Live audit regressions through HTTP and PostgreSQL', () => {
     }
   });
 
+  describe('store limit of the plan', () => {
+    const newStore = {
+      ownerName: 'QA',
+      businessName: 'QA limit',
+      address: 'QA',
+      city: 'QA',
+    };
+    let limited: string;
+    let planId: string;
+
+    beforeEach(async () => {
+      limited = (
+        await db.user.create({
+          data: { phone: 'backend-audit-test-' + randomUUID() },
+        })
+      ).id;
+      users.push(limited);
+      planId = (
+        await db.plan.create({
+          data: { code: 'QA-' + randomUUID(), name: 'QA', maxStores: 2 },
+        })
+      ).id;
+      await db.subscription.create({
+        data: {
+          userId: limited,
+          planId,
+          accessEndsAt: new Date(Date.now() + 86_400_000),
+        },
+      });
+    });
+    afterEach(async () => {
+      await db.store.deleteMany({ where: { userId: limited } });
+      await db.subscription.deleteMany({ where: { userId: limited } });
+      await db.plan.delete({ where: { id: planId } });
+    });
+
+    it('holds when four stores are created at once', async () => {
+      const answers = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          call('post', '/stores', limited).send(newStore),
+        ),
+      );
+
+      expect(answers.map((answer) => answer.status).sort()).toEqual([
+        201, 201, 403, 403,
+      ]);
+      expect(
+        answers.find((answer) => answer.status === 403)!.body,
+      ).toMatchObject({ reason: 'PLAN_UPGRADE_REQUIRED' });
+      expect(await db.store.count({ where: { userId: limited } })).toBe(2);
+    });
+
+    it('holds when creates race a delete', async () => {
+      const ids: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        const created = await call('post', '/stores', limited)
+          .send(newStore)
+          .expect(201);
+        ids.push((created.body as { id: string }).id);
+      }
+
+      const [removed, ...created] = await Promise.all([
+        request(server)
+          .delete('/stores/' + ids[0])
+          .set('x-test-user', limited),
+        ...Array.from({ length: 3 }, () =>
+          call('post', '/stores', limited).send(newStore),
+        ),
+      ]);
+
+      expect(removed.status).toBe(200);
+      const added = created.filter((answer) => answer.status === 201).length;
+      expect(added).toBeLessThanOrEqual(1);
+      expect(created.filter((answer) => answer.status === 403)).toHaveLength(
+        3 - added,
+      );
+      expect(await db.store.count({ where: { userId: limited } })).toBe(
+        1 + added,
+      );
+      const owner = await db.user.findUniqueOrThrow({
+        where: { id: limited },
+        select: { activeStoreId: true, stores: { select: { id: true } } },
+      });
+      expect(owner.stores.map((row) => row.id)).toContain(owner.activeStoreId);
+    });
+  });
+
   it('does not relabel a recorded MAD expense or partially save a mixed settings update', async () => {
     const expenseCategory = await db.expenseCategory.findFirstOrThrow({
       where: { storeId: store, group: 'OTHER' },

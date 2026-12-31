@@ -36,14 +36,16 @@ export class StoresService {
       );
     }
 
-    // Q17.6: Starter = one store; Pro = multiple businesses.
-    await this.subscriptions.assertCanCreateStore(userId);
-
     const { baseCurrency, country = DEFAULT_COUNTRY, ...rest } = createStoreDto;
     // First store completes onboarding; every new store becomes the active one
     // so the Create Store / Add New Store flow lands on the store just made.
     // One transaction: a store must never exist with onboarding still false.
     const store = await this.prisma.$transaction(async (tx) => {
+      // The same owner lock as store deletion: parallel requests must each
+      // count the stores the previous one left behind.
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+      // Q17.6: Starter = one store; Pro = multiple businesses.
+      await this.subscriptions.assertCanCreateStore(userId, tx);
       const created = await tx.store.create({
         data: {
           ...rest,

@@ -105,15 +105,16 @@ export class SubscriptionService {
   async stateForOwner(
     ownerUserId: string,
     now = new Date(),
+    tx: Tx = this.prisma,
   ): Promise<AccountState> {
-    let subscription = await this.prisma.subscription.findUnique({
+    let subscription = await tx.subscription.findUnique({
       where: { userId: ownerUserId },
       include: { plan: true },
     });
     if (!subscription) {
       // Self-heal: every store owner must have a subscription row.
-      await this.startTrialIfMissing(ownerUserId, now);
-      subscription = await this.prisma.subscription.findUniqueOrThrow({
+      await this.startTrialIfMissing(ownerUserId, now, tx);
+      subscription = await tx.subscription.findUniqueOrThrow({
         where: { userId: ownerUserId },
         include: { plan: true },
       });
@@ -137,14 +138,17 @@ export class SubscriptionService {
     };
   }
 
-  /** Throws 403 PLAN_UPGRADE_REQUIRED when the plan's store limit is reached. */
-  async assertCanCreateStore(ownerUserId: string): Promise<void> {
-    const storeCount = await this.prisma.store.count({
+  /**
+   * Throws 403 PLAN_UPGRADE_REQUIRED when the plan's store limit is reached.
+   * The answer only holds while the caller's transaction locks the owner.
+   */
+  async assertCanCreateStore(ownerUserId: string, tx: Tx): Promise<void> {
+    const storeCount = await tx.store.count({
       where: { userId: ownerUserId },
     });
     if (storeCount === 0) return; // first store always allowed; it starts the trial
 
-    const state = await this.stateForOwner(ownerUserId);
+    const state = await this.stateForOwner(ownerUserId, new Date(), tx);
     if (state.maxStores !== null && storeCount >= state.maxStores) {
       throw new ForbiddenException({
         statusCode: 403,
