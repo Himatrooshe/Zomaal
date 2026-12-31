@@ -1,24 +1,44 @@
-import { calculateTrend, lastNMonthKeys, monthKey, monthsAgoStart } from './trend.util';
+import {
+  calculateTrend,
+  lastNMonthKeys,
+  monthKey,
+  monthsAgoStart,
+} from './trend.util';
 
 describe('calculateTrend', () => {
   it('computes a positive percent change', () => {
-    expect(calculateTrend(150, 100)).toEqual({ changePercent: 50, direction: 'up' });
+    expect(calculateTrend(150, 100)).toEqual({
+      changePercent: 50,
+      direction: 'up',
+    });
   });
 
   it('computes a negative percent change', () => {
-    expect(calculateTrend(50, 100)).toEqual({ changePercent: -50, direction: 'down' });
+    expect(calculateTrend(50, 100)).toEqual({
+      changePercent: -50,
+      direction: 'down',
+    });
   });
 
   it('is flat when current equals previous', () => {
-    expect(calculateTrend(100, 100)).toEqual({ changePercent: 0, direction: 'flat' });
+    expect(calculateTrend(100, 100)).toEqual({
+      changePercent: 0,
+      direction: 'flat',
+    });
   });
 
   it('is flat with a null-free 0% when both are zero', () => {
-    expect(calculateTrend(0, 0)).toEqual({ changePercent: 0, direction: 'flat' });
+    expect(calculateTrend(0, 0)).toEqual({
+      changePercent: 0,
+      direction: 'flat',
+    });
   });
 
   it('returns null (not Infinity) for growth from a zero baseline', () => {
-    expect(calculateTrend(500, 0)).toEqual({ changePercent: null, direction: 'up' });
+    expect(calculateTrend(500, 0)).toEqual({
+      changePercent: null,
+      direction: 'up',
+    });
   });
 
   it('rounds to 2 decimal places', () => {
@@ -49,12 +69,14 @@ describe('lastNMonthKeys', () => {
   });
 
   it('a single month returns just the current one', () => {
-    expect(lastNMonthKeys(1, new Date('2026-09-15T00:00:00.000Z'))).toEqual(['2026-09']);
+    expect(lastNMonthKeys(1, new Date('2026-09-15T00:00:00.000Z'))).toEqual([
+      '2026-09',
+    ]);
   });
 });
 
 describe('monthsAgoStart', () => {
-  it('is the 1st of the month N-1 months back, matching lastNMonthKeys\' first key', () => {
+  it("is the 1st of the month N-1 months back, matching lastNMonthKeys' first key", () => {
     const from = new Date('2026-09-15T12:00:00.000Z');
     const start = monthsAgoStart(3, from);
     expect(monthKey(start)).toBe(lastNMonthKeys(3, from)[0]);

@@ -13,10 +13,15 @@ type ClosableRedisClient = Pick<
   ReturnType<typeof createClient>,
   'isOpen' | 'isReady' | 'close' | 'destroy'
 >;
+import { withTimeout } from '../common/with-timeout';
 import { REDIS_CLIENT } from './redis.constants';
 import { RateLimitService } from './rate-limit.service';
 
 export { REDIS_CLIENT };
+
+const PING_INTERVAL_MS = 2000;
+const SOCKET_TIMEOUT_MS = 6000;
+const logger = new Logger('Redis');
 
 /**
  * Closes the shared client when the app stops (SIGTERM on Cloud Run,
@@ -57,75 +62,7 @@ export class RedisShutdownService implements OnApplicationShutdown {
   providers: [
     {
       provide: REDIS_CLIENT,
-      useFactory: async (configService: ConfigService) => {
-        const host = configService.get<string>('REDIS_HOST', 'localhost');
-        const port = configService.get<number>('REDIS_PORT', 6379);
-        const configuredConnectTimeout = Number(
-          configService.get<string>('REDIS_CONNECT_TIMEOUT_MS', '5000'),
-        );
-        const connectTimeout =
-          Number.isFinite(configuredConnectTimeout) &&
-          configuredConnectTimeout > 0
-            ? configuredConnectTimeout
-            : 5000;
-        const reconnectMaxAttempts = positiveInteger(
-          configService.get<string>('REDIS_RECONNECT_MAX_ATTEMPTS', '20'),
-          20,
-        );
-        const reconnectMaxDelayMs = positiveInteger(
-          configService.get<string>('REDIS_RECONNECT_MAX_DELAY_MS', '5000'),
-          5000,
-        );
-        let redisUrl = configService.get<string>('REDIS_URL');
-
-        // If REDIS_HOST accidentally contains the full URL (common when pasting cloud URLs)
-        if (
-          !redisUrl &&
-          (host.startsWith('redis://') || host.startsWith('rediss://'))
-        ) {
-          redisUrl = host;
-        }
-
-        const client = createClient({
-          url: redisUrl || `redis://${host}:${port}`,
-          socket: {
-            connectTimeout,
-            reconnectStrategy: createRedisReconnectStrategy(
-              reconnectMaxAttempts,
-              reconnectMaxDelayMs,
-            ),
-          },
-        });
-
-        client.on('error', (error: unknown) => {
-          if (client.isReady) {
-            console.error(
-              `Redis client error: ${error instanceof Error ? error.message : 'unknown error'}`,
-            );
-          }
-        });
-
-        try {
-          await client.connect();
-        } catch (error) {
-          if (client.isOpen) {
-            client.destroy();
-          }
-
-          const redisRequired =
-            configService.get<string>('REDIS_REQUIRED', 'false') === 'true';
-
-          if (redisRequired) {
-            throw error;
-          }
-
-          console.warn(
-            `Redis connection failed (${error instanceof Error ? error.message : 'unknown error'}); continuing because REDIS_REQUIRED is not true.`,
-          );
-        }
-
-        return client;
-      },
+      useFactory: connectRedis,
       inject: [ConfigService],
     },
     RateLimitService,
@@ -135,19 +72,77 @@ export class RedisShutdownService implements OnApplicationShutdown {
 })
 export class RedisModule {}
 
-export function createRedisReconnectStrategy(
-  maxAttempts: number,
-  maxDelayMs: number,
-): (retries: number) => number | Error {
-  return (retries: number) => {
-    if (retries >= maxAttempts) {
-      return new Error(
-        `Redis reconnect attempts exhausted after ${maxAttempts} attempts`,
-      );
-    }
+/**
+ * Connects the shared client. It keeps reconnecting for as long as the app
+ * runs: callers check `isReady` and work without Redis in the meantime.
+ */
+export async function connectRedis(configService: ConfigService) {
+  const number = (key: string, fallback: number) =>
+    positiveInteger(configService.get<string>(key), fallback);
+  const host = configService.get<string>('REDIS_HOST', 'localhost');
+  const port = configService.get<number>('REDIS_PORT', 6379);
+  const connectTimeout = number('REDIS_CONNECT_TIMEOUT_MS', 5000);
+  let redisUrl = configService.get<string>('REDIS_URL');
 
-    return Math.min(100 * 2 ** Math.min(retries, 10), maxDelayMs);
-  };
+  // If REDIS_HOST accidentally contains the full URL (common when pasting cloud URLs)
+  if (
+    !redisUrl &&
+    (host.startsWith('redis://') || host.startsWith('rediss://'))
+  ) {
+    redisUrl = host;
+  }
+
+  const client = createClient({
+    url: redisUrl || `redis://${host}:${port}`,
+    // A frozen server keeps the socket open without answering. The ping gives
+    // a healthy but idle connection traffic, so silence means it is gone.
+    pingInterval: PING_INTERVAL_MS,
+    socket: {
+      connectTimeout,
+      socketTimeout: SOCKET_TIMEOUT_MS,
+      reconnectStrategy: createRedisReconnectStrategy(
+        number('REDIS_RECONNECT_MAX_DELAY_MS', 5000),
+      ),
+    },
+  });
+
+  // One line per outage, not one per reconnect attempt.
+  let available: boolean | null = null;
+  client.on('error', (error: unknown) => {
+    if (available === false) return;
+    available = false;
+    logger.warn(
+      `Redis is unavailable (${error instanceof Error ? error.message : 'unknown error'}); reconnecting`,
+    );
+  });
+  client.on('ready', () => {
+    if (available === false) logger.log('Redis is available again');
+    available = true;
+  });
+
+  const required =
+    configService.get<string>('REDIS_REQUIRED', 'false') === 'true';
+  // connect() settles only once connected: every failure is retried.
+  const connecting = client.connect();
+  connecting.catch(() => undefined);
+  const connected = await withTimeout(
+    connecting.then(() => true),
+    required
+      ? number('REDIS_STARTUP_TIMEOUT_MS', 60_000)
+      : Math.min(connectTimeout, 5000),
+  ).catch(() => false);
+  if (!connected && required) {
+    client.destroy();
+    throw new Error('Redis did not answer and REDIS_REQUIRED is true');
+  }
+  return client;
+}
+
+export function createRedisReconnectStrategy(
+  maxDelayMs: number,
+): (retries: number) => number {
+  return (retries: number) =>
+    Math.min(100 * 2 ** Math.min(retries, 10), maxDelayMs);
 }
 
 function positiveInteger(value: unknown, fallback: number): number {

@@ -20,7 +20,8 @@ export function calculateTrend(current: number, previous: number): Trend {
 
   const raw = ((current - previous) / previous) * 100;
   const changePercent = Math.round(raw * 100) / 100;
-  const direction = changePercent > 0 ? 'up' : changePercent < 0 ? 'down' : 'flat';
+  const direction =
+    changePercent > 0 ? 'up' : changePercent < 0 ? 'down' : 'flat';
   return { changePercent, direction };
 }
 
@@ -34,10 +35,15 @@ export function monthKey(date: Date): string {
  * oldest first — the fixed x-axis a monthly chart plots against, so a month
  * with zero activity still appears as a zero point instead of a gap.
  */
-export function lastNMonthKeys(count: number, from: Date = new Date()): string[] {
+export function lastNMonthKeys(
+  count: number,
+  from: Date = new Date(),
+): string[] {
   const keys: string[] = [];
   for (let i = count - 1; i >= 0; i--) {
-    const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - i, 1));
+    const d = new Date(
+      Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - i, 1),
+    );
     keys.push(monthKey(d));
   }
   return keys;
@@ -45,5 +51,7 @@ export function lastNMonthKeys(count: number, from: Date = new Date()): string[]
 
 /** UTC start-of-month for the first key `lastNMonthKeys` would produce. */
 export function monthsAgoStart(count: number, from: Date = new Date()): Date {
-  return new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - (count - 1), 1));
+  return new Date(
+    Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - (count - 1), 1),
+  );
 }

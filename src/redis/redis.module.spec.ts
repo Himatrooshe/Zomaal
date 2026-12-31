@@ -5,7 +5,7 @@ import {
 
 describe('createRedisReconnectStrategy', () => {
   it('uses bounded exponential backoff', () => {
-    const reconnect = createRedisReconnectStrategy(5, 500);
+    const reconnect = createRedisReconnectStrategy(500);
 
     expect(reconnect(0)).toBe(100);
     expect(reconnect(1)).toBe(200);
@@ -13,10 +13,11 @@ describe('createRedisReconnectStrategy', () => {
     expect(reconnect(3)).toBe(500);
   });
 
-  it('stops after the configured number of attempts', () => {
-    const reconnect = createRedisReconnectStrategy(3, 5000);
+  it('never gives up, however long the outage', () => {
+    const reconnect = createRedisReconnectStrategy(5000);
 
-    expect(reconnect(3)).toBeInstanceOf(Error);
+    expect(reconnect(20)).toBe(5000);
+    expect(reconnect(100_000)).toBe(5000);
   });
 });
 

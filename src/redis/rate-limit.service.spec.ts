@@ -27,15 +27,17 @@ async function expect429(promise: Promise<unknown>) {
 }
 
 describe('RateLimitService with Redis', () => {
-  it('sets the window expiry on the first hit only', async () => {
+  it('never extends a running window', async () => {
     const { service, redis, prisma } = build(true);
     redis.incr.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
 
     await service.assert('k', 3, 60, 'slow down');
     await service.assert('k', 3, 60, 'slow down');
 
-    expect(redis.expire).toHaveBeenCalledTimes(1);
-    expect(redis.expire).toHaveBeenCalledWith('k', 60);
+    expect(redis.expire.mock.calls).toEqual([
+      ['k', 60, 'NX'],
+      ['k', 60, 'NX'],
+    ]);
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 
@@ -52,7 +54,19 @@ describe('RateLimitService with Redis', () => {
     await service.clear('k');
 
     expect(redis.del).toHaveBeenCalledWith('k');
-    expect(prisma.rateLimitBucket.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.rateLimitBucket.deleteMany).toHaveBeenCalledWith({
+      where: { key: 'k' },
+    });
+  });
+});
+
+describe('RateLimitService when Redis stops answering', () => {
+  it('falls back to Postgres when a command fails', async () => {
+    const { service, redis, prisma } = build(true);
+    redis.incr.mockRejectedValue(new Error('Socket closed'));
+    prisma.$queryRaw.mockResolvedValue([{ count: 4 }]);
+
+    await expect429(service.assert('k', 3, 60, 'slow down'));
   });
 });
 

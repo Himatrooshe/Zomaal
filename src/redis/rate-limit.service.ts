@@ -1,7 +1,8 @@
 import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { RedisClientType } from 'redis';
 import { PrismaService } from '../prisma/prisma.service';
-import { REDIS_CLIENT } from './redis.constants';
+import { withTimeout } from '../common/with-timeout';
+import { REDIS_CLIENT, REDIS_COMMAND_TIMEOUT_MS } from './redis.constants';
 
 // Expired Postgres buckets are swept on roughly 1 in this many hits.
 const CLEANUP_EVERY = 100;
@@ -24,9 +25,9 @@ export class RateLimitService {
     windowSeconds: number,
     message: string,
   ): Promise<void> {
-    const count = this.redis.isReady
-      ? await this.hitRedis(key, windowSeconds)
-      : await this.hitDatabase(key, windowSeconds);
+    const count =
+      (await this.hitRedis(key, windowSeconds)) ??
+      (await this.hitDatabase(key, windowSeconds));
 
     if (count > limit) {
       throw new HttpException(message, HttpStatus.TOO_MANY_REQUESTS);
@@ -34,19 +35,33 @@ export class RateLimitService {
   }
 
   async clear(key: string): Promise<void> {
+    // Both: hits may have been counted in either while Redis came and went.
     if (this.redis.isReady) {
-      await this.redis.del(key);
-      return;
+      await withTimeout(this.redis.del(key), REDIS_COMMAND_TIMEOUT_MS).catch(
+        () => undefined,
+      );
     }
     await this.prisma.rateLimitBucket.deleteMany({ where: { key } });
   }
 
-  private async hitRedis(key: string, windowSeconds: number) {
-    const count = await this.redis.incr(key);
-    if (count === 1) {
-      await this.redis.expire(key, windowSeconds);
+  /** Null when Redis is away or does not answer in time. */
+  private async hitRedis(
+    key: string,
+    windowSeconds: number,
+  ): Promise<number | null> {
+    if (!this.redis.isReady) return null;
+    try {
+      return await withTimeout(
+        // Sent together: a key whose expiry got lost would count for ever.
+        Promise.all([
+          this.redis.incr(key),
+          this.redis.expire(key, windowSeconds, 'NX'),
+        ]).then(([count]) => count),
+        REDIS_COMMAND_TIMEOUT_MS,
+      );
+    } catch {
+      return null;
     }
-    return count;
   }
 
   private async hitDatabase(key: string, windowSeconds: number) {

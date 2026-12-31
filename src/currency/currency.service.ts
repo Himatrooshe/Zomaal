@@ -5,6 +5,8 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { withTimeout } from '../common/with-timeout';
+import { REDIS_COMMAND_TIMEOUT_MS } from '../redis/redis.constants';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import type { RedisClientType } from 'redis';
 
@@ -68,12 +70,18 @@ export class CurrencyService {
 
       if (this.redis.isReady) {
         const value = JSON.stringify(data.rates);
-        await this.redis.set(this.CACHE_KEY, value, {
-          EX: this.CACHE_TTL_SECONDS,
-        });
-        await this.redis.set(this.LAST_GOOD_KEY, value, {
-          EX: this.LAST_GOOD_TTL_SECONDS,
-        });
+        // Only a cache: the rates are used even when Redis does not answer.
+        await withTimeout(
+          Promise.all([
+            this.redis.set(this.CACHE_KEY, value, {
+              EX: this.CACHE_TTL_SECONDS,
+            }),
+            this.redis.set(this.LAST_GOOD_KEY, value, {
+              EX: this.LAST_GOOD_TTL_SECONDS,
+            }),
+          ]),
+          REDIS_COMMAND_TIMEOUT_MS,
+        ).catch(() => undefined);
       }
       this.lastGood = data.rates;
       this.remember(data.rates);
@@ -145,7 +153,10 @@ export class CurrencyService {
 
   private async readCache(key: string): Promise<Record<string, number> | null> {
     if (!this.redis.isReady) return null;
-    const cached = await this.redis.get(key);
+    const cached = await withTimeout(
+      this.redis.get(key),
+      REDIS_COMMAND_TIMEOUT_MS,
+    ).catch(() => null);
     if (!cached) return null;
     try {
       return JSON.parse(cached) as Record<string, number>;
