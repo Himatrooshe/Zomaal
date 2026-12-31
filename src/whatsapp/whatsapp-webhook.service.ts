@@ -102,38 +102,60 @@ export class WhatsAppWebhookService {
     if (!isRecord(payload) || payload.object !== 'whatsapp_business_account') {
       return summary;
     }
+    let retry = false;
+    const attempt = async (field: string, work: () => Promise<boolean>) => {
+      try {
+        return await work();
+      } catch (err) {
+        // One failed change must not block the rest of the batch.
+        this.logger.error(
+          `WhatsApp webhook change (${field}) failed: ${(err as Error).message}`,
+        );
+        // The row is gone, so sending the event again cannot help.
+        const gone =
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === 'P2025';
+        retry ||= !gone;
+        return false;
+      }
+    };
     for (const entry of asArray(payload.entry)) {
       if (!isRecord(entry)) continue;
       const wabaId = asString(entry.id);
       for (const change of asArray(entry.changes)) {
         if (!isRecord(change) || !isRecord(change.value)) continue;
-        try {
-          if (change.field === 'messages') {
-            for (const status of asArray(change.value.statuses)) {
-              if (isRecord(status) && (await this.applyStatus(status))) {
-                summary.statuses++;
-              }
-            }
-          } else if (
-            change.field === 'message_template_status_update' &&
-            wabaId
-          ) {
-            if (await this.applyTemplateUpdate(wabaId, change.value)) {
-              summary.templates++;
-            }
-          } else if (change.field === 'account_update' && wabaId) {
-            if (await this.applyAccountUpdate(wabaId, change.value)) {
-              summary.accounts++;
+        const { field, value } = change;
+        if (field === 'messages') {
+          for (const status of asArray(value.statuses)) {
+            if (
+              isRecord(status) &&
+              (await attempt(field, () => this.applyStatus(status)))
+            ) {
+              summary.statuses++;
             }
           }
-        } catch (err) {
-          // Acknowledge anyway: Meta retries non-2xx for days, and one bad
-          // change must not block the rest of the batch.
-          this.logger.error(
-            `WhatsApp webhook change (${String(change.field)}) failed: ${(err as Error).message}`,
-          );
+        } else if (field === 'message_template_status_update' && wabaId) {
+          if (
+            await attempt(field, () => this.applyTemplateUpdate(wabaId, value))
+          ) {
+            summary.templates++;
+          }
+        } else if (field === 'account_update' && wabaId) {
+          const at = timestampOf(entry.time);
+          if (
+            await attempt(field, () =>
+              this.applyAccountUpdate(wabaId, value, at),
+            )
+          ) {
+            summary.accounts++;
+          }
         }
       }
+    }
+    if (retry) {
+      // Meta sends the whole batch again on a non-2xx answer. That is safe:
+      // every change above gives the same result when applied twice.
+      throw new ServiceUnavailableException('Some updates were not saved');
     }
     return summary;
   }
@@ -147,8 +169,14 @@ export class WhatsAppWebhookService {
       where: { providerMessageId },
       select: { id: true, storeId: true, status: true, rawPayload: true },
     });
-    if (!message || message.status === WhatsAppMessageStatus.FAILED) {
-      return false;
+    if (!message) return false;
+    if (message.status === WhatsAppMessageStatus.FAILED) {
+      // Sent again: finish the refund if it failed the first time. It never
+      // refunds twice.
+      return (
+        next === WhatsAppMessageStatus.FAILED &&
+        (await this.balance.refundMessage(message.storeId, message.id))
+      );
     }
 
     const at = timestampOf(status.timestamp);
@@ -241,6 +269,7 @@ export class WhatsAppWebhookService {
   private async applyAccountUpdate(
     wabaId: string,
     value: Record<string, unknown>,
+    at: Date,
   ): Promise<boolean> {
     const event = asString(value.event);
     if (event !== 'PARTNER_REMOVED' && event !== 'ACCOUNT_DELETED') {
@@ -248,9 +277,11 @@ export class WhatsAppWebhookService {
     }
     const active = await this.prisma.whatsAppConnection.findMany({
       where: { wabaId, status: WhatsAppConnectionStatus.ACTIVE },
-      select: { storeId: true },
+      select: { storeId: true, connectedAt: true },
     });
     for (const row of active) {
+      // A late or repeated event must not break a newer connection.
+      if (at < row.connectedAt) continue;
       await this.connections.markReauthRequired(
         row.storeId,
         new Error(`Meta reported ${event} for this WhatsApp account`),

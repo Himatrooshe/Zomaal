@@ -1,4 +1,9 @@
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import type { ConfigService } from '@nestjs/config';
 import { createHmac } from 'crypto';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -154,6 +159,65 @@ describe('WhatsAppWebhookService', () => {
     await service.handle(sign(body), body);
     expect(prisma.whatsAppMessage.update).not.toHaveBeenCalled();
     expect(balance.refundMessage).not.toHaveBeenCalled();
+  });
+
+  describe('when saving fails', () => {
+    const failed = { id: 'wamid-1', status: 'failed', timestamp: '1700000000' };
+    const read = { id: 'wamid-2', status: 'read', timestamp: '1700000000' };
+    const body = payload([
+      { field: 'messages', value: { statuses: [failed, read] } },
+    ]);
+
+    it('asks Meta to send it again, after trying the rest', async () => {
+      const { service, prisma } = setup('SENT');
+      prisma.whatsAppMessage.update.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(service.handle(sign(body), body)).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+      expect(prisma.whatsAppMessage.update).toHaveBeenCalledTimes(2);
+    });
+
+    it('finishes a refund that was interrupted the first time', async () => {
+      const { service, balance } = setup('FAILED');
+      await service.handle(sign(body), body);
+      expect(balance.refundMessage).toHaveBeenCalledWith('store-1', 'msg-1');
+    });
+
+    it('does not ask again for a message that no longer exists', async () => {
+      const { service, prisma } = setup('SENT');
+      prisma.whatsAppMessage.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('gone', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+      await expect(service.handle(sign(body), body)).resolves.toBeDefined();
+    });
+  });
+
+  it('ignores an account event from before the last connection', async () => {
+    const { service, connections, prisma } = setup();
+    const change = {
+      field: 'account_update',
+      value: { event: 'PARTNER_REMOVED' },
+    };
+    const send = (time: number) => {
+      const body = Buffer.from(
+        JSON.stringify({
+          object: 'whatsapp_business_account',
+          entry: [{ id: 'waba-1', time, changes: [change] }],
+        }),
+      );
+      return service.handle(sign(body), body);
+    };
+    prisma.whatsAppConnection.findMany.mockResolvedValue([
+      { storeId: 'store-1', connectedAt: new Date(1_700_000_000_000) },
+    ]);
+    await send(1_699_999_000);
+    expect(connections.markReauthRequired).not.toHaveBeenCalled();
+    await send(1_700_001_000);
+    expect(connections.markReauthRequired).toHaveBeenCalledTimes(1);
   });
 
   it('applies template approval updates', async () => {
