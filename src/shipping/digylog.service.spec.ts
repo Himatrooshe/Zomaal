@@ -29,9 +29,11 @@ describe('DigylogClient', () => {
   });
 
   it('sends the token and the fixed referer', async () => {
-    fetchMock.mockResolvedValue(json(200, [{ id: 1, name: 'Main' }]));
+    fetchMock.mockResolvedValue(
+      json(200, [{ id: 1, name: 'Main', default: true }]),
+    );
     await expect(client.networks('test-token')).resolves.toEqual([
-      { id: '1', name: 'Main' },
+      { id: '1', name: 'Main', isDefault: true },
     ]);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://digylog.test/seller/networks');
@@ -39,6 +41,13 @@ describe('DigylogClient', () => {
       Authorization: 'Bearer test-token',
       Referer: 'https://apiseller.digylog.com',
     });
+  });
+
+  it('reads the 400 "order not found" answer as not found', async () => {
+    fetchMock.mockResolvedValue(json(400, { message: 'order not found' }));
+    await expect(client.getOrder('test-token', 'A1')).rejects.toThrow(
+      NotFoundException,
+    );
   });
 
   it.each([
@@ -141,6 +150,19 @@ describe('DigylogService', () => {
     );
   });
 
+  it('uses the default store of an account with several', async () => {
+    client.stores.mockResolvedValue([
+      { id: '9', name: 'Shop', isDefault: false },
+      { id: '10', name: 'Other', isDefault: true },
+    ]);
+    client.createStandardOrder.mockResolvedValue([{ traking: 'S3' }]);
+    await service.createParcel('store-1', input);
+    expect(client.createStandardOrder).toHaveBeenCalledWith(
+      'test-token',
+      expect.objectContaining({ store: '10' }),
+    );
+  });
+
   it('reports a refused order instead of reading its errors as a parcel', async () => {
     client.createStandardOrder.mockResolvedValue({
       errors: [{ traking: 'OLD', message: 'Duplicate order' }],
@@ -192,9 +214,11 @@ describe('Digylog order parsing', () => {
     });
   });
 
-  it('does not guess from a missing or numeric status', () => {
+  it('needs a status, and accepts its ID', () => {
     expect(snapshotFromOrder({ num: 'ZM-1' }, 'S1')).toBeNull();
-    expect(snapshotFromOrder({ status: 6 }, 'S1')).toBeNull();
+    expect(snapshotFromOrder({ idStatus: 6 }, 'S1')).toMatchObject({
+      normalizedStatus: 'DELIVERED',
+    });
   });
 
   it('keeps explicit offsets and rejects invalid dates', () => {

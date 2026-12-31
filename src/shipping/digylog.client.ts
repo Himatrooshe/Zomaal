@@ -11,7 +11,7 @@ import { parseProviderJson } from './utils/provider-response';
 
 export type DigylogRecord = Record<string, unknown>;
 /** A delivery network or a store of the seller account. */
-export type DigylogChoice = { id: string; name: string };
+export type DigylogChoice = { id: string; name: string; isDefault: boolean };
 
 const DEFAULT_BASE_URL = 'https://api.digylog.com/api/v2/seller';
 /** Every documented call sends this fixed value. */
@@ -65,8 +65,15 @@ export class DigylogClient {
       );
     }
     const parsed = await parseProviderJson<unknown>(response, 'Digylog');
-    if (response.status === 404) {
-      throw new NotFoundException('Digylog order not found');
+    // Digylog answers 400 "order not found" for an unknown tracking number.
+    if (
+      response.status === 404 ||
+      (response.status === 400 &&
+        /not found/i.test(digylogMessage(parsed) ?? ''))
+    ) {
+      throw new NotFoundException(
+        `Digylog: ${digylogMessage(parsed) ?? 'not found'}`,
+      );
     }
     if (!response.ok) {
       throw new BadGatewayException({
@@ -125,6 +132,14 @@ function choices(body: unknown): DigylogChoice[] {
   }
   return rows.flatMap((row) => {
     const id = text(asRecord(row).id, 60);
-    return id ? [{ id, name: text(asRecord(row).name) ?? id }] : [];
+    return id
+      ? [
+          {
+            id,
+            name: text(asRecord(row).name) ?? id,
+            isDefault: asRecord(row).default === true,
+          },
+        ]
+      : [];
   });
 }

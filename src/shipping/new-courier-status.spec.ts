@@ -101,19 +101,31 @@ describe('normalizeCathedisStatus', () => {
 
 describe('normalizeDigylogStatus', () => {
   it.each([
-    ['Créée', S.PENDING],
-    ['Non reçue', S.PENDING],
-    ['Reçue', S.AT_WAREHOUSE],
+    ['Non envoyée', S.PENDING],
+    ['Non Reçu', S.PENDING],
+    ['Reçu', S.AT_WAREHOUSE],
+    ['Réceptionnée par le ramasseur', S.PICKED_UP],
     ['En cours de livraison', S.OUT_FOR_DELIVERY],
     ['Reportée', S.POSTPONED],
-    ['Pas de réponse', S.UNREACHABLE],
+    ['Injoignable *', S.UNREACHABLE],
     ['Livrée', S.DELIVERED],
+    ['Livré', S.DELIVERED],
+    ['6', S.DELIVERED],
     ['Refusée', S.REFUSED],
-    ['Annulée', S.CANCELLED],
+    ['Annulée par ca', S.CANCELLED],
+    ['Retour récupéré par le ramasseur', S.RETURN_IN_TRANSIT],
+    ['Retour en agence - Attente vendeur  ', S.RETURN_IN_TRANSIT],
     ['Retournée', S.RETURNED_TO_SELLER],
+    ['Remboursement Annulé', S.UNKNOWN],
     ['Non livrée', S.UNKNOWN],
     ['Something new', S.UNKNOWN],
   ])('%s -> %s', (raw, expected) => {
     expect(normalizeDigylogStatus(raw)).toBe(expected);
+  });
+
+  it('waits for the confirmed label before settling an order', () => {
+    for (const raw of ['Livrée *', 'Refusée *', 'Annulée *', '45']) {
+      expect(normalizeDigylogStatus(raw)).toBe(S.OUT_FOR_DELIVERY);
+    }
   });
 });

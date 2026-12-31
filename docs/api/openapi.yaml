@@ -29108,7 +29108,7 @@ components:
           description: Courier to dispatch to
         options:
           type: object
-          description: Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog, OzoneExpress, Olivraison, Cathedis and Digylog accept destinationCity when the source order city is not the courier city name. Cathedis also accepts destinationSector (default Autre) and rangeWeight (Entre 1.2 Kg et 5 Kg, Entre 6Kg et 10Kg or Entre 11Kg et 29Kg). Digylog needs digylogNetwork and digylogStore (ID or name) only when the account has several; the 400 answer then lists them in choices. allowOpen, allowTry and fragile are optional booleans.
+          description: Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog, OzoneExpress, Olivraison, Cathedis and Digylog accept destinationCity when the source order city is not the courier city name. Cathedis also accepts destinationSector (default Autre) and rangeWeight (Entre 1.2 Kg et 5 Kg, Entre 6Kg et 10Kg or Entre 11Kg et 29Kg). Digylog uses the default network and store of the account unless digylogNetwork or digylogStore (ID or name) is given; if it has several and no default, the 400 answer lists them in choices. allowOpen, allowTry and fragile are optional booleans.
           example:
             pickupDistrictId: 1
             destinationDistrictId: 58

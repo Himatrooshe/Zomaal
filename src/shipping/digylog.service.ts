@@ -38,7 +38,7 @@ export type DigylogDispatchInput = {
   note?: string | null;
   allowOpen: boolean;
   allowTry: boolean;
-  /** ID or name; needed only when the account has several. */
+  /** ID or name; the account's default is used when omitted. */
   network?: string | null;
   store?: string | null;
 };
@@ -248,9 +248,7 @@ export function snapshotFromOrder(
 }
 
 function statusText(record: DigylogRecord): string | null {
-  const value = pick(record, 'status');
-  // A bare status ID says nothing without Digylog's list; do not guess.
-  return typeof value === 'number' ? null : text(value, 120);
+  return text(pick(record, 'status.label', 'status', 'idStatus'), 120);
 }
 
 /** "2026-04-05 16:10" is Moroccan local time. */
@@ -307,7 +305,7 @@ function choose(
       )
     : available.length === 1
       ? available[0]
-      : undefined;
+      : available.find((item) => item.isDefault);
   if (match) return match;
   const option = kind === 'network' ? 'digylogNetwork' : 'digylogStore';
   throw new BadRequestException({
@@ -315,7 +313,7 @@ function choose(
     error: 'Bad Request',
     reason: `DIGYLOG_${kind.toUpperCase()}_REQUIRED`,
     message: `Choose a Digylog ${kind} with options.${option}`,
-    choices: available,
+    choices: available.map(({ id, name }) => ({ id, name })),
   });
 }
 

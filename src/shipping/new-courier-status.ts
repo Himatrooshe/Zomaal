@@ -93,12 +93,83 @@ export function normalizeCathedisStatus(value: string | null | undefined): S {
 }
 
 /**
- * Digylog also names statuses in French ("Livrée", "Reportée"…). "Non …"
- * describes an order it has not taken yet, or something that did not happen.
+ * Digylog's own list (`GET /statuses`). The labels ending in "*" look like the
+ * driver's report before Digylog confirms it, so they never settle an order.
+ * Labels with no equivalent here (address, city or customer problems) are left
+ * out and read as UNKNOWN; the merchant still sees the original label.
  */
+const DIGYLOG: Array<[number, string, S]> = [
+  [0, 'Non envoyée', S.PENDING],
+  [1, 'En cours de réception au hub de livraison', S.IN_TRANSIT],
+  [2, 'Reçu', S.AT_WAREHOUSE],
+  [3, 'En cours de livraison', S.OUT_FOR_DELIVERY],
+  [4, 'Injoignable', S.UNREACHABLE],
+  [5, 'Reportée', S.POSTPONED],
+  [6, 'Livrée', S.DELIVERED],
+  [7, 'Annulée', S.CANCELLED],
+  [8, 'Retournée', S.RETURNED_TO_SELLER],
+  [9, 'Refusée', S.REFUSED],
+  [10, 'En cours de réception au hub de retour', S.RETURN_IN_TRANSIT],
+  [11, 'Au hub de retour', S.RETURN_IN_TRANSIT],
+  [13, 'Supprimée', S.CANCELLED],
+  [14, 'En cours de dispatch', S.AT_WAREHOUSE],
+  [15, 'Récupérée', S.PICKED_UP],
+  [16, 'En cours de réception au network', S.IN_TRANSIT],
+  [17, 'Au hub network', S.AT_WAREHOUSE],
+  [18, 'Programmée', S.POSTPONED],
+  [19, "En cours d'expédition", S.IN_TRANSIT],
+  [20, 'En cours de Confirmation', S.PENDING],
+  [21, 'Injoignable 1er tentative (CA)', S.UNREACHABLE],
+  [22, 'Injoignable 2éme tentative (CA)', S.UNREACHABLE],
+  [23, 'Reporter par ca', S.POSTPONED],
+  [25, 'Annulée par ca', S.CANCELLED],
+  [26, 'Confirmée', S.CONFIRMED],
+  [30, "En cours d'expédition au hub de retour", S.RETURN_IN_TRANSIT],
+  [31, "En cours d'expédition au network", S.IN_TRANSIT],
+  [32, 'En cours de transfert de hub de retour', S.RETURN_IN_TRANSIT],
+  [37, 'Réceptionnée par le ramasseur', S.PICKED_UP],
+  [38, "Blocage d'envoi", S.PENDING],
+  [39, "En cours d'expédition depuis FC", S.IN_TRANSIT],
+  [40, 'Retour en préparation', S.RETURN_PENDING],
+  [41, 'En cours de retour au FC', S.RETURN_IN_TRANSIT],
+  [42, 'En cours de retour au FC', S.RETURN_IN_TRANSIT],
+  [43, 'Injoignable *', S.UNREACHABLE],
+  [44, 'Reportée *', S.POSTPONED],
+  [45, 'Livrée *', S.OUT_FOR_DELIVERY],
+  [46, 'Annulée *', S.OUT_FOR_DELIVERY],
+  [47, 'Refusée *', S.OUT_FOR_DELIVERY],
+  [49, 'En cours de préparation en FC', S.PENDING],
+  [50, 'En cours de réception au network - BTN', S.IN_TRANSIT],
+  [51, 'Non Reçu', S.PENDING],
+  [52, 'Annulée par FC', S.CANCELLED],
+  [53, 'En cours de transfert de hub de livraison', S.IN_TRANSIT],
+  [54, 'En cours de réception au hub - BTH', S.IN_TRANSIT],
+  [64, 'Numéro incorrect', S.UNREACHABLE],
+  [65, 'Numéro incorrect *', S.UNREACHABLE],
+  [72, 'Rappel en cours *', S.UNREACHABLE],
+  [73, 'Confirmé par livreur *', S.OUT_FOR_DELIVERY],
+  [76, 'En cours de réception au network - BEFC', S.IN_TRANSIT],
+  [77, 'En cours de dispatch (Circuit)', S.AT_WAREHOUSE],
+  [78, 'En cours de retour au vendeur (Ramassage)', S.RETURN_IN_TRANSIT],
+  [79, 'Retour en agence - Attente vendeur', S.RETURN_IN_TRANSIT],
+  [81, 'Retour récupéré par le ramasseur', S.RETURN_IN_TRANSIT],
+];
+const DIGYLOG_BY_ID = new Map(DIGYLOG.map(([id, , status]) => [id, status]));
+const DIGYLOG_BY_LABEL = new Map(
+  DIGYLOG.map(([, label, status]) => [digylogKey(label), status]),
+);
+
+/** Matches the whole label; "Livré" and "Livrée" are the same, "Livrée *" is not. */
 export function normalizeDigylogStatus(value: string | null | undefined): S {
-  const key = statusKey(value);
-  if (/^NON_(RECU|ENVOY|EXPEDI|RAMASS)/.test(key)) return S.PENDING;
-  if (/^(NON|PAS)_(?!DE_REPONSE)/.test(key)) return S.UNKNOWN;
-  return normalizeCathedisStatus(value);
+  const label = value?.trim() ?? '';
+  return (
+    (/^\d+$/.test(label)
+      ? DIGYLOG_BY_ID.get(Number(label))
+      : DIGYLOG_BY_LABEL.get(digylogKey(label))) ?? S.UNKNOWN
+  );
+}
+
+function digylogKey(label: string): string {
+  const key = statusKey(label).replace(/EE(?=_|$)/g, 'E');
+  return label.trim().endsWith('*') ? `${key}*` : key;
 }
