@@ -158,6 +158,8 @@ interface PreparedVariant {
   imageUploadId?: string;
 }
 
+const BACKFILL_BATCH_SIZE = 200;
+
 @Injectable()
 export class ProductService {
   private readonly logger = new Logger(ProductService.name);
@@ -179,33 +181,38 @@ export class ProductService {
    * the DB for exactly this reason). Idempotent — safe to call multiple
    * times; only ever touches variants that are still missing a code.
    */
-  async backfillProductCodes(): Promise<{
+  async backfillProductCodes(storeId: string): Promise<{
     processed: number;
     skipped: number;
   }> {
-    const variants = await this.prisma.warehouseVariant.findMany({
-      where: { productCode: null },
-      select: { id: true, storeId: true },
-    });
-
     let processed = 0;
     let skipped = 0;
-    for (const variant of variants) {
-      try {
-        const code = await this.barcodes.generateProductCodeForStore(
-          variant.storeId,
-        );
-        await this.prisma.warehouseVariant.update({
-          where: { id: variant.id },
-          data: { productCode: code },
-        });
-        processed++;
-      } catch (err) {
-        this.logger.warn(
-          `Product code backfill failed for variant ${variant.id}: ${String(err)}`,
-        );
-        skipped++;
+    // Always moves on to higher IDs, so a variant that fails is not read again.
+    let after = '';
+    for (;;) {
+      const variants = await this.prisma.warehouseVariant.findMany({
+        where: { id: { gt: after }, storeId, productCode: null },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+        take: BACKFILL_BATCH_SIZE,
+      });
+      for (const variant of variants) {
+        try {
+          const code = await this.barcodes.generateProductCodeForStore(storeId);
+          await this.prisma.warehouseVariant.update({
+            where: { id: variant.id },
+            data: { productCode: code },
+          });
+          processed++;
+        } catch (err) {
+          this.logger.warn(
+            `Product code backfill failed for variant ${variant.id}: ${String(err)}`,
+          );
+          skipped++;
+        }
       }
+      if (variants.length < BACKFILL_BATCH_SIZE) break;
+      after = variants[variants.length - 1].id;
     }
     this.logger.log(
       `Product code backfill complete: ${processed} processed, ${skipped} skipped`,

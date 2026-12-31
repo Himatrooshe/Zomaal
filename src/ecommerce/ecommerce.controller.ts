@@ -843,10 +843,11 @@ export class EcommerceController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Backfill synthetic timeline events for existing YouCan/Lightfunnels orders',
+      'Backfill synthetic timeline events for existing YouCan/Lightfunnels/manual orders of the current store',
     description:
-      'One-time operation. Generates synthetic events from stored timestamps for all ' +
-      'YouCan/Lightfunnels orders that have no timeline events yet. Idempotent — safe to call multiple times.',
+      'One-time operation. Generates synthetic events from stored timestamps for the ' +
+      'YouCan/Lightfunnels/manual orders of the current store that have no timeline events yet. ' +
+      'The counts cover the current store only. Idempotent — safe to call multiple times.',
   })
   @ApiOkResponse({
     description: 'Backfill result.',
@@ -868,8 +869,10 @@ export class EcommerceController {
     description: 'Missing or invalid token.',
     type: ApiErrorDto,
   })
-  backfillTimelines(): Promise<{ processed: number; skipped: number }> {
-    return this.timelineService.backfillAllOrders();
+  backfillTimelines(
+    @CurrentStoreAccess() access: StoreAccess,
+  ): Promise<{ processed: number; skipped: number }> {
+    return this.timelineService.backfillStoreOrders(access.storeId);
   }
 }
 

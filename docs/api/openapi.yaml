@@ -9568,7 +9568,7 @@ paths:
         - E-commerce Revenue
   /ecommerce/orders/timeline/backfill:
     post:
-      description: One-time operation. Generates synthetic events from stored timestamps for all YouCan/Lightfunnels orders that have no timeline events yet. Idempotent — safe to call multiple times.
+      description: One-time operation. Generates synthetic events from stored timestamps for the YouCan/Lightfunnels/manual orders of the current store that have no timeline events yet. The counts cover the current store only. Idempotent — safe to call multiple times.
       operationId: Ecommerce_backfillTimelines
       parameters: []
       responses:
@@ -9606,7 +9606,7 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Backfill synthetic timeline events for existing YouCan/Lightfunnels orders
+      summary: Backfill synthetic timeline events for existing YouCan/Lightfunnels/manual orders of the current store
       tags:
         - E-commerce Revenue
   /ecommerce/returns:
@@ -13005,7 +13005,7 @@ paths:
         - Warehouse Products
   /warehouse/products/backfill-product-codes:
     post:
-      description: One-time operation. Assigns a Product Tracking Code (e.g. "DH564BJ0") to every existing variant created before this feature shipped — new variants already get one automatically at creation. Idempotent — safe to call multiple times; only touches variants still missing a code.
+      description: One-time operation. Assigns a Product Tracking Code (e.g. "DH564BJ0") to every existing variant of the current store created before this feature shipped — new variants already get one automatically at creation. Idempotent — safe to call multiple times; only touches variants still missing a code.
       operationId: Product_backfillProductCodes
       parameters: []
       responses:
@@ -13030,7 +13030,7 @@ paths:
                 $ref: '#/components/schemas/ApiErrorDto'
       security:
         - bearer: []
-      summary: Backfill Product Tracking Codes for existing variants
+      summary: Backfill Product Tracking Codes for existing variants of the current store
       tags:
         - Warehouse Products
   /warehouse/inventory/items/{id}:

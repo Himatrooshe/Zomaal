@@ -231,6 +231,11 @@ jobs:
           OUTAGE_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: npm run test:e2e -- --runInBand dependency-outage
 
+      - name: Verify backfills stay within one store in PostgreSQL
+        env:
+          BACKFILL_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: npm run test:e2e -- --runInBand backfill-scope.postgres
+
       - name: Verify platform sync for owners with several stores in PostgreSQL
         env:
           PLATFORM_SYNC_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}

@@ -31,9 +31,11 @@ import {
 import type { Response } from 'express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CurrentStoreAccess } from '../access/current-store-access.decorator';
 import { PermissionGuard } from '../access/permission.guard';
 import { RequirePermission } from '../access/require-permission.decorator';
 import { PERMISSIONS } from '../access/permissions';
+import type { StoreAccess } from '../access/store-access.service';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { ApiErrorDto } from '../common/dto/api-error.dto';
 import {
@@ -628,10 +630,11 @@ export class ProductController {
   @Post('backfill-product-codes')
   @RequirePermission(PERMISSIONS.PRODUCTS_EDIT)
   @ApiOperation({
-    summary: 'Backfill Product Tracking Codes for existing variants',
+    summary:
+      'Backfill Product Tracking Codes for existing variants of the current store',
     description:
       'One-time operation. Assigns a Product Tracking Code (e.g. "DH564BJ0") to every ' +
-      'existing variant created before this feature shipped — new variants already get ' +
+      'existing variant of the current store created before this feature shipped — new variants already get ' +
       'one automatically at creation. Idempotent — safe to call multiple times; only ' +
       'touches variants still missing a code.',
   })
@@ -651,7 +654,7 @@ export class ProductController {
       },
     },
   })
-  backfillProductCodes() {
-    return this.products.backfillProductCodes();
+  backfillProductCodes(@CurrentStoreAccess() access: StoreAccess) {
+    return this.products.backfillProductCodes(access.storeId);
   }
 }

@@ -729,11 +729,13 @@ describe('warehouse product bundles', () => {
 describe('warehouse product code backfill', () => {
   it('assigns a code to every variant missing one and counts failures separately', async () => {
     const update = jest.fn().mockResolvedValue({});
-    const findMany = jest.fn().mockResolvedValue([
-      { id: 'variant-1', storeId: 'store-1' },
-      { id: 'variant-2', storeId: 'store-1' },
-      { id: 'variant-3', storeId: 'store-2' },
-    ]);
+    const findMany = jest
+      .fn()
+      .mockResolvedValue([
+        { id: 'variant-1' },
+        { id: 'variant-2' },
+        { id: 'variant-3' },
+      ]);
     const prisma = {
       warehouseVariant: {
         findMany,
@@ -750,13 +752,15 @@ describe('warehouse product code backfill', () => {
     } as unknown as BarcodeService;
     const service = makeProductService(prisma, stores, barcodes);
 
-    const result = await service.backfillProductCodes();
+    const result = await service.backfillProductCodes('store-1');
 
     expect(result).toEqual({ processed: 2, skipped: 1 });
-    expect(findMany).toHaveBeenCalledWith({
-      where: { productCode: null },
-      select: { id: true, storeId: true },
-    });
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { gt: '' }, storeId: 'store-1', productCode: null },
+      }),
+    );
     expect(update).toHaveBeenCalledWith({
       where: { id: 'variant-1' },
       data: { productCode: 'CODE0001' },
@@ -782,7 +786,7 @@ describe('warehouse product code backfill', () => {
     } as unknown as BarcodeService;
     const service = makeProductService(prisma, stores, barcodes);
 
-    const result = await service.backfillProductCodes();
+    const result = await service.backfillProductCodes('store-1');
 
     expect(result).toEqual({ processed: 0, skipped: 0 });
     expect(generateProductCodeForStore).not.toHaveBeenCalled();

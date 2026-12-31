@@ -16,6 +16,8 @@ import type { OrderTimelineDto } from './dto/order-timeline.dto';
 import { EcommerceOrderFinancialService } from './ecommerce-order-financial.service';
 import { StoreAccessService } from '../access/store-access.service';
 
+const BACKFILL_BATCH_SIZE = 200;
+
 @Injectable()
 export class EcommerceOrderTimelineService {
   private readonly logger = new Logger(EcommerceOrderTimelineService.name);
@@ -101,41 +103,54 @@ export class EcommerceOrderTimelineService {
   }
 
   /**
-   * One-time backfill: generates synthetic events for ALL existing YouCan/Lightfunnels/
-   * MANUAL orders that have no events yet. Safe to call multiple times — idempotent.
+   * One-time backfill: generates synthetic events for all existing YouCan/Lightfunnels/
+   * MANUAL orders of one store that have no events yet. Safe to call multiple times — idempotent.
    * (MANUAL orders also self-heal lazily on first GET .../timeline via getTimeline()
    * above, since it backfills any platform !== SHOPIFY — this bulk pass just covers
    * them proactively too, so the two paths agree on what's in scope.)
    */
-  async backfillAllOrders(): Promise<{ processed: number; skipped: number }> {
-    const orders = await this.prisma.ecommerceOrder.findMany({
-      where: {
-        connection: { platform: { in: ['YOUCAN', 'LIGHTFUNNELS', 'MANUAL'] } },
-        events: { none: {} },
-      },
-      select: {
-        id: true,
-        financialStatus: true,
-        fulfillmentStatus: true,
-        status: true,
-        providerCreatedAt: true,
-        processedAt: true,
-        cancelledAt: true,
-      },
-    });
-
+  async backfillStoreOrders(
+    storeId: string,
+  ): Promise<{ processed: number; skipped: number }> {
     let processed = 0;
     let skipped = 0;
-    for (const order of orders) {
-      try {
-        await this.backfillSyntheticEvents(order);
-        processed++;
-      } catch (err) {
-        this.logger.warn(
-          `Backfill failed for order ${order.id}: ${String(err)}`,
-        );
-        skipped++;
+    // Always moves on to higher IDs, so an order that fails is not read again.
+    let after = '';
+    for (;;) {
+      const orders = await this.prisma.ecommerceOrder.findMany({
+        where: {
+          id: { gt: after },
+          connection: {
+            storeId,
+            platform: { in: ['YOUCAN', 'LIGHTFUNNELS', 'MANUAL'] },
+          },
+          events: { none: {} },
+        },
+        select: {
+          id: true,
+          financialStatus: true,
+          fulfillmentStatus: true,
+          status: true,
+          providerCreatedAt: true,
+          processedAt: true,
+          cancelledAt: true,
+        },
+        orderBy: { id: 'asc' },
+        take: BACKFILL_BATCH_SIZE,
+      });
+      for (const order of orders) {
+        try {
+          await this.backfillSyntheticEvents(order);
+          processed++;
+        } catch (err) {
+          this.logger.warn(
+            `Backfill failed for order ${order.id}: ${String(err)}`,
+          );
+          skipped++;
+        }
       }
+      if (orders.length < BACKFILL_BATCH_SIZE) break;
+      after = orders[orders.length - 1].id;
     }
     this.logger.log(
       `Timeline backfill complete: ${processed} processed, ${skipped} skipped`,
