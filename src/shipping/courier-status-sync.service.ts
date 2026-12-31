@@ -8,10 +8,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RateLimitService } from '../redis/rate-limit.service';
 import { AmeexShipmentService } from './ameex-shipment.service';
 import { CathedisService } from './cathedis.service';
+import { DigylogService } from './digylog.service';
 import { ForceLogShipmentService } from './forcelog-shipment.service';
 import { OzoneExpressShipmentService } from './ozoneexpress-shipment.service';
 
-type CallbackCourier = 'FORCELOG' | 'OZONEEXPRESS' | 'AMEEX';
+type CallbackCourier = 'FORCELOG' | 'OZONEEXPRESS' | 'AMEEX' | 'DIGYLOG';
 type Courier = CallbackCourier | 'CATHEDIS';
 
 const MAX_STORES = 200;
@@ -22,7 +23,7 @@ const AMEEX_SYNC = { limit: 25, maxImportPages: 2 };
 const MAX_CODE_LENGTH = 100;
 
 /**
- * Keeps ForceLog, OzoneExpress and Ameex parcels current from callbacks and a
+ * Keeps ForceLog, OzoneExpress, Ameex, Cathedis and Digylog parcels current from callbacks and a
  * schedule. A callback is only a hint that something changed: OzoneExpress and
  * Ameex do not sign them, and ForceLog signs with a secret each merchant would have to
  * share. The status is therefore always read back from the courier with the
@@ -40,6 +41,7 @@ export class CourierStatusSyncService {
     private readonly ozone: OzoneExpressShipmentService,
     private readonly ameex: AmeexShipmentService,
     private readonly cathedis: CathedisService,
+    private readonly digylog: DigylogService,
   ) {}
 
   async handleForceLogWebhook(payload: unknown) {
@@ -78,6 +80,28 @@ export class CourierStatusSyncService {
     return { received: true };
   }
 
+  /**
+   * Before saving a webhook, Digylog sends `{ type: "subscribe", key }` and
+   * expects the same key back. Its other events do not name a parcel.
+   */
+  async handleDigylogWebhook(payload: unknown) {
+    const body = asRecord(payload);
+    if (body?.type === 'subscribe') {
+      return typeof body.key === 'string' && /^[0-9a-f]{64}$/i.test(body.key)
+        ? { key: body.key }
+        : { received: true };
+    }
+    const code = parcelCode(asRecord(body?.payload)?.traking);
+    if (code) {
+      const shipments = await this.prisma.digylogShipment.findMany({
+        where: { providerCode: code, connectionId: { not: null } },
+        select: { storeId: true, providerCode: true },
+      });
+      await this.refreshAll('DIGYLOG', code, shipments);
+    }
+    return { received: true };
+  }
+
   async syncAllActiveConnections() {
     const user = userWithActiveAccountWhere(new Date());
     const query = {
@@ -86,29 +110,34 @@ export class CourierStatusSyncService {
       orderBy: { lastSyncedAt: { sort: 'asc', nulls: 'first' } },
       take: MAX_STORES,
     } as const;
-    const [forceLog, ozone, ameex, cathedis] = await Promise.all([
+    const storeOwned = { ...query, where: { store: { user } } };
+    const [forceLog, ozone, ameex, cathedis, digylog] = await Promise.all([
       this.prisma.forceLogConnection.findMany(query),
       this.prisma.ozoneExpressConnection.findMany(query),
       this.prisma.ameexConnection.findMany(query),
-      // Store-owned, unlike the connections above.
-      this.prisma.cathedisConnection.findMany({
-        ...query,
-        where: { store: { user } },
-      }),
+      this.prisma.cathedisConnection.findMany(storeOwned),
+      this.prisma.digylogConnection.findMany(storeOwned),
     ]);
     // The couriers are independent, so a slow one does not delay the others.
-    const [forceLogResult, ozoneResult, ameexResult, cathedisResult] =
-      await Promise.all([
-        this.syncStores('FORCELOG', forceLog),
-        this.syncStores('OZONEEXPRESS', ozone),
-        this.syncStores('AMEEX', ameex),
-        this.syncStores('CATHEDIS', cathedis),
-      ]);
+    const [
+      forceLogResult,
+      ozoneResult,
+      ameexResult,
+      cathedisResult,
+      digylogResult,
+    ] = await Promise.all([
+      this.syncStores('FORCELOG', forceLog),
+      this.syncStores('OZONEEXPRESS', ozone),
+      this.syncStores('AMEEX', ameex),
+      this.syncStores('CATHEDIS', cathedis),
+      this.syncStores('DIGYLOG', digylog),
+    ]);
     return {
       forceLog: forceLogResult,
       ozoneExpress: ozoneResult,
       ameex: ameexResult,
       cathedis: cathedisResult,
+      digylog: digylogResult,
     };
   }
 
@@ -149,7 +178,11 @@ export class CourierStatusSyncService {
         failed: result.failed + result.importFailed,
       };
     }
-    return this.service(courier).sync(storeId, { limit: PARCELS_PER_STORE });
+    if (courier === 'DIGYLOG') {
+      return this.digylog.sync(storeId, PARCELS_PER_STORE);
+    }
+    const service = courier === 'FORCELOG' ? this.forceLog : this.ozone;
+    return service.sync(storeId, { limit: PARCELS_PER_STORE });
   }
 
   private async refreshAll(
@@ -189,6 +222,7 @@ export class CourierStatusSyncService {
       FORCELOG: this.forceLog,
       OZONEEXPRESS: this.ozone,
       AMEEX: this.ameex,
+      DIGYLOG: this.digylog,
     }[courier];
   }
 }

@@ -46,6 +46,8 @@ import { EcommerceFinancialModule } from '../ecommerce/ecommerce-financial.modul
 import { CustomersModule } from '../customers/customers.module';
 import { CathedisClient } from './cathedis.client';
 import { CathedisService } from './cathedis.service';
+import { DigylogClient } from './digylog.client';
+import { DigylogService } from './digylog.service';
 import { CourierCredentialCipher } from './courier-credentials';
 import { NewCourierShipmentsService } from './new-courier-shipments.service';
 import { OlivraisonClient } from './olivraison.client';
@@ -104,6 +106,8 @@ import { OlivraisonWebhookController } from './olivraison-webhook.controller';
     OlivraisonService,
     CathedisClient,
     CathedisService,
+    DigylogClient,
+    DigylogService,
     ShippingIntegrationsService,
     ShippingDashboardService,
     ShippingProviderService,
@@ -117,6 +121,7 @@ import { OlivraisonWebhookController } from './olivraison-webhook.controller';
     AmeexClient,
     OlivraisonService,
     CathedisService,
+    DigylogService,
   ],
 })
 export class ShippingModule {}

@@ -95,6 +95,7 @@ import {
 } from './order-status.util';
 import { EcommerceOrderFinancialService } from './ecommerce-order-financial.service';
 import { CathedisService } from '../shipping/cathedis.service';
+import { DigylogService } from '../shipping/digylog.service';
 import { OlivraisonService } from '../shipping/olivraison.service';
 
 // Q2.1: an order counts as revenue once delivered. The financial ledger
@@ -324,6 +325,7 @@ export class EcommerceService {
     // Last so existing positional constructions (tests, scripts) keep working.
     @Optional() private readonly olivraison?: OlivraisonService,
     @Optional() private readonly cathedis?: CathedisService,
+    @Optional() private readonly digylog?: DigylogService,
   ) {}
 
   async listConnections(userId: string): Promise<EcommerceConnectionListDto> {
@@ -1231,6 +1233,7 @@ export class EcommerceService {
           ozoneExpressShipment: { select: { normalizedStatus: true } },
           olivraisonShipment: { select: { normalizedStatus: true } },
           cathedisShipment: { select: { normalizedStatus: true } },
+          digylogShipment: { select: { normalizedStatus: true } },
         },
       }),
       this.prisma.ecommerceOrderEvent.findMany({
@@ -1301,7 +1304,8 @@ export class EcommerceService {
           d.forceLogShipment ??
           d.ozoneExpressShipment ??
           d.olivraisonShipment ??
-          d.cathedisShipment;
+          d.cathedisShipment ??
+          d.digylogShipment;
       return {
         orderId: d.order.id,
         orderName: d.order.orderName,
@@ -1699,6 +1703,21 @@ export class EcommerceService {
             'rangeWeight',
             'Entre 1.2 Kg et 5 Kg',
           ),
+        });
+      case ShippingProvider.DIGYLOG:
+        return this.requireCourier(this.digylog).createParcel(storeId, {
+          merchantTracking,
+          recipientName: preview.recipientName!,
+          recipientPhone: preview.recipientPhone!,
+          city: stringOption(options, 'destinationCity', preview.city!),
+          address: preview.address!,
+          codAmount,
+          contents: contents || preview.orderReference,
+          note: preview.notes,
+          allowOpen,
+          allowTry: booleanOption(options, 'allowTry', false),
+          network: optionalString(options, 'digylogNetwork'),
+          store: optionalString(options, 'digylogStore'),
         });
       default:
         throw new BadRequestException('Unsupported shipping provider');
@@ -2531,7 +2550,8 @@ function assertDispatchable(
     (provider === ShippingProvider.FORCELOG ||
       provider === ShippingProvider.OZONEEXPRESS ||
       provider === ShippingProvider.OLIVRAISON ||
-      provider === ShippingProvider.CATHEDIS) &&
+      provider === ShippingProvider.CATHEDIS ||
+      provider === ShippingProvider.DIGYLOG) &&
     !preview.city &&
     !options?.destinationCity
   ) {
@@ -2583,6 +2603,13 @@ function stringOption(
     throw new BadRequestException(`${key} must be a non-empty string`);
   }
   return value.trim();
+}
+
+function optionalString(
+  options: Record<string, unknown>,
+  key: string,
+): string | null {
+  return options?.[key] == null ? null : stringOption(options, key, '');
 }
 
 function extractProviderTracking(value: unknown, depth = 0): string | null {

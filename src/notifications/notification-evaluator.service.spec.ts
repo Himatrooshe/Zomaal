@@ -346,6 +346,7 @@ describe('NotificationEvaluatorService', () => {
         ameexConnection: { lastSyncError: 'bad key' },
         olivraisonConnection: null,
         cathedisConnection: { lastSyncError: 'login refused' },
+        digylogConnection: { lastSyncError: '1 order(s) failed' },
       });
 
       const alerts = await service.courierAlerts(STORE);
@@ -354,6 +355,7 @@ describe('NotificationEvaluatorService', () => {
         'COURIER_SYNC_FAILED:QUICKLIVRAISON',
         'COURIER_SYNC_FAILED:AMEEX',
         'COURIER_SYNC_FAILED:CATHEDIS',
+        'COURIER_SYNC_FAILED:DIGYLOG',
       ]);
       expect(prisma.store.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: STORE.id } }),

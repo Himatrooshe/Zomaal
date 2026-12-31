@@ -530,6 +530,7 @@ export class NotificationEvaluatorService {
         ameexConnection: { select: { lastSyncError: true } },
         olivraisonConnection: { select: { lastSyncError: true } },
         cathedisConnection: { select: { lastSyncError: true } },
+        digylogConnection: { select: { lastSyncError: true } },
       },
     });
     if (!row) return [];
@@ -545,6 +546,7 @@ export class NotificationEvaluatorService {
       ['AMEEX', 'Ameex', row.ameexConnection],
       ['OLIVRAISON', 'Olivraison', row.olivraisonConnection],
       ['CATHEDIS', 'Cathedis', row.cathedisConnection],
+      ['DIGYLOG', 'Digylog', row.digylogConnection],
     ];
 
     return couriers

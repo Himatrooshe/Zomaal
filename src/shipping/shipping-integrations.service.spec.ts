@@ -14,6 +14,7 @@ describe('ShippingIntegrationsService', () => {
   let ameex: ConnectionMock;
   let olivraison: ConnectionMock;
   let cathedis: ConnectionMock;
+  let digylog: ConnectionMock;
   let service: ShippingIntegrationsService;
   const senditGroupBy = jest.fn();
   const quickGroupBy = jest.fn();
@@ -56,9 +57,14 @@ describe('ShippingIntegrationsService', () => {
     forceLog = connectionMock('ForceLog');
     ozoneExpress = connectionMock('OzoneExpress');
     ameex = connectionMock('Ameex');
-    flags = { OLIVRAISON_ENABLED: 'true', CATHEDIS_ENABLED: 'true' };
+    flags = {
+      OLIVRAISON_ENABLED: 'true',
+      CATHEDIS_ENABLED: 'true',
+      DIGYLOG_ENABLED: 'true',
+    };
     olivraison = connectionMock('Olivraison');
     cathedis = connectionMock('Cathedis');
+    digylog = connectionMock('Digylog');
     senditGroupBy.mockResolvedValue([]);
     quickGroupBy.mockResolvedValue([]);
     forceLogGroupBy.mockResolvedValue([]);
@@ -77,6 +83,7 @@ describe('ShippingIntegrationsService', () => {
       ameex as never,
       olivraison as never,
       cathedis as never,
+      digylog as never,
       {
         senditShipment: {
           groupBy: senditGroupBy,
@@ -100,13 +107,14 @@ describe('ShippingIntegrationsService', () => {
         },
         olivraisonShipment: emptyDelegate(),
         cathedisShipment: emptyDelegate(),
+        digylogShipment: emptyDelegate(),
         shippingCourierSuggestion: { create: suggestionCreate },
       } as never,
       { get: (key: string) => flags[key] } as never,
     );
   });
 
-  it('returns one flat list of the seven couriers with form fields and status', async () => {
+  it('returns one flat list of the eight couriers with form fields and status', async () => {
     sendit.getStatus.mockResolvedValue({
       connected: true,
       connectedAt: '2026-07-16T09:00:00.000Z',
@@ -124,6 +132,7 @@ describe('ShippingIntegrationsService', () => {
       'olivraison',
       'ozoneexpress',
       'cathedis',
+      'digylog',
       'forcelog',
       'quicklivraison',
     ]);
@@ -151,6 +160,7 @@ describe('ShippingIntegrationsService', () => {
       ameex,
       olivraison,
       cathedis,
+      digylog,
     ]) {
       expect(courier.getStatus).toHaveBeenCalledWith('store-1');
     }
@@ -300,6 +310,10 @@ describe('ShippingIntegrationsService', () => {
       service.disconnect('store-1', 'cathedis'),
     ).resolves.toMatchObject({ companyCode: 'cathedis', connected: false });
     expect(cathedis.disconnect).toHaveBeenCalledWith('store-1');
+    await service.connect('store-1', 'digylog', { apiKey: 'token' }, 'user-1');
+    expect(digylog.connect).toHaveBeenCalledWith('store-1', 'user-1', {
+      apiKey: 'token',
+    });
   });
 
   it('rejects missing and provider-inappropriate credential fields', async () => {
@@ -372,7 +386,7 @@ describe('ShippingIntegrationsService', () => {
     });
   });
 
-  describe('until Olivraison and Cathedis are switched on', () => {
+  describe('until Olivraison, Cathedis and Digylog are switched on', () => {
     beforeEach(() => {
       flags = {};
     });

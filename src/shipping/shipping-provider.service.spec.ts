@@ -83,7 +83,7 @@ describe('ShippingProviderService', () => {
   });
   const ameexOverview = overview();
 
-  // Olivraison and Cathedis share one shipment service and one overview.
+  // Olivraison, Cathedis and Digylog share one shipment service and one overview.
   const newShipments = {
     list: jest.fn().mockResolvedValue({
       data: [shipmentValue({ comment: 'Handle carefully' })],
@@ -104,6 +104,7 @@ describe('ShippingProviderService', () => {
   });
   const olivraison = newCourier();
   const cathedis = newCourier();
+  const digylog = newCourier();
   const shipmentDelegate = () => ({
     groupBy: jest.fn().mockImplementation((args: { by: string[] }) =>
       Promise.resolve(
@@ -122,6 +123,7 @@ describe('ShippingProviderService', () => {
   const prisma = {
     olivraisonShipment: shipmentDelegate(),
     cathedisShipment: shipmentDelegate(),
+    digylogShipment: shipmentDelegate(),
   };
 
   const service = new ShippingProviderService(
@@ -145,6 +147,7 @@ describe('ShippingProviderService', () => {
     newShipments as never,
     olivraison as never,
     cathedis as never,
+    digylog as never,
     prisma as never,
   );
 

@@ -1049,6 +1049,76 @@ model CathedisTrackingEvent {
   @@index([shipmentId, eventAt])
 }
 
+model DigylogConnection {
+  id             String    @id @default(uuid())
+  encryptedToken String
+  connectedAt    DateTime  @default(now())
+  lastSyncedAt   DateTime?
+  lastSyncError  String?
+  updatedAt      DateTime  @updatedAt
+
+  // Who connected it; the store owns the connection.
+  connectedByUserId String?
+  storeId           String  @unique
+  store             Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  shipments DigylogShipment[]
+}
+
+model DigylogShipment {
+  id                String                 @id @default(uuid())
+  providerCode      String
+  providerId        String?
+  providerStatus    String
+  normalizedStatus  ShippingShipmentStatus
+  reference         String?
+  recipientName     String?
+  recipientPhone    String?
+  address           String?
+  city              String?
+  codAmount         Decimal?               @db.Decimal(20, 4)
+  fee               Decimal?               @db.Decimal(20, 4)
+  currency          String                 @default("MAD")
+  comment           String?
+  lastActionAt      DateTime?
+  providerCreatedAt DateTime?
+  providerUpdatedAt DateTime?
+  rawPayload        Json?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  storeId      String
+  store        Store                   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  connectionId String?
+  connection   DigylogConnection?      @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  dispatchId   String?                 @unique
+  dispatch     EcommerceOrderDispatch? @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
+  events       DigylogTrackingEvent[]
+
+  @@unique([storeId, providerCode])
+  @@index([storeId, normalizedStatus, updatedAt])
+  @@index([connectionId, updatedAt])
+  @@index([reference])
+}
+
+model DigylogTrackingEvent {
+  id               String                 @id @default(uuid())
+  providerEventKey String
+  providerStatus   String
+  normalizedStatus ShippingShipmentStatus
+  message          String?
+  actor            String?
+  eventAt          DateTime
+  rawPayload       Json?
+  createdAt        DateTime               @default(now())
+
+  shipmentId String
+  shipment   DigylogShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@unique([shipmentId, providerEventKey])
+  @@index([shipmentId, eventAt])
+}
+
 model ShippingCourierSuggestion {
   id          String   @id @default(uuid())
   courierName String
@@ -1138,6 +1208,7 @@ model Store {
   ameexConnection          AmeexConnection?
   olivraisonConnection     OlivraisonConnection?
   cathedisConnection       CathedisConnection?
+  digylogConnection        DigylogConnection?
   senditShipments          SenditShipment[]
   quickLivraisonShipments  QuickLivraisonShipment[]
   forceLogShipments        ForceLogShipment[]
@@ -1145,6 +1216,7 @@ model Store {
   ameexShipments           AmeexShipment[]
   olivraisonShipments      OlivraisonShipment[]
   cathedisShipments        CathedisShipment[]
+  digylogShipments         DigylogShipment[]
 
   @@index([userId])
 }
@@ -1488,6 +1560,7 @@ model EcommerceOrderDispatch {
   ozoneExpressShipment   OzoneExpressShipment?
   olivraisonShipment     OlivraisonShipment?
   cathedisShipment       CathedisShipment?
+  digylogShipment        DigylogShipment?
 
   @@index([provider, status])
   @@index([providerTracking])

@@ -24,6 +24,7 @@ export enum ShippingProvider {
   AMEEX = 'ameex',
   OLIVRAISON = 'olivraison',
   CATHEDIS = 'cathedis',
+  DIGYLOG = 'digylog',
 }
 
 export class SharedShipmentQueryDto extends CourierDateRangeQueryDto {

@@ -10,12 +10,15 @@ describe('CourierStatusSyncService', () => {
     ameexShipment: { findMany: jest.fn() },
     ameexConnection: { findMany: jest.fn() },
     cathedisConnection: { findMany: jest.fn() },
+    digylogShipment: { findMany: jest.fn() },
+    digylogConnection: { findMany: jest.fn() },
   };
   const rateLimit = { assert: jest.fn() };
   const forceLog = { refresh: jest.fn(), sync: jest.fn() };
   const ozone = { refresh: jest.fn(), sync: jest.fn() };
   const ameex = { refresh: jest.fn(), sync: jest.fn() };
   const cathedis = { sync: jest.fn() };
+  const digylog = { refresh: jest.fn(), sync: jest.fn() };
   const service = new CourierStatusSyncService(
     prisma as never,
     rateLimit as never,
@@ -23,6 +26,7 @@ describe('CourierStatusSyncService', () => {
     ozone as never,
     ameex as never,
     cathedis as never,
+    digylog as never,
   );
 
   beforeEach(() => jest.resetAllMocks());
@@ -63,6 +67,37 @@ describe('CourierStatusSyncService', () => {
     await service.handleAmeexWebhook({ CODE: 'CODE-3', STATUT: 'DELIVERED' });
 
     expect(ameex.refresh).toHaveBeenCalledWith('store-1', 'CODE-3');
+  });
+
+  it('returns the key of the Digylog subscribe handshake', async () => {
+    const key = 'a1'.repeat(32);
+    await expect(
+      service.handleDigylogWebhook({ type: 'subscribe', key }),
+    ).resolves.toEqual({ key });
+    await expect(
+      service.handleDigylogWebhook({ type: 'subscribe', key: '<script>' }),
+    ).resolves.toEqual({ received: true });
+  });
+
+  it('re-reads a Digylog parcel instead of trusting the callback', async () => {
+    prisma.digylogShipment.findMany.mockResolvedValue([
+      { storeId: 'store-1', providerCode: 'CODE-4' },
+    ]);
+
+    await service.handleDigylogWebhook({
+      type: 'order-status-changed',
+      payload: { traking: 'CODE-4', status: 'Livrée' },
+    });
+    expect(digylog.refresh).toHaveBeenCalledWith('store-1', 'CODE-4');
+
+    digylog.refresh.mockClear();
+    await expect(
+      service.handleDigylogWebhook({
+        type: 'new-br',
+        payload: { num: 'BR-1', totalOrders: 5 },
+      }),
+    ).resolves.toEqual({ received: true });
+    expect(digylog.refresh).not.toHaveBeenCalled();
   });
 
   it('accepts unknown parcels without calling the courier', async () => {
@@ -133,6 +168,10 @@ describe('CourierStatusSyncService', () => {
       { storeId: 'store-5' },
       { storeId: 'store-6' },
     ]);
+    prisma.digylogConnection.findMany.mockResolvedValue([
+      { storeId: 'store-7' },
+    ]);
+    digylog.sync.mockResolvedValue({ refreshed: 6, failed: 2 });
     cathedis.sync
       .mockRejectedValueOnce(new Error('login refused'))
       .mockResolvedValueOnce({ imported: 5, failed: 1 });
@@ -150,6 +189,7 @@ describe('CourierStatusSyncService', () => {
       forceLog: { stores: 2, refreshed: 3, failedParcels: 1, failedStores: 1 },
       ameex: { stores: 1, refreshed: 4, failedParcels: 1, failedStores: 0 },
       cathedis: { stores: 2, refreshed: 5, failedParcels: 1, failedStores: 1 },
+      digylog: { stores: 1, refreshed: 6, failedParcels: 2, failedStores: 0 },
       ozoneExpress: {
         stores: 1,
         refreshed: 2,

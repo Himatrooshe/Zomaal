@@ -124,7 +124,11 @@ export function validateEnvironment(
     );
   }
 
-  for (const flag of ['OLIVRAISON_ENABLED', 'CATHEDIS_ENABLED']) {
+  for (const flag of [
+    'OLIVRAISON_ENABLED',
+    'CATHEDIS_ENABLED',
+    'DIGYLOG_ENABLED',
+  ]) {
     if (!['', 'true', 'false'].includes(asString(config[flag])))
       errors.push(`${flag} must be true or false`);
   }

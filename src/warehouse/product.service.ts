@@ -770,6 +770,7 @@ export class ProductService {
                 ozoneExpressShipment: { select: { normalizedStatus: true } },
                 olivraisonShipment: { select: { normalizedStatus: true } },
                 cathedisShipment: { select: { normalizedStatus: true } },
+                digylogShipment: { select: { normalizedStatus: true } },
               },
             },
           },
@@ -3338,6 +3339,7 @@ function productOrderState(order: {
     ozoneExpressShipment: { normalizedStatus: ShippingShipmentStatus } | null;
     olivraisonShipment?: { normalizedStatus: ShippingShipmentStatus } | null;
     cathedisShipment?: { normalizedStatus: ShippingShipmentStatus } | null;
+    digylogShipment?: { normalizedStatus: ShippingShipmentStatus } | null;
   } | null;
 }) {
   const shipmentStatus = order.dispatch
@@ -3348,6 +3350,7 @@ function productOrderState(order: {
         order.dispatch.ozoneExpressShipment,
         order.dispatch.olivraisonShipment,
         order.dispatch.cathedisShipment,
+        order.dispatch.digylogShipment,
       ]
         .map((shipment) => shipment?.normalizedStatus)
         .find(Boolean)
@@ -3525,6 +3528,7 @@ const comparisonLineInclude = {
           ozoneExpressShipment: { select: { normalizedStatus: true } },
           olivraisonShipment: { select: { normalizedStatus: true } },
           cathedisShipment: { select: { normalizedStatus: true } },
+          digylogShipment: { select: { normalizedStatus: true } },
         },
       },
       // Whole-order lines and ledger, to split the order's courier cost

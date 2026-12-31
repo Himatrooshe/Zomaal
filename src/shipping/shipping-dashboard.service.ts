@@ -102,6 +102,7 @@ export class ShippingDashboardService {
       ['ameex', this.prisma.ameexShipment],
       ['olivraison', this.prisma.olivraisonShipment],
       ['cathedis', this.prisma.cathedisShipment],
+      ['digylog', this.prisma.digylogShipment],
     ];
   }
 }

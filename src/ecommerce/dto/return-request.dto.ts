@@ -56,7 +56,7 @@ export class ReturnCourierStatusDto {
   @ApiProperty({
     example: 'SENDIT',
     description:
-      'SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS, AMEEX, OLIVRAISON or CATHEDIS.',
+      'SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS, AMEEX, OLIVRAISON, CATHEDIS or DIGYLOG.',
   })
   courier: string;
 

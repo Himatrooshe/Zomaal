@@ -1,6 +1,7 @@
 import { ShippingShipmentStatus as S } from '@prisma/client';
 import {
   normalizeCathedisStatus,
+  normalizeDigylogStatus,
   normalizeOlivraisonStatus,
   statusKey,
 } from './new-courier-status';
@@ -95,5 +96,24 @@ describe('normalizeCathedisStatus', () => {
   it('keeps unknown and empty labels as UNKNOWN', () => {
     expect(normalizeCathedisStatus('Something new')).toBe(S.UNKNOWN);
     expect(normalizeCathedisStatus('')).toBe(S.UNKNOWN);
+  });
+});
+
+describe('normalizeDigylogStatus', () => {
+  it.each([
+    ['Créée', S.PENDING],
+    ['Non reçue', S.PENDING],
+    ['Reçue', S.AT_WAREHOUSE],
+    ['En cours de livraison', S.OUT_FOR_DELIVERY],
+    ['Reportée', S.POSTPONED],
+    ['Pas de réponse', S.UNREACHABLE],
+    ['Livrée', S.DELIVERED],
+    ['Refusée', S.REFUSED],
+    ['Annulée', S.CANCELLED],
+    ['Retournée', S.RETURNED_TO_SELLER],
+    ['Non livrée', S.UNKNOWN],
+    ['Something new', S.UNKNOWN],
+  ])('%s -> %s', (raw, expected) => {
+    expect(normalizeDigylogStatus(raw)).toBe(expected);
   });
 });

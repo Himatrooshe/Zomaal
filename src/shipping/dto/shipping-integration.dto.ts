@@ -15,7 +15,8 @@ export type ShippingCompanyCode =
   | 'ozoneexpress'
   | 'ameex'
   | 'olivraison'
-  | 'cathedis';
+  | 'cathedis'
+  | 'digylog';
 
 export const SHIPPING_COMPANY_CODES: ShippingCompanyCode[] = [
   'sendit',
@@ -25,6 +26,7 @@ export const SHIPPING_COMPANY_CODES: ShippingCompanyCode[] = [
   'ameex',
   'olivraison',
   'cathedis',
+  'digylog',
 ];
 
 export class ShippingIntegrationCredentialsDto {
@@ -58,7 +60,7 @@ export class ShippingIntegrationCredentialsDto {
 
   @ApiPropertyOptional({
     description:
-      'QuickLivraison, ForceLog, OzoneExpress, Ameex or Olivraison API key.',
+      'QuickLivraison, ForceLog, OzoneExpress, Ameex or Olivraison API key, or Digylog API token.',
     example: 'provider-api-key',
     writeOnly: true,
   })

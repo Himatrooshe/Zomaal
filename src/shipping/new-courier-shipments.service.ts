@@ -7,17 +7,19 @@ import { courierRangeWhere } from './courier-range';
 import type { CourierDateRangeQueryDto } from './dto/courier-range.dto';
 import { staleShipmentStatus } from './shipment-status-chronology';
 
-export type NewCourier = 'olivraison' | 'cathedis';
+export type NewCourier = 'olivraison' | 'cathedis' | 'digylog';
 
 /** Dispatch.provider values for the couriers built on this service. */
 export const NEW_COURIER_DISPATCH_PROVIDER: Record<NewCourier, string> = {
   olivraison: 'OLIVRAISON',
   cathedis: 'CATHEDIS',
+  digylog: 'DIGYLOG',
 };
 
 const LABEL: Record<NewCourier, string> = {
   olivraison: 'Olivraison',
   cathedis: 'Cathedis',
+  digylog: 'Digylog',
 };
 
 export type NewCourierSnapshot = {
@@ -53,8 +55,8 @@ export type NewCourierListQuery = CourierDateRangeQueryDto & {
 };
 
 /**
- * Both couriers' tables have identical columns, so one set of delegate types
- * (Olivraison's) describes either.
+ * The couriers' tables have identical columns, so one set of delegate types
+ * (Olivraison's) describes them all.
  */
 type Delegates = {
   connection: Prisma.OlivraisonConnectionDelegate;
@@ -64,8 +66,8 @@ type Delegates = {
 type ShipmentWhere = Prisma.OlivraisonShipmentWhereInput;
 
 /**
- * Persistence shared by Olivraison and Cathedis, whose tables have the same
- * shape. Follows the rules every courier uses: one row per (store, tracking
+ * Persistence shared by Olivraison, Cathedis and Digylog, whose tables have the
+ * same shape. Follows the rules every courier uses: one row per (store, tracking
  * code), an advisory lock per parcel, stale or terminal-regressing updates
  * ignored, events keyed so replays are idempotent, and the same financial and
  * customer-risk effects whether the status came from a webhook or a sync.
@@ -301,17 +303,26 @@ export function delegates(
   client: PrismaService | Prisma.TransactionClient,
   courier: NewCourier,
 ): Delegates {
-  return courier === 'olivraison'
-    ? {
+  switch (courier) {
+    case 'olivraison':
+      return {
         connection: client.olivraisonConnection,
         shipment: client.olivraisonShipment,
         event: client.olivraisonTrackingEvent,
-      }
-    : ({
+      };
+    case 'cathedis':
+      return {
         connection: client.cathedisConnection,
         shipment: client.cathedisShipment,
         event: client.cathedisTrackingEvent,
-      } as unknown as Delegates);
+      } as unknown as Delegates;
+    case 'digylog':
+      return {
+        connection: client.digylogConnection,
+        shipment: client.digylogShipment,
+        event: client.digylogTrackingEvent,
+      } as unknown as Delegates;
+  }
 }
 
 function present(row: object): Record<string, unknown> {

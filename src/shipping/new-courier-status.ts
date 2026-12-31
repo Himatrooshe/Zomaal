@@ -91,3 +91,14 @@ export function normalizeCathedisStatus(value: string | null | undefined): S {
     CATHEDIS_RULES.find(([pattern]) => pattern.test(key))?.[1] ?? S.UNKNOWN
   );
 }
+
+/**
+ * Digylog also names statuses in French ("Livrée", "Reportée"…). "Non …"
+ * describes an order it has not taken yet, or something that did not happen.
+ */
+export function normalizeDigylogStatus(value: string | null | undefined): S {
+  const key = statusKey(value);
+  if (/^NON_(RECU|ENVOY|EXPEDI|RAMASS)/.test(key)) return S.PENDING;
+  if (/^(NON|PAS)_(?!DE_REPONSE)/.test(key)) return S.UNKNOWN;
+  return normalizeCathedisStatus(value);
+}

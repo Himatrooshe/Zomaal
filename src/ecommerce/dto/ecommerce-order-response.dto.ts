@@ -276,6 +276,7 @@ export class EcommerceOrderDispatchDto {
       'OZONEEXPRESS',
       'OLIVRAISON',
       'CATHEDIS',
+      'DIGYLOG',
     ],
   })
   provider: string;
@@ -367,7 +368,7 @@ export class ScannedShipmentResponseDto {
   @ApiProperty({
     example: 'SENDIT',
     description:
-      'One of SENDIT/QUICKLIVRAISON/FORCELOG/OZONEEXPRESS/AMEEX/OLIVRAISON/CATHEDIS for source=ZOMAAL_COURIER, ' +
+      'One of SENDIT/QUICKLIVRAISON/FORCELOG/OZONEEXPRESS/AMEEX/OLIVRAISON/CATHEDIS/DIGYLOG for source=ZOMAAL_COURIER, ' +
       'or the carrier name as reported by the platform (e.g. "FedEx", "DHL") for ' +
       'source=PLATFORM_TRACKING — open-ended, not a fixed enum.',
   })

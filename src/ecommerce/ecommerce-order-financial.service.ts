@@ -528,6 +528,7 @@ export class EcommerceOrderFinancialService {
             ozoneExpressShipment: { select: { fee: true, currency: true } },
             olivraisonShipment: { select: { fee: true, currency: true } },
             cathedisShipment: { select: { fee: true, currency: true } },
+            digylogShipment: { select: { fee: true, currency: true } },
           },
         },
       },
@@ -569,6 +570,7 @@ export class EcommerceOrderFinancialService {
         ozoneExpressShipment: { select: SHIPMENT_SYNC_SELECT },
         olivraisonShipment: { select: SHIPMENT_SYNC_SELECT },
         cathedisShipment: { select: SHIPMENT_SYNC_SELECT },
+        digylogShipment: { select: SHIPMENT_SYNC_SELECT },
       },
     });
     const shipment = current ? pickCourierShipment(current) : null;
@@ -594,6 +596,7 @@ export class EcommerceOrderFinancialService {
         ozoneExpressShipment: { select: SHIPMENT_SYNC_SELECT },
         olivraisonShipment: { select: SHIPMENT_SYNC_SELECT },
         cathedisShipment: { select: SHIPMENT_SYNC_SELECT },
+        digylogShipment: { select: SHIPMENT_SYNC_SELECT },
       },
     });
     if (!dispatch) {
@@ -1126,6 +1129,7 @@ type CourierShipmentFields<T> = {
   ozoneExpressShipment: T | null;
   olivraisonShipment?: T | null;
   cathedisShipment?: T | null;
+  digylogShipment?: T | null;
 };
 
 function pickCourierShipment<T>(dispatch: CourierShipmentFields<T>): T | null {
@@ -1136,6 +1140,7 @@ function pickCourierShipment<T>(dispatch: CourierShipmentFields<T>): T | null {
     dispatch.ozoneExpressShipment ??
     dispatch.olivraisonShipment ??
     dispatch.cathedisShipment ??
+    dispatch.digylogShipment ??
     null
   );
 }

@@ -3989,6 +3989,85 @@ paths:
       summary: Receive an OzoneExpress parcel webhook
       tags:
         - Provider Webhooks
+  /shipping/digylog/webhook:
+    put:
+      description: 'Public callback endpoint for Digylog. Answers its `subscribe` handshake by returning the same key. A status event only identifies the parcel: its status is read back from Digylog with the store token before anything is saved.'
+      operationId: verifyOrReceiveDigylogWebhook
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              example:
+                type: order-status-changed
+                payload:
+                  traking: TRACKING_CODE
+                  status: Livrée
+      responses:
+        '200':
+          description: Callback accepted. Unknown parcels are ignored.
+          content:
+            application/json:
+              schema:
+                example:
+                  received: true
+        '429':
+          description: Too many callbacks for the same parcel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '503':
+          description: The courier could not confirm the status; retry later.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      summary: Receive a Digylog webhook
+      tags:
+        - Provider Webhooks
+    post:
+      description: 'Public callback endpoint for Digylog. Answers its `subscribe` handshake by returning the same key. A status event only identifies the parcel: its status is read back from Digylog with the store token before anything is saved.'
+      operationId: receiveDigylogWebhook
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              example:
+                type: order-status-changed
+                payload:
+                  traking: TRACKING_CODE
+                  status: Livrée
+      responses:
+        '200':
+          description: Callback accepted. Unknown parcels are ignored.
+          content:
+            application/json:
+              schema:
+                example:
+                  received: true
+        '429':
+          description: Too many callbacks for the same parcel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '503':
+          description: The courier could not confirm the status; retry later.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      summary: Receive a Digylog webhook
+      tags:
+        - Provider Webhooks
   /shipping/forcelog/connection:
     get:
       description: 'Requires `Authorization: Bearer <accessToken>`. In Swagger UI, click **Authorize** and paste the Zomaal access token only. Returns whether the active store has an encrypted ForceLog API key stored. The key is never returned and this check does not call ForceLog.'
@@ -6421,6 +6500,7 @@ paths:
               - ameex
               - olivraison
               - cathedis
+              - digylog
             type: string
       requestBody:
         required: true
@@ -6561,6 +6641,22 @@ paths:
                           type: string
                           writeOnly: true
                           example: your-cathedis-password
+                - title: Digylog credentials
+                  type: object
+                  required:
+                    - credentials
+                  additionalProperties: false
+                  properties:
+                    credentials:
+                      type: object
+                      required:
+                        - apiKey
+                      additionalProperties: false
+                      properties:
+                        apiKey:
+                          type: string
+                          writeOnly: true
+                          example: your-digylog-api-token
             examples:
               sendit:
                 summary: Sendit credentials
@@ -6602,6 +6698,11 @@ paths:
                   credentials:
                     username: your-cathedis-username
                     password: your-cathedis-password
+              digylog:
+                summary: Digylog credentials
+                value:
+                  credentials:
+                    apiKey: your-digylog-api-token
       responses:
         '201':
           description: Provider credentials verified and connection saved.
@@ -6628,7 +6729,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorDto'
         '404':
-          description: 'Unknown shipping company code, or a company not offered yet (`reason: COURIER_NOT_AVAILABLE`; Olivraison and Cathedis until switched on).'
+          description: 'Unknown shipping company code, or a company not offered yet (`reason: COURIER_NOT_AVAILABLE`; Olivraison, Cathedis and Digylog until switched on).'
           content:
             application/json:
               schema:
@@ -6666,6 +6767,7 @@ paths:
               - ameex
               - olivraison
               - cathedis
+              - digylog
             type: string
       responses:
         '200':
@@ -6742,6 +6844,7 @@ paths:
               - ameex
               - olivraison
               - cathedis
+              - digylog
             type: string
       responses:
         '200':
@@ -6771,6 +6874,7 @@ paths:
               - ameex
               - olivraison
               - cathedis
+              - digylog
             type: string
         - name: from
           required: false
@@ -6870,6 +6974,7 @@ paths:
               - ameex
               - olivraison
               - cathedis
+              - digylog
             type: string
         - name: limit
           required: false
@@ -6939,6 +7044,7 @@ paths:
               - ameex
               - olivraison
               - cathedis
+              - digylog
             type: string
         - name: from
           required: false
@@ -7003,6 +7109,7 @@ paths:
               - ameex
               - olivraison
               - cathedis
+              - digylog
             type: string
         - name: code
           required: true
@@ -7037,6 +7144,7 @@ paths:
               - ameex
               - olivraison
               - cathedis
+              - digylog
             type: string
         - name: code
           required: true
@@ -25204,6 +25312,7 @@ components:
             - ameex
             - olivraison
             - cathedis
+            - digylog
           example: forcelog
         name:
           type: string
@@ -25351,6 +25460,7 @@ components:
             - ameex
             - olivraison
             - cathedis
+            - digylog
           example: forcelog
         connected:
           type: boolean
@@ -25431,6 +25541,7 @@ components:
             - ameex
             - olivraison
             - cathedis
+            - digylog
       required:
         - cost
         - shipments
@@ -25503,6 +25614,7 @@ components:
             - ameex
             - olivraison
             - cathedis
+            - digylog
         connected:
           type: boolean
         connectedAt:
@@ -25539,6 +25651,7 @@ components:
             - ameex
             - olivraison
             - cathedis
+            - digylog
         providerCode:
           type: string
         providerStatus:
@@ -25667,6 +25780,7 @@ components:
             - ameex
             - olivraison
             - cathedis
+            - digylog
         success:
           type: boolean
         message:
@@ -25736,6 +25850,7 @@ components:
             - ameex
             - olivraison
             - cathedis
+            - digylog
       required:
         - period
         - metrics
@@ -25757,6 +25872,7 @@ components:
             - ameex
             - olivraison
             - cathedis
+            - digylog
         eventType:
           type: string
         providerStatus:
@@ -25827,6 +25943,7 @@ components:
             - ameex
             - olivraison
             - cathedis
+            - digylog
         providerCode:
           type: string
         providerStatus:
@@ -25884,6 +26001,7 @@ components:
             - ameex
             - olivraison
             - cathedis
+            - digylog
         providerCode:
           type: string
         providerStatus:
@@ -27581,7 +27699,7 @@ components:
         courier:
           type: string
           example: SENDIT
-          description: SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS, AMEEX, OLIVRAISON or CATHEDIS.
+          description: SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS, AMEEX, OLIVRAISON, CATHEDIS or DIGYLOG.
       required:
         - collected
         - deliveryFees
@@ -27811,6 +27929,7 @@ components:
             - OZONEEXPRESS
             - OLIVRAISON
             - CATHEDIS
+            - DIGYLOG
         merchantTracking:
           type: string
           example: ORD-A1B2C3D4
@@ -28537,7 +28656,7 @@ components:
         provider:
           type: string
           example: SENDIT
-          description: One of SENDIT/QUICKLIVRAISON/FORCELOG/OZONEEXPRESS/AMEEX/OLIVRAISON/CATHEDIS for source=ZOMAAL_COURIER, or the carrier name as reported by the platform (e.g. "FedEx", "DHL") for source=PLATFORM_TRACKING — open-ended, not a fixed enum.
+          description: One of SENDIT/QUICKLIVRAISON/FORCELOG/OZONEEXPRESS/AMEEX/OLIVRAISON/CATHEDIS/DIGYLOG for source=ZOMAAL_COURIER, or the carrier name as reported by the platform (e.g. "FedEx", "DHL") for source=PLATFORM_TRACKING — open-ended, not a fixed enum.
         trackingNumber:
           type: string
           example: SH92831
@@ -28985,10 +29104,11 @@ components:
             - OZONEEXPRESS
             - OLIVRAISON
             - CATHEDIS
+            - DIGYLOG
           description: Courier to dispatch to
         options:
           type: object
-          description: Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog, OzoneExpress, Olivraison and Cathedis accept destinationCity when the source order city is not the courier city name. Cathedis also accepts destinationSector (default Autre) and rangeWeight (Entre 1.2 Kg et 5 Kg, Entre 6Kg et 10Kg or Entre 11Kg et 29Kg). allowOpen, allowTry and fragile are optional booleans.
+          description: Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog, OzoneExpress, Olivraison, Cathedis and Digylog accept destinationCity when the source order city is not the courier city name. Cathedis also accepts destinationSector (default Autre) and rangeWeight (Entre 1.2 Kg et 5 Kg, Entre 6Kg et 10Kg or Entre 11Kg et 29Kg). Digylog needs digylogNetwork and digylogStore (ID or name) only when the account has several; the 400 answer then lists them in choices. allowOpen, allowTry and fragile are optional booleans.
           example:
             pickupDistrictId: 1
             destinationDistrictId: 58
@@ -29015,6 +29135,7 @@ components:
             - OZONEEXPRESS
             - OLIVRAISON
             - CATHEDIS
+            - DIGYLOG
         merchantTracking:
           type: string
           description: Stable Zomaal merchant parcel reference
@@ -29203,7 +29324,7 @@ components:
         courier:
           type: string
           example: SENDIT
-          description: SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS, AMEEX, OLIVRAISON or CATHEDIS.
+          description: SENDIT, QUICKLIVRAISON, FORCELOG, OZONEEXPRESS, AMEEX, OLIVRAISON, CATHEDIS or DIGYLOG.
         status:
           type: string
           example: REFUSED

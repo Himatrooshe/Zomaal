@@ -13,6 +13,7 @@ import { QuickLivraisonConnectionService } from './quicklivraison-connection.ser
 import { SenditConnectionService } from './sendit-connection.service';
 import { AmeexConnectionService } from './ameex-connection.service';
 import { CathedisService } from './cathedis.service';
+import { DigylogService } from './digylog.service';
 import { OlivraisonService } from './olivraison.service';
 import type {
   ShippingAuthFieldDto,
@@ -131,6 +132,15 @@ const COMPANY_DEFINITIONS: CompanyDefinition[] = [
       secureField('password', 'Password', 'Enter your Cathedis password'),
     ],
   },
+  {
+    code: 'digylog',
+    name: 'Digylog',
+    description: 'Moroccan e-commerce delivery and COD service',
+    logoUrl: null,
+    instructions:
+      "In Digylog, open Paramétrage > Configuration de l'API, create an application and enter its token here. For live status updates, set that application's webhook to this API's address followed by /shipping/digylog/webhook.",
+    authFields: [secureField('apiKey', 'API token', 'Enter your API token')],
+  },
 ];
 
 // Display order from the product doc; QuickLivraison is not in the doc's
@@ -141,6 +151,7 @@ const DISPLAY_ORDER: ShippingCompanyCode[] = [
   'olivraison',
   'ozoneexpress',
   'cathedis',
+  'digylog',
   'forcelog',
   'quicklivraison',
 ];
@@ -148,6 +159,7 @@ const DISPLAY_ORDER: ShippingCompanyCode[] = [
 const GATED_COMPANIES: Partial<Record<ShippingCompanyCode, string>> = {
   olivraison: 'OLIVRAISON_ENABLED',
   cathedis: 'CATHEDIS_ENABLED',
+  digylog: 'DIGYLOG_ENABLED',
 };
 
 const COMPANIES = DISPLAY_ORDER.map(
@@ -183,12 +195,13 @@ export class ShippingIntegrationsService {
     private readonly ameexConnection: AmeexConnectionService,
     private readonly olivraison: OlivraisonService,
     private readonly cathedis: CathedisService,
+    private readonly digylog: DigylogService,
     private readonly prisma: PrismaService,
     @Optional() private readonly config?: ConfigService,
   ) {}
 
   /**
-   * Olivraison and Cathedis stay hidden from the connect list, and new
+   * Olivraison, Cathedis and Digylog stay hidden from the connect list, and new
    * connections are refused, until each has passed a real-account test and
    * its flag is turned on. A store already connected still sees it.
    */
@@ -347,6 +360,11 @@ export class ShippingIntegrationsService {
           password: credentials.password!,
         });
         break;
+      case 'digylog':
+        status = await this.digylog.connect(storeId, userId, {
+          apiKey: credentials.apiKey!,
+        });
+        break;
     }
 
     return this.normalizeStatus(company.code, status);
@@ -382,6 +400,9 @@ export class ShippingIntegrationsService {
       case 'cathedis':
         status = await this.cathedis.disconnect(storeId);
         break;
+      case 'digylog':
+        status = await this.digylog.disconnect(storeId);
+        break;
     }
 
     return this.normalizeStatus(company.code, status);
@@ -415,6 +436,8 @@ export class ShippingIntegrationsService {
         return this.olivraison.getStatus(storeId);
       case 'cathedis':
         return this.cathedis.getStatus(storeId);
+      case 'digylog':
+        return this.digylog.getStatus(storeId);
     }
   }
 
@@ -466,6 +489,7 @@ export class ShippingIntegrationsService {
       ameex: this.prisma.ameexShipment,
       olivraison: this.prisma.olivraisonShipment,
       cathedis: this.prisma.cathedisShipment,
+      digylog: this.prisma.digylogShipment,
     };
     const entries = await Promise.all(
       COMPANIES.map(async ({ code }) => {

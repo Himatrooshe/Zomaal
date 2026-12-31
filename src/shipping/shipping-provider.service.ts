@@ -1,8 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CathedisService } from './cathedis.service';
+import { DigylogService } from './digylog.service';
 import { buildCourierOverview } from './courier-range';
 import {
+  delegates,
   NewCourierShipmentsService,
   type NewCourier,
 } from './new-courier-shipments.service';
@@ -57,13 +59,16 @@ export class ShippingProviderService {
     private readonly newShipments: NewCourierShipmentsService,
     private readonly olivraison: OlivraisonService,
     private readonly cathedis: CathedisService,
+    private readonly digylog: DigylogService,
     private readonly prisma: PrismaService,
   ) {}
 
   private newCourierStatus(courier: NewCourier, storeId: string) {
-    return courier === 'olivraison'
-      ? this.olivraison.getStatus(storeId)
-      : this.cathedis.getStatus(storeId);
+    return {
+      olivraison: this.olivraison,
+      cathedis: this.cathedis,
+      digylog: this.digylog,
+    }[courier].getStatus(storeId);
   }
 
   async connection(storeId: string, provider: ShippingProvider) {
@@ -195,6 +200,9 @@ export class ShippingProviderService {
       case ShippingProvider.CATHEDIS:
         result = await this.cathedis.sync(storeId);
         break;
+      case ShippingProvider.DIGYLOG:
+        result = await this.digylog.sync(storeId, query.limit);
+        break;
     }
     return normalizeSync(provider, asValue(result));
   }
@@ -208,9 +216,7 @@ export class ShippingProviderService {
     const raw = asValue(
       courier
         ? await buildCourierOverview(
-            courier === 'olivraison'
-              ? this.prisma.olivraisonShipment
-              : this.prisma.cathedisShipment,
+            delegates(this.prisma, courier).shipment,
             storeId,
             query,
           )
@@ -494,9 +500,14 @@ const SYNC_COMMON_KEYS = [
 ] as const;
 
 function newCourier(provider: ShippingProvider): NewCourier | null {
-  return provider === ShippingProvider.OLIVRAISON
-    ? 'olivraison'
-    : provider === ShippingProvider.CATHEDIS
-      ? 'cathedis'
-      : null;
+  switch (provider) {
+    case ShippingProvider.OLIVRAISON:
+      return 'olivraison';
+    case ShippingProvider.CATHEDIS:
+      return 'cathedis';
+    case ShippingProvider.DIGYLOG:
+      return 'digylog';
+    default:
+      return null;
+  }
 }

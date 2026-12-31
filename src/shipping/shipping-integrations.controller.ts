@@ -53,6 +53,7 @@ const companyCodes = [
   'ameex',
   'olivraison',
   'cathedis',
+  'digylog',
 ] as const;
 
 @ApiTags('Shipping Integrations')
@@ -275,6 +276,26 @@ export class ShippingIntegrationsController {
             },
           },
         },
+        {
+          title: 'Digylog credentials',
+          type: 'object',
+          required: ['credentials'],
+          additionalProperties: false,
+          properties: {
+            credentials: {
+              type: 'object',
+              required: ['apiKey'],
+              additionalProperties: false,
+              properties: {
+                apiKey: {
+                  type: 'string',
+                  writeOnly: true,
+                  example: 'your-digylog-api-token',
+                },
+              },
+            },
+          },
+        },
       ],
     },
     examples: {
@@ -339,6 +360,10 @@ export class ShippingIntegrationsController {
           },
         },
       },
+      digylog: {
+        summary: 'Digylog credentials',
+        value: { credentials: { apiKey: 'your-digylog-api-token' } },
+      },
     },
   })
   @ApiCreatedResponse({
@@ -352,7 +377,7 @@ export class ShippingIntegrationsController {
   })
   @ApiNotFoundResponse({
     description:
-      'Unknown shipping company code, or a company not offered yet (`reason: COURIER_NOT_AVAILABLE`; Olivraison and Cathedis until switched on).',
+      'Unknown shipping company code, or a company not offered yet (`reason: COURIER_NOT_AVAILABLE`; Olivraison, Cathedis and Digylog until switched on).',
     type: ApiErrorDto,
   })
   @ApiBadGatewayResponse({

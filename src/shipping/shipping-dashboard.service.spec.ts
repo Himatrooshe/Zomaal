@@ -16,6 +16,8 @@ describe('ShippingDashboardService', () => {
   const olivraisonFindFirst = jest.fn();
   const cathedisGroupBy = jest.fn();
   const cathedisFindFirst = jest.fn();
+  const digylogGroupBy = jest.fn();
+  const digylogFindFirst = jest.fn();
   const service = new ShippingDashboardService({
     senditShipment: {
       groupBy: senditGroupBy,
@@ -45,6 +47,10 @@ describe('ShippingDashboardService', () => {
       groupBy: cathedisGroupBy,
       findFirst: cathedisFindFirst,
     },
+    digylogShipment: {
+      groupBy: digylogGroupBy,
+      findFirst: digylogFindFirst,
+    },
   } as never);
 
   beforeEach(() => {
@@ -68,6 +74,8 @@ describe('ShippingDashboardService', () => {
     olivraisonFindFirst.mockResolvedValue(null);
     cathedisGroupBy.mockResolvedValue([]);
     cathedisFindFirst.mockResolvedValue(null);
+    digylogGroupBy.mockResolvedValue([]);
+    digylogFindFirst.mockResolvedValue(null);
   });
 
   afterEach(() => jest.useRealTimers());
@@ -149,6 +157,12 @@ describe('ShippingDashboardService', () => {
       },
       {
         provider: 'cathedis',
+        cost: '0.0000',
+        shipments: 0,
+        pricedShipments: 0,
+      },
+      {
+        provider: 'digylog',
         cost: '0.0000',
         shipments: 0,
         pricedShipments: 0,
