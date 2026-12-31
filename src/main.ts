@@ -17,6 +17,7 @@ import type { NextFunction, Request, Response } from 'express';
 import hbs = require('hbs');
 import { AppModule } from './app.module';
 import { parseTrustProxy } from './common/trust-proxy.util';
+import { acceptLargeWebhooks } from './common/webhook-body';
 import { GLOBAL_VALIDATION_PIPE_OPTIONS } from './common/validation-pipe.options';
 import { createOpenApiConfig } from './openapi.config';
 
@@ -28,6 +29,7 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     rawBody: true,
   });
+  acceptLargeWebhooks(app);
   // Cloud Run sends SIGTERM before stopping an instance; run the shutdown
   // hooks (e.g. closing Redis) instead of leaving sockets to be cut.
   app.enableShutdownHooks();
