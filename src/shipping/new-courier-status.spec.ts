@@ -67,6 +67,21 @@ describe('normalizeCathedisStatus', () => {
     expect(normalizeCathedisStatus(raw)).toBe(expected);
   });
 
+  it('books a delivery only for the whole word', () => {
+    expect(normalizeCathedisStatus('Livrée')).toBe(S.DELIVERED);
+    expect(normalizeCathedisStatus('Colis livré')).toBe(S.DELIVERED);
+    for (const raw of [
+      'Affecté au livreur',
+      'À livrer',
+      'Non livré',
+      'Pas livré',
+      'Retour livreur',
+    ]) {
+      expect(normalizeCathedisStatus(raw)).not.toBe(S.DELIVERED);
+    }
+    expect(normalizeCathedisStatus('Retour livreur')).toBe(S.RETURN_IN_TRANSIT);
+  });
+
   it('never reads a returned parcel as delivered', () => {
     for (const raw of [
       'Retour livré',

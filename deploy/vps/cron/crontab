@@ -18,7 +18,7 @@
 # PROPOSED: the repository documents no schedule for these three.
 3-59/15 * * * * run-job ecommerce ECOMMERCE_SYNC_SCHEDULER /internal/ecommerce/sync
 8-59/15 * * * * run-job quicklivraison QUICKLIVRAISON_SYNC_SCHEDULER /internal/shipping/quicklivraison/sync
-# ForceLog, OzoneExpress and Ameex, in case a webhook is missed.
+# ForceLog, OzoneExpress and Ameex, in case a webhook is missed; Cathedis has none.
 12-59/15 * * * * run-job couriers COURIER_SYNC_SCHEDULER /internal/shipping/couriers/sync
 # Optional safety net; stock changes already trigger Auto Order.
 40 * * * * run-job packaging-auto-order PACKAGING_AUTO_ORDER_SCHEDULER /internal/packaging/auto-orders/run

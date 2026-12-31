@@ -54,13 +54,14 @@ export function normalizeOlivraisonStatus(value: string | null | undefined): S {
 /**
  * Cathedis names its delivery statuses in French ("En Attente Ramassage",
  * "Livré", "Retour"…) and they vary by account, so match on keywords. Order
- * matters: "Retour livré" is a return, not a delivery.
+ * matters: "Retour livré" is a return, not a delivery. DELIVERED books revenue,
+ * so only the whole word counts: not "livreur", "à livrer" or "non livré".
  */
 const CATHEDIS_RULES: Array<[RegExp, S]> = [
   [/ANNUL|CANCEL/, S.CANCELLED],
   [/REFUS/, S.REFUSED],
   [
-    /RETOURNE|RETOUR.*(LIVRE|RECU|VENDEUR|EXPEDITEUR)|RETURNED/,
+    /RETOURNE|RETOUR.*(LIVREE?(_|$)|RECU|VENDEUR|EXPEDITEUR)|RETURNED/,
     S.RETURNED_TO_SELLER,
   ],
   [/RETOUR.*(ENTREPOT|HUB|AGENCE)/, S.RETURNED_TO_WAREHOUSE],
@@ -74,7 +75,7 @@ const CATHEDIS_RULES: Array<[RegExp, S]> = [
     /EN_COURS_DE_LIVRAISON|DISTRIBU|OUT_FOR_DELIVERY|EN_LIVRAISON/,
     S.OUT_FOR_DELIVERY,
   ],
-  [/LIVRE|DELIVERED/, S.DELIVERED],
+  [/^(?!NON_|NOT_|PAS_)(.*_)?(LIVREE?|DELIVERED)(_|$)/, S.DELIVERED],
   [/EXPEDI|TRANSIT|SHIPPED/, S.IN_TRANSIT],
   [/ATTENTE.*RAMASS|PICKUP/, S.PICKUP_PENDING],
   [/RAMASS|COLLECT/, S.PICKED_UP],

@@ -9,17 +9,20 @@ describe('CourierStatusSyncService', () => {
     ozoneExpressConnection: { findMany: jest.fn() },
     ameexShipment: { findMany: jest.fn() },
     ameexConnection: { findMany: jest.fn() },
+    cathedisConnection: { findMany: jest.fn() },
   };
   const rateLimit = { assert: jest.fn() };
   const forceLog = { refresh: jest.fn(), sync: jest.fn() };
   const ozone = { refresh: jest.fn(), sync: jest.fn() };
   const ameex = { refresh: jest.fn(), sync: jest.fn() };
+  const cathedis = { sync: jest.fn() };
   const service = new CourierStatusSyncService(
     prisma as never,
     rateLimit as never,
     forceLog as never,
     ozone as never,
     ameex as never,
+    cathedis as never,
   );
 
   beforeEach(() => jest.resetAllMocks());
@@ -126,6 +129,13 @@ describe('CourierStatusSyncService', () => {
       { storeId: 'store-3' },
     ]);
     prisma.ameexConnection.findMany.mockResolvedValue([{ storeId: 'store-4' }]);
+    prisma.cathedisConnection.findMany.mockResolvedValue([
+      { storeId: 'store-5' },
+      { storeId: 'store-6' },
+    ]);
+    cathedis.sync
+      .mockRejectedValueOnce(new Error('login refused'))
+      .mockResolvedValueOnce({ imported: 5, failed: 1 });
     ameex.sync.mockResolvedValue({
       refreshed: 4,
       failed: 0,
@@ -139,6 +149,7 @@ describe('CourierStatusSyncService', () => {
     await expect(service.syncAllActiveConnections()).resolves.toEqual({
       forceLog: { stores: 2, refreshed: 3, failedParcels: 1, failedStores: 1 },
       ameex: { stores: 1, refreshed: 4, failedParcels: 1, failedStores: 0 },
+      cathedis: { stores: 2, refreshed: 5, failedParcels: 1, failedStores: 1 },
       ozoneExpress: {
         stores: 1,
         refreshed: 2,

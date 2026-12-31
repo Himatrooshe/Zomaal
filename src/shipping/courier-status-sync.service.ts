@@ -7,10 +7,12 @@ import { userWithActiveAccountWhere } from '../billing/subscription-status.util'
 import { PrismaService } from '../prisma/prisma.service';
 import { RateLimitService } from '../redis/rate-limit.service';
 import { AmeexShipmentService } from './ameex-shipment.service';
+import { CathedisService } from './cathedis.service';
 import { ForceLogShipmentService } from './forcelog-shipment.service';
 import { OzoneExpressShipmentService } from './ozoneexpress-shipment.service';
 
-type Courier = 'FORCELOG' | 'OZONEEXPRESS' | 'AMEEX';
+type CallbackCourier = 'FORCELOG' | 'OZONEEXPRESS' | 'AMEEX';
+type Courier = CallbackCourier | 'CATHEDIS';
 
 const MAX_STORES = 200;
 const PARCELS_PER_STORE = 100;
@@ -24,7 +26,8 @@ const MAX_CODE_LENGTH = 100;
  * schedule. A callback is only a hint that something changed: OzoneExpress and
  * Ameex do not sign them, and ForceLog signs with a secret each merchant would have to
  * share. The status is therefore always read back from the courier with the
- * store's own credentials, and nothing in the callback is stored.
+ * store's own credentials, and nothing in the callback is stored. Cathedis has
+ * no callbacks, so its parcels depend on the schedule alone.
  */
 @Injectable()
 export class CourierStatusSyncService {
@@ -36,6 +39,7 @@ export class CourierStatusSyncService {
     private readonly forceLog: ForceLogShipmentService,
     private readonly ozone: OzoneExpressShipmentService,
     private readonly ameex: AmeexShipmentService,
+    private readonly cathedis: CathedisService,
   ) {}
 
   async handleForceLogWebhook(payload: unknown) {
@@ -75,28 +79,36 @@ export class CourierStatusSyncService {
   }
 
   async syncAllActiveConnections() {
-    const where = { user: userWithActiveAccountWhere(new Date()) };
+    const user = userWithActiveAccountWhere(new Date());
     const query = {
-      where,
+      where: { user },
       select: { storeId: true },
       orderBy: { lastSyncedAt: { sort: 'asc', nulls: 'first' } },
       take: MAX_STORES,
     } as const;
-    const [forceLog, ozone, ameex] = await Promise.all([
+    const [forceLog, ozone, ameex, cathedis] = await Promise.all([
       this.prisma.forceLogConnection.findMany(query),
       this.prisma.ozoneExpressConnection.findMany(query),
       this.prisma.ameexConnection.findMany(query),
+      // Store-owned, unlike the connections above.
+      this.prisma.cathedisConnection.findMany({
+        ...query,
+        where: { store: { user } },
+      }),
     ]);
     // The couriers are independent, so a slow one does not delay the others.
-    const [forceLogResult, ozoneResult, ameexResult] = await Promise.all([
-      this.syncStores('FORCELOG', forceLog),
-      this.syncStores('OZONEEXPRESS', ozone),
-      this.syncStores('AMEEX', ameex),
-    ]);
+    const [forceLogResult, ozoneResult, ameexResult, cathedisResult] =
+      await Promise.all([
+        this.syncStores('FORCELOG', forceLog),
+        this.syncStores('OZONEEXPRESS', ozone),
+        this.syncStores('AMEEX', ameex),
+        this.syncStores('CATHEDIS', cathedis),
+      ]);
     return {
       forceLog: forceLogResult,
       ozoneExpress: ozoneResult,
       ameex: ameexResult,
+      cathedis: cathedisResult,
     };
   }
 
@@ -112,15 +124,9 @@ export class CourierStatusSyncService {
     };
     for (const { storeId } of connections) {
       try {
-        const result =
-          courier === 'AMEEX'
-            ? await this.ameex.sync(storeId, AMEEX_SYNC)
-            : await this.service(courier).sync(storeId, {
-                limit: PARCELS_PER_STORE,
-              });
+        const result = await this.syncStore(courier, storeId);
         totals.refreshed += result.refreshed;
-        totals.failedParcels +=
-          result.failed + ('importFailed' in result ? result.importFailed : 0);
+        totals.failedParcels += result.failed;
       } catch (error) {
         totals.failedStores += 1;
         this.logger.warn(
@@ -131,8 +137,23 @@ export class CourierStatusSyncService {
     return totals;
   }
 
+  private async syncStore(courier: Courier, storeId: string) {
+    if (courier === 'CATHEDIS') {
+      const { imported, failed } = await this.cathedis.sync(storeId);
+      return { refreshed: imported, failed };
+    }
+    if (courier === 'AMEEX') {
+      const result = await this.ameex.sync(storeId, AMEEX_SYNC);
+      return {
+        refreshed: result.refreshed,
+        failed: result.failed + result.importFailed,
+      };
+    }
+    return this.service(courier).sync(storeId, { limit: PARCELS_PER_STORE });
+  }
+
   private async refreshAll(
-    courier: Courier,
+    courier: CallbackCourier,
     code: string,
     shipments: Array<{ storeId: string; providerCode: string }>,
   ) {
@@ -163,7 +184,7 @@ export class CourierStatusSyncService {
     }
   }
 
-  private service(courier: Courier) {
+  private service(courier: CallbackCourier) {
     return {
       FORCELOG: this.forceLog,
       OZONEEXPRESS: this.ozone,
