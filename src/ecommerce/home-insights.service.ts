@@ -19,7 +19,7 @@ import {
   validateRange,
 } from './ecommerce.service';
 import {
-  COURIER_PARCEL_CTE,
+  courierParcelCte,
   type CourierBillingSummary,
 } from './courier-billing.util';
 import {
@@ -449,7 +449,7 @@ export class HomeInsightsService {
         parcels: number;
       }[]
     >(Prisma.sql`
-      ${COURIER_PARCEL_CTE},
+      ${courierParcelCte({ storeId: store.id })},
       per_order AS (
         SELECT
           e."orderId",

@@ -12,6 +12,7 @@ import {
 } from '@prisma/client';
 import {
   courierBillingSql,
+  courierParcelCte,
   type CourierBillingRow,
 } from '../src/ecommerce/courier-billing.util';
 import { Pool } from 'pg';
@@ -20,7 +21,11 @@ import { GLOBAL_VALIDATION_PIPE_OPTIONS } from '../src/common/validation-pipe.op
 import { StoreAccessService } from '../src/access/store-access.service';
 import { ShippingProvider } from '../src/ecommerce/dto/ecommerce-dispatch.dto';
 import { EcommerceOrderFinancialService } from '../src/ecommerce/ecommerce-order-financial.service';
-import { EcommerceService } from '../src/ecommerce/ecommerce.service';
+import {
+  EcommerceService,
+  shipmentStatusCte,
+  soldOrders,
+} from '../src/ecommerce/ecommerce.service';
 import { OrderStockService } from '../src/ecommerce/order-stock.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { CathedisService } from '../src/shipping/cathedis.service';
@@ -899,6 +904,50 @@ postgres(
           });
         },
       );
+
+      it('reads only the parcels and sales of one store', async () => {
+        const viaDispatch = await parcel('SENDIT', 'DELIVERED');
+        const viaAmeex = await parcel('AMEEX', 'DELIVERED');
+        for (const { id } of [viaDispatch, viaAmeex])
+          await db.ecommerceOrderFinancialEvent.create({
+            data: {
+              orderId: id,
+              type: 'REVENUE_RECOGNIZED',
+              idempotencyKey: randomUUID(),
+              currency: 'MAD',
+              revenue: 200,
+              productCost: 0,
+              shippingCost: 0,
+              damageCost: 0,
+              netProfitImpact: 200,
+              reason: 'Test',
+            },
+          });
+        const ids = async (sql: Prisma.Sql) =>
+          (await db.$queryRaw<{ id: string }[]>(sql)).map((row) => row.id);
+        const sources = [
+          (store: string) =>
+            Prisma.sql`${courierParcelCte({ storeId: store })} SELECT "orderId" AS id FROM courier_parcel`,
+          (store: string) =>
+            Prisma.sql`${shipmentStatusCte(store)} SELECT "orderId" AS id FROM shipment_status`,
+          (store: string) => Prisma.sql`SELECT id FROM ${soldOrders(store)}`,
+        ];
+        for (const source of sources) {
+          const own = await ids(source(stores[0]));
+          expect(own).toEqual(
+            expect.arrayContaining([viaDispatch.id, viaAmeex.id]),
+          );
+          const other = await ids(source(stores[1]));
+          expect(other.filter((id) => own.includes(id))).toEqual([]);
+        }
+        expect(
+          (
+            await ids(
+              Prisma.sql`${courierParcelCte({ orderIds: [viaAmeex.id] })} SELECT "orderId" AS id FROM courier_parcel`,
+            )
+          ).sort(),
+        ).toEqual([viaAmeex.id]);
+      });
 
       it('books a delivered parcel whose accounting was interrupted, once', async () => {
         const order = await parcel('FORCELOG', 'DELIVERED');

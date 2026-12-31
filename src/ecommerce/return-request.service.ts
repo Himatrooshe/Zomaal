@@ -24,7 +24,7 @@ import {
 import { dateInZone } from '../common/calendar-date.util';
 import { ProductCondition } from './constants/product-condition';
 import { OrderEventType } from './constants/order-event-type';
-import { COURIER_PARCEL_CTE } from './courier-billing.util';
+import { courierParcelCte } from './courier-billing.util';
 import { addUtcDays, validateRange } from './ecommerce.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StoreAccessService } from '../access/store-access.service';
@@ -1000,11 +1000,10 @@ export class ReturnRequestService {
         trackingNumber: string | null;
       }[]
     >(Prisma.sql`
-      ${COURIER_PARCEL_CTE}
+      ${courierParcelCte({ orderIds })}
       SELECT "orderId", courier, "normalizedStatus"::text AS status, "statusAt", "trackingNumber"
       FROM courier_parcel
-      WHERE "orderId" IN (${Prisma.join(orderIds)})
-        AND "normalizedStatus" IS NOT NULL
+      WHERE "normalizedStatus" IS NOT NULL
     `);
     return new Map(
       rows.map((row) => [
@@ -1286,7 +1285,7 @@ function returnSourceSql(
         ? Prisma.sql`AND o."id" IN (${Prisma.join(orderIds)})`
         : Prisma.sql`AND FALSE`;
   return Prisma.sql`
-    ${COURIER_PARCEL_CTE},
+    ${courierParcelCte({ storeId })},
     all_returns AS (
       SELECT
         rr."id" AS "returnRequestId",

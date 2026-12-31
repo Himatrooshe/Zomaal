@@ -38,7 +38,9 @@ describe('AppController', () => {
   ])('answers 503 without details when %s', async (_name, breakIt) => {
     breakIt();
     const started = Date.now();
-    const error: unknown = await controller.getReadiness().catch((e) => e);
+    const error: unknown = await controller
+      .getReadiness()
+      .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ServiceUnavailableException);
     expect((error as ServiceUnavailableException).getResponse()).toEqual({
       status: 'unavailable',

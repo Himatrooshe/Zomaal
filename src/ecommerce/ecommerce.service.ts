@@ -108,12 +108,16 @@ const DELIVERED_ORDER_FILTER = Prisma.sql`
 // What counts as a sale for revenue: delivered orders in full, plus the part
 // of a partially delivered order the customer kept (PARTIAL_SALE ledger
 // events from Returns "Mark as Sold") — only its revenue, no shipping or tax.
-const SOLD_ORDERS = Prisma.sql`(
+// The store filter is inside: otherwise every order of every store is checked.
+export const soldOrders = (storeId: string) => Prisma.sql`(
   SELECT orders."id", orders."connectionId", orders."currency", orders."processedAt",
     orders."grossSales", orders."discounts", orders."refunds", orders."netSales",
     orders."shipping", orders."tax", orders."totalCollected"
   FROM "EcommerceOrder" orders
-  WHERE ${DELIVERED_ORDER_FILTER}
+  WHERE orders."connectionId" IN (
+      SELECT "id" FROM "EcommerceConnection" WHERE "storeId" = ${storeId}
+    )
+    AND ${DELIVERED_ORDER_FILTER}
   UNION ALL
   SELECT orders."id", orders."connectionId", orders."currency", orders."processedAt",
     kept."revenue", 0, 0, kept."revenue", 0, 0, kept."revenue"
@@ -124,7 +128,10 @@ const SOLD_ORDERS = Prisma.sql`(
     WHERE "type" = 'PARTIAL_SALE'
     GROUP BY "orderId"
   ) kept ON kept."orderId" = orders."id"
-  WHERE NOT (${DELIVERED_ORDER_FILTER})
+  WHERE orders."connectionId" IN (
+      SELECT "id" FROM "EcommerceConnection" WHERE "storeId" = ${storeId}
+    )
+    AND NOT (${DELIVERED_ORDER_FILTER})
 ) orders`;
 const MAX_TIMESERIES_DAYS = 366;
 
@@ -167,14 +174,15 @@ const LOST_SHIPMENT_STATUSES = Prisma.sql`(
 
 // One dispatch has at most one linked shipment across these courier
 // integrations. Ameex is linked through verified, store-owned timeline events.
-const SHIPMENT_STATUS_CTE = Prisma.sql`
+// The store filter is inside: otherwise the parcels of all stores are read.
+export const shipmentStatusCte = (storeId: string) => Prisma.sql`
   WITH ameex_status AS (
     SELECT DISTINCT ON (events."orderId") events."orderId", am."normalizedStatus"
     FROM "EcommerceOrderEvent" events
     INNER JOIN "AmeexShipment" am ON am."id"=events."metadata"->>'shipmentId'
     INNER JOIN "EcommerceOrder" o ON o."id"=events."orderId"
     INNER JOIN "EcommerceConnection" c ON c."id"=o."connectionId" AND c."storeId"=am."storeId"
-    WHERE events."metadata"->>'carrier'='AMEEX'
+    WHERE c."storeId"=${storeId} AND events."metadata"->>'carrier'='AMEEX'
       AND NOT EXISTS (SELECT 1 FROM "EcommerceOrderDispatch" d WHERE d."orderId"=o."id")
     ORDER BY events."orderId",am."providerUpdatedAt" DESC NULLS LAST,am."updatedAt" DESC
   ), shipment_status AS (
@@ -190,6 +198,9 @@ const SHIPMENT_STATUS_CTE = Prisma.sql`
         digylog."normalizedStatus"
       ) AS "normalizedStatus"
     FROM "EcommerceOrderDispatch" dispatch
+    INNER JOIN "EcommerceOrder" dispatched ON dispatched."id" = dispatch."orderId"
+    INNER JOIN "EcommerceConnection" shop
+      ON shop."id" = dispatched."connectionId" AND shop."storeId" = ${storeId}
     LEFT JOIN "SenditShipment" sendit ON sendit."dispatchId" = dispatch."id"
     LEFT JOIN "QuickLivraisonShipment" quick ON quick."dispatchId" = dispatch."id"
     LEFT JOIN "ForceLogShipment" forcelog ON forcelog."dispatchId" = dispatch."id"
@@ -1749,7 +1760,7 @@ export class EcommerceService {
         COALESCE(SUM(orders."shipping"), 0) AS "shipping",
         COALESCE(SUM(orders."tax"), 0) AS "tax",
         COALESCE(SUM(orders."totalCollected"), 0) AS "totalCollected"
-      FROM ${SOLD_ORDERS}
+      FROM ${soldOrders(store.id)}
       INNER JOIN "EcommerceConnection" connection
         ON connection."id" = orders."connectionId"
       WHERE connection."storeId" = ${store.id}
@@ -1791,7 +1802,7 @@ export class EcommerceService {
         COALESCE(SUM(orders."shipping"), 0) AS "shipping",
         COALESCE(SUM(orders."tax"), 0) AS "tax",
         COALESCE(SUM(orders."totalCollected"), 0) AS "totalCollected"
-      FROM ${SOLD_ORDERS}
+      FROM ${soldOrders(store.id)}
       INNER JOIN "EcommerceConnection" connection
         ON connection."id" = orders."connectionId"
       WHERE connection."storeId" = ${store.id}
@@ -1983,7 +1994,7 @@ export class EcommerceService {
   ): Promise<OrderStatusBuckets> {
     const dateFilter = buildDateFilter(range);
     const rows = await this.prisma.$queryRaw<OrderStatusBucketRow[]>(Prisma.sql`
-      ${SHIPMENT_STATUS_CTE}
+      ${shipmentStatusCte(store.id)}
       SELECT
         orders."currency",
         COUNT(*) FILTER (
@@ -2084,7 +2095,7 @@ export class EcommerceService {
   ): Promise<ReturnsBuckets> {
     const dateFilter = buildDateFilter(range);
     const rows = await this.prisma.$queryRaw<ReturnsBucketRow[]>(Prisma.sql`
-      ${SHIPMENT_STATUS_CTE}
+      ${shipmentStatusCte(store.id)}
       SELECT lines."currency",
         COALESCE(SUM(CASE WHEN lines."conditionAllocations" IS NOT NULL THEN COALESCE(alloc."receivedItems",0) ELSE CASE WHEN lines."condition" IN ('GOOD','RETURNED') THEN lines."quantity" ELSE 0 END END),0)::int AS "receivedItems",
         COALESCE(SUM(CASE WHEN lines."conditionAllocations" IS NOT NULL THEN COALESCE(alloc."receivedValue",0) ELSE CASE WHEN lines."condition" IN ('GOOD','RETURNED') THEN lines."totalPrice" ELSE 0 END END),0) AS "receivedValue",

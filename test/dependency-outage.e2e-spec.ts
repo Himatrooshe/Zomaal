@@ -165,6 +165,9 @@ describe('when Redis or PostgreSQL stops answering', () => {
       cleanup.push(() => prisma.$disconnect());
       const ask = () => prisma.$queryRaw`SELECT 1 AS ok`;
       await expect(ask()).resolves.toEqual([{ ok: 1 }]);
+      await expect(prisma.$queryRaw`SHOW jit`).resolves.toEqual([
+        { jit: 'off' },
+      ]);
       // The server itself stops a statement that runs too long.
       await expect(prisma.$queryRaw`SELECT pg_sleep(3)`).rejects.toThrow(
         /statement timeout/,

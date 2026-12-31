@@ -25,6 +25,9 @@ export class PrismaService
       statement_timeout: statementTimeoutMs,
       query_timeout: statementTimeoutMs + 5_000,
       keepAlive: true,
+      // Compiling the dashboard queries took longer than it saved. Only for
+      // the connections of the app, not for the database server.
+      options: '-c jit=off',
     });
     // An idle connection that breaks is replaced by the pool. Without a
     // listener of ours, one breaking during shutdown would crash the process.

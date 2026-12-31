@@ -6,9 +6,17 @@ import { Prisma } from '@prisma/client';
  * `trackingNumber` is the courier's own parcel code (also its return reference).
  * Mirrors the order-status CTE: dispatch shipments (Sendit, QuickLivraison,
  * ForceLog, OzoneExpress, Olivraison, Cathedis, Digylog), plus Ameex parcels linked through timeline events
- * for orders with no dispatch.
+ * for orders with no dispatch. The store filter is inside on purpose: without
+ * it every request read the parcels of all stores.
  */
-export const COURIER_PARCEL_CTE = Prisma.sql`
+export function courierParcelCte(
+  scope: { storeId: string } | { orderIds: string[] },
+): Prisma.Sql {
+  const only = (order: Prisma.Sql, shop: Prisma.Sql) =>
+    'storeId' in scope
+      ? Prisma.sql`${shop}."storeId" = ${scope.storeId}`
+      : Prisma.sql`${order}."id" IN (${Prisma.join(scope.orderIds)})`;
+  return Prisma.sql`
   WITH ameex_parcel AS (
     SELECT DISTINCT ON (events."orderId")
       events."orderId", am."normalizedStatus", am."codAmount", am."fee", am."currency",
@@ -18,7 +26,7 @@ export const COURIER_PARCEL_CTE = Prisma.sql`
     INNER JOIN "AmeexShipment" am ON am."id"=events."metadata"->>'shipmentId'
     INNER JOIN "EcommerceOrder" o ON o."id"=events."orderId"
     INNER JOIN "EcommerceConnection" c ON c."id"=o."connectionId" AND c."storeId"=am."storeId"
-    WHERE events."metadata"->>'carrier'='AMEEX'
+    WHERE ${only(Prisma.sql`o`, Prisma.sql`c`)} AND events."metadata"->>'carrier'='AMEEX'
       AND NOT EXISTS (SELECT 1 FROM "EcommerceOrderDispatch" d WHERE d."orderId"=o."id")
     ORDER BY events."orderId",am."providerUpdatedAt" DESC NULLS LAST,am."updatedAt" DESC
   ), courier_parcel AS (
@@ -44,6 +52,9 @@ export const COURIER_PARCEL_CTE = Prisma.sql`
         dispatch."providerTracking", dispatch."merchantTracking"
       ) AS "trackingNumber"
     FROM "EcommerceOrderDispatch" dispatch
+    INNER JOIN "EcommerceOrder" dispatched ON dispatched."id" = dispatch."orderId"
+    INNER JOIN "EcommerceConnection" shop
+      ON shop."id" = dispatched."connectionId" AND ${only(Prisma.sql`dispatched`, Prisma.sql`shop`)}
     LEFT JOIN "SenditShipment" sendit ON sendit."dispatchId" = dispatch."id"
     LEFT JOIN "QuickLivraisonShipment" quick ON quick."dispatchId" = dispatch."id"
     LEFT JOIN "ForceLogShipment" forcelog ON forcelog."dispatchId" = dispatch."id"
@@ -55,6 +66,7 @@ export const COURIER_PARCEL_CTE = Prisma.sql`
     SELECT "orderId",'AMEEX',"normalizedStatus","codAmount","fee","currency","statusAt","trackingNumber" FROM ameex_parcel
   )
 `;
+}
 
 /**
  * Parcels the courier sent back: it charges its fee (return / refusal fee)
@@ -80,7 +92,7 @@ export function courierBillingSql(
   dateFilter: Prisma.Sql,
 ): Prisma.Sql {
   return Prisma.sql`
-    ${COURIER_PARCEL_CTE}
+    ${courierParcelCte({ storeId })}
     SELECT
       cp."courier" AS "courier",
       COALESCE(cp."currency", orders."currency") AS "currency",
