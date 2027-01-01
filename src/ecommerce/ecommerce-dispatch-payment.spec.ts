@@ -38,6 +38,9 @@ function setup(platform: EcommercePlatform, statuses: string[]) {
     .fn()
     .mockResolvedValue({ tracking_number: 'PARCEL_2' });
   const resolveOzoneExpressCityId = jest.fn().mockResolvedValue('7');
+  const convertAmount = jest.fn((amount: string) =>
+    Promise.resolve(new Prisma.Decimal(amount)),
+  );
   const create = jest.fn().mockResolvedValue({});
   const prisma = {
     ecommerceOrder: {
@@ -70,10 +73,7 @@ function setup(platform: EcommercePlatform, statuses: string[]) {
     adapter,
     adapter,
     adapter,
-    {
-      convertAmount: (amount: string) =>
-        Promise.resolve(new Prisma.Decimal(amount)),
-    } as never,
+    { convertAmount } as never,
     {
       createQuickLivraisonDelivery,
       addOzoneExpressParcel,
@@ -103,6 +103,7 @@ function setup(platform: EcommercePlatform, statuses: string[]) {
   return {
     service,
     dispatch,
+    convertAmount,
     create,
     createQuickLivraisonDelivery,
     addOzoneExpressParcel,
@@ -165,6 +166,38 @@ describe('dispatch of orders with an online payment', () => {
       'store-id',
       expect.objectContaining({ amount: 0 }),
     );
+  });
+});
+
+describe('preview of what dispatch will do', () => {
+  it.each([
+    ['PENDING', '100.00', null],
+    ['PAID', '0.00', null],
+    ['PARTIALLY_PAID', null, expect.stringMatching(/partly paid/)],
+    ['REFUNDED', null, expect.stringMatching(/then refunded/)],
+  ])('shows a %s order', async (status, collectAmount, reason: unknown) => {
+    const test = setup(EcommercePlatform.YOUCAN, [status]);
+
+    await expect(
+      test.service.getFulfillmentPreview('user-id', ORDER_ID),
+    ).resolves.toMatchObject({
+      collectAmount,
+      collectCurrency: 'MAD',
+      dispatchBlockedReason: reason,
+    });
+  });
+
+  it('still opens when no exchange rate is available', async () => {
+    const test = setup(EcommercePlatform.YOUCAN, ['PENDING']);
+    test.convertAmount.mockRejectedValue(new Error('no rate'));
+
+    await expect(
+      test.service.getFulfillmentPreview('user-id', ORDER_ID),
+    ).resolves.toMatchObject({
+      codAmount: '100.00',
+      collectAmount: null,
+      dispatchBlockedReason: null,
+    });
   });
 });
 

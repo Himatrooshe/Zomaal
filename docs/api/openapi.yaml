@@ -6412,6 +6412,114 @@ paths:
       summary: Receive an Olivraison package status webhook
       tags:
         - Provider Webhooks
+  /shipping/cathedis/cities:
+    get:
+      description: Cities returned unchanged by Cathedis. When dispatching, send a city `name` as `destinationCity` and one of its sector names as `destinationSector`. No connected Cathedis account is required.
+      operationId: listCathedisCities
+      parameters: []
+      responses:
+        '200':
+          description: Cathedis city catalog.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+                  example:
+                    id: 1
+                    name: Example city
+                    displayName: Example city
+                    sectors:
+                      - id: 2
+                        name: Autre
+        '401':
+          description: Missing, invalid, expired, or non-access Zomaal bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: The orders.view permission is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '502':
+          description: The courier returned a malformed or failed response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '503':
+          description: The courier is currently unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: List Cathedis cities and sectors
+      tags:
+        - Shipping Integrations
+  /shipping/olivraison/cities:
+    get:
+      description: Cities returned unchanged by Olivraison; it may use an array or an object envelope. When dispatching, send the city name as `destinationCity`. Requires a connected Olivraison account.
+      operationId: listOlivraisonCities
+      parameters: []
+      responses:
+        '200':
+          description: Olivraison city catalog.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    items: {}
+                  - type: object
+                    additionalProperties: true
+        '400':
+          description: Olivraison refused the saved credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '401':
+          description: Missing, invalid, expired, or non-access Zomaal bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '403':
+          description: The orders.view permission is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '409':
+          description: No Olivraison account is connected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '502':
+          description: The courier returned a malformed or failed response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+        '503':
+          description: The courier is currently unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorDto'
+      security:
+        - bearer: []
+      summary: List Olivraison cities
+      tags:
+        - Shipping Integrations
   /shipping/integrations:
     get:
       description: Frontend bootstrap endpoint. Returns one flat list of shipping companies (there is no country step; companies not offered yet are left out unless the store is already connected to them), the active store’s connection state, instructions, and the exact fields needed to build each credentials form. No credential values are ever returned. The frontend can navigate and search the returned catalog locally without additional API calls.
@@ -29089,6 +29197,18 @@ components:
           type: object
           description: Fulfillment status from platform
           nullable: true
+        collectAmount:
+          type: string
+          description: Cash the courier will collect if the order is dispatched now, in collectCurrency. "0.00" for an order paid online. Null when dispatchBlockedReason is set, or when no exchange rate is available.
+          nullable: true
+        collectCurrency:
+          type: string
+          description: Currency couriers collect in
+          example: MAD
+        dispatchBlockedReason:
+          type: string
+          description: Why dispatch would refuse this order for every courier, for example a refunded payment or a missing address. Null when nothing blocks it. Checks that depend on the chosen courier, such as the city, or on Zomaal holds, such as the blacklist, run only when dispatching.
+          nullable: true
       required:
         - platform
         - externalOrderId
@@ -29098,6 +29218,9 @@ components:
         - lineItems
         - status
         - financialStatus
+        - collectAmount
+        - collectCurrency
+        - dispatchBlockedReason
     EcommerceDispatchDto:
       type: object
       properties:
@@ -29114,7 +29237,7 @@ components:
           description: Courier to dispatch to
         options:
           type: object
-          description: Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog, OzoneExpress, Olivraison, Cathedis and Digylog accept destinationCity when the source order city is not the courier city name. Cathedis also accepts destinationSector (default Autre) and rangeWeight (Entre 1.2 Kg et 5 Kg, Entre 6Kg et 10Kg or Entre 11Kg et 29Kg). Digylog uses the default network and store of the account unless digylogNetwork or digylogStore (ID or name) is given; if it has several and no default, the 400 answer lists them in choices. allowOpen, allowTry and fragile are optional booleans.
+          description: 'Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog, Olivraison, Cathedis and Digylog accept destinationCity when the source order city is not the courier city name. OzoneExpress needs a city ID: send the ID from GET /shipping/ozoneexpress/cities as destinationCity. Without it, the order city is used only if it is exactly one name in that list (ignoring case and accents); otherwise the answer is 400, or 503 if the list cannot be loaded. Cathedis also accepts destinationSector (default Autre) and rangeWeight (Entre 1.2 Kg et 5 Kg, Entre 6Kg et 10Kg or Entre 11Kg et 29Kg). Digylog uses the default network and store of the account unless digylogNetwork or digylogStore (ID or name) is given; if it has several and no default, the 400 answer lists them in choices. allowOpen, allowTry and fragile are optional booleans.'
           example:
             pickupDistrictId: 1
             destinationDistrictId: 58

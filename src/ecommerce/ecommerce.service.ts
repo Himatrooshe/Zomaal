@@ -321,6 +321,15 @@ interface HomeOrderMetricsRow {
   dispatchFailed: number | bigint;
 }
 
+/** Couriers collect cash in dirhams, whatever the order currency is. */
+const COURIER_CURRENCY = 'MAD';
+
+/** The preview before the dispatch outcome is added. */
+type FulfillmentPreviewSource = Omit<
+  EcommerceFulfillmentPreviewDto,
+  'collectAmount' | 'collectCurrency' | 'dispatchBlockedReason'
+>;
+
 @Injectable()
 export class EcommerceService {
   private readonly logger = new Logger(EcommerceService.name);
@@ -954,7 +963,7 @@ export class EcommerceService {
       throw new NotFoundException('Order not found');
     }
 
-    const preview = await ((): Promise<EcommerceFulfillmentPreviewDto> => {
+    const preview = await ((): Promise<FulfillmentPreviewSource> => {
       switch (order.connection.platform) {
         case EcommercePlatform.SHOPIFY:
           return this.shopifyFulfillmentAdapter.fetchFulfillmentPreview(
@@ -1027,7 +1036,29 @@ export class EcommerceService {
       productCode: item.sku ? (codeBySku.get(item.sku) ?? null) : null,
     }));
 
-    return preview;
+    const blockedReason = dispatchBlockedReason(preview);
+    return {
+      ...preview,
+      // A missing exchange rate must not hide the order; dispatch reports it.
+      collectAmount: blockedReason
+        ? null
+        : await this.amountToCollect(preview).catch(() => null),
+      collectCurrency: COURIER_CURRENCY,
+      dispatchBlockedReason: blockedReason,
+    };
+  }
+
+  /** Cash the courier collects, in the couriers' currency. */
+  private async amountToCollect(order: {
+    codAmount: string;
+    currency: string;
+  }): Promise<string> {
+    const amount = await this.currencyService.convertAmount(
+      order.codAmount,
+      order.currency,
+      COURIER_CURRENCY,
+    );
+    return amount.toFixed(2);
   }
 
   async dispatchOrder(
@@ -1147,15 +1178,7 @@ export class EcommerceService {
     }
 
     try {
-      const codAmount = Number(
-        (
-          await this.currencyService.convertAmount(
-            preview.codAmount,
-            preview.currency,
-            'MAD',
-          )
-        ).toFixed(2),
-      );
+      const codAmount = Number(await this.amountToCollect(preview));
       const providerResponse = await this.createProviderShipment(
         store.id,
         payload.provider,
@@ -2573,43 +2596,45 @@ function assertDispatchable(
   provider: EcommerceDispatchDto['provider'],
   options: Record<string, unknown>,
 ): void {
-  const missing = [
-    ['recipient name', preview.recipientName],
-    ['recipient phone', preview.recipientPhone],
-    ['shipping address', preview.address],
-  ].filter(([, value]) => typeof value !== 'string' || !value.trim());
-  if (
+  const needsCity =
     (provider === ShippingProvider.FORCELOG ||
       provider === ShippingProvider.OZONEEXPRESS ||
       provider === ShippingProvider.OLIVRAISON ||
       provider === ShippingProvider.CATHEDIS ||
       provider === ShippingProvider.DIGYLOG) &&
-    !preview.city &&
-    !options?.destinationCity
-  ) {
+    !options?.destinationCity;
+  const reason = dispatchBlockedReason(preview, needsCity);
+  if (reason) throw new BadRequestException(reason);
+}
+
+/** Why no courier can take this order as it is, or null when one can. */
+function dispatchBlockedReason(
+  preview: FulfillmentPreviewSource,
+  needsCity = false,
+): string | null {
+  const missing = [
+    ['recipient name', preview.recipientName],
+    ['recipient phone', preview.recipientPhone],
+    ['shipping address', preview.address],
+  ].filter(([, value]) => typeof value !== 'string' || !value.trim());
+  if (needsCity && !preview.city) {
     missing.push(['destination city', preview.city]);
   }
   if (missing.length > 0) {
-    throw new BadRequestException(
-      `Source order is missing ${missing.map(([label]) => label).join(', ')}`,
-    );
+    return `Source order is missing ${missing.map(([label]) => label).join(', ')}`;
   }
   if (preview.status === 'CANCELLED') {
-    throw new BadRequestException('Cancelled orders cannot be dispatched');
+    return 'Cancelled orders cannot be dispatched';
   }
   if (preview.financialStatus === EcommercePaymentStatus.AUTHORIZED) {
-    throw new BadRequestException(
-      'The online payment for this order is on hold. Capture or cancel the payment in your shop, then dispatch again',
-    );
+    return 'The online payment for this order is on hold. Capture or cancel the payment in your shop, then dispatch again';
   }
   // The customer already paid, so cash on delivery would charge them twice.
   if (
     preview.financialStatus === EcommercePaymentStatus.REFUNDED ||
     preview.financialStatus === EcommercePaymentStatus.PARTIALLY_REFUNDED
   ) {
-    throw new BadRequestException(
-      'This order was paid online and then refunded, so it cannot be dispatched. Create a new order if the customer still wants the products',
-    );
+    return 'This order was paid online and then refunded, so it cannot be dispatched. Create a new order if the customer still wants the products';
   }
   // A contradiction: never send an unpaid order with nothing to collect.
   if (
@@ -2617,22 +2642,19 @@ function assertDispatchable(
     preview.financialStatus !== EcommercePaymentStatus.PAID &&
     Number(preview.codAmount) <= 0
   ) {
-    throw new BadRequestException(
-      'Shopify reports nothing left to pay, but the order is not marked as paid. Check the payment in Shopify, then dispatch again',
-    );
+    return 'Shopify reports nothing left to pay, but the order is not marked as paid. Check the payment in Shopify, then dispatch again';
   }
   // Only Shopify reports how much is still unpaid.
   if (
     preview.financialStatus === EcommercePaymentStatus.PARTIALLY_PAID &&
     preview.platform !== EcommercePlatform.SHOPIFY
   ) {
-    throw new BadRequestException(
-      'This order is partly paid and the shop does not report the remaining amount, so it cannot be dispatched with cash on delivery',
-    );
+    return 'This order is partly paid and the shop does not report the remaining amount, so it cannot be dispatched with cash on delivery';
   }
   if (preview.lineItems.length === 0) {
-    throw new BadRequestException('Order has no unfulfilled items to dispatch');
+    return 'Order has no unfulfilled items to dispatch';
   }
+  return null;
 }
 
 function integerOption(options: Record<string, unknown>, key: string): number {

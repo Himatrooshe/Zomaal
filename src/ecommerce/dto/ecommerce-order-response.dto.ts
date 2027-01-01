@@ -170,6 +170,25 @@ export class EcommerceFulfillmentPreviewDto {
     nullable: true,
   })
   fulfillmentStatus: string | null;
+
+  @ApiProperty({
+    description:
+      'Cash the courier will collect if the order is dispatched now, in collectCurrency. "0.00" for an order paid online. Null when dispatchBlockedReason is set, or when no exchange rate is available.',
+    type: String,
+    nullable: true,
+  })
+  collectAmount: string | null;
+
+  @ApiProperty({ description: 'Currency couriers collect in', example: 'MAD' })
+  collectCurrency: string;
+
+  @ApiProperty({
+    description:
+      'Why dispatch would refuse this order for every courier, for example a refunded payment or a missing address. Null when nothing blocks it. Checks that depend on the chosen courier, such as the city, or on Zomaal holds, such as the blacklist, run only when dispatching.',
+    type: String,
+    nullable: true,
+  })
+  dispatchBlockedReason: string | null;
 }
 
 export class EcommerceOrderDto {
