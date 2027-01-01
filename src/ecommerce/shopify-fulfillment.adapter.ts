@@ -36,6 +36,12 @@ const SHOPIFY_FULFILLMENT_ORDER_QUERY = `#graphql
           currencyCode
         }
       }
+      totalOutstandingSet {
+        shopMoney {
+          amount
+          currencyCode
+        }
+      }
       lineItems(first: 50) {
         nodes {
           title
@@ -94,6 +100,12 @@ interface RawShopifyFulfillmentOrder {
     country: string | null;
   } | null;
   currentSubtotalPriceSet: {
+    shopMoney: {
+      amount: string;
+      currencyCode: string;
+    };
+  };
+  totalOutstandingSet: {
     shopMoney: {
       amount: string;
       currencyCode: string;
@@ -177,6 +189,13 @@ export class ShopifyFulfillmentAdapter implements EcommerceFulfillmentAdapter {
         .join(', ');
     }
 
+    const financialStatus = this.mapPaymentStatus(order.displayFinancialStatus);
+    // A part was paid online, so only the rest is left to collect.
+    const amountToCollect =
+      financialStatus === EcommercePaymentStatus.PARTIALLY_PAID
+        ? order.totalOutstandingSet.shopMoney
+        : order.currentSubtotalPriceSet.shopMoney;
+
     return {
       platform: EcommercePlatform.SHOPIFY,
       externalOrderId: order.id,
@@ -186,8 +205,8 @@ export class ShopifyFulfillmentAdapter implements EcommerceFulfillmentAdapter {
       address: fullAddress,
       city: address?.city || null,
       country: address?.country || null,
-      currency: order.currentSubtotalPriceSet.shopMoney.currencyCode,
-      codAmount: order.currentSubtotalPriceSet.shopMoney.amount,
+      currency: amountToCollect.currencyCode,
+      codAmount: amountToCollect.amount,
       lineItems,
       notes: order.note || null,
       status: order.cancelledAt
@@ -195,7 +214,7 @@ export class ShopifyFulfillmentAdapter implements EcommerceFulfillmentAdapter {
         : order.closed
           ? EcommerceOrderStatus.CLOSED
           : EcommerceOrderStatus.OPEN,
-      financialStatus: this.mapPaymentStatus(order.displayFinancialStatus),
+      financialStatus,
       fulfillmentStatus: order.displayFulfillmentStatus,
     };
   }

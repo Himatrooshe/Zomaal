@@ -2587,6 +2587,20 @@ function assertDispatchable(
   if (preview.status === 'CANCELLED') {
     throw new BadRequestException('Cancelled orders cannot be dispatched');
   }
+  if (preview.financialStatus === EcommercePaymentStatus.AUTHORIZED) {
+    throw new BadRequestException(
+      'The online payment for this order is on hold. Capture or cancel the payment in your shop, then dispatch again',
+    );
+  }
+  // Only Shopify reports how much is still unpaid.
+  if (
+    preview.financialStatus === EcommercePaymentStatus.PARTIALLY_PAID &&
+    preview.platform !== EcommercePlatform.SHOPIFY
+  ) {
+    throw new BadRequestException(
+      'This order is partly paid and the shop does not report the remaining amount, so it cannot be dispatched with cash on delivery',
+    );
+  }
   if (preview.lineItems.length === 0) {
     throw new BadRequestException('Order has no unfulfilled items to dispatch');
   }
