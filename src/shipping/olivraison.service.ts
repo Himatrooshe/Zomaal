@@ -113,6 +113,10 @@ export class OlivraisonService {
     };
   }
 
+  async cities(storeId: string) {
+    return this.client.getCities(await this.credentials(storeId));
+  }
+
   /** Creates the package at Olivraison and stores it against the order. */
   async createParcel(storeId: string, input: OlivraisonDispatchInput) {
     const credentials = await this.credentials(storeId);

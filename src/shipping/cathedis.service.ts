@@ -212,6 +212,10 @@ export class CathedisService {
     return this.shipments.detail('cathedis', storeId, snapshot.providerCode);
   }
 
+  cities() {
+    return this.client.cities();
+  }
+
   async createParcel(storeId: string, input: CathedisDispatchInput) {
     const rangeWeight = input.rangeWeight ?? CATHEDIS_WEIGHT_RANGES[0];
     if (!(CATHEDIS_WEIGHT_RANGES as readonly string[]).includes(rangeWeight)) {

@@ -24,6 +24,7 @@ import { CourierSyncSchedulerController } from './courier-sync-scheduler.control
 import { CourierSyncSchedulerGuard } from './courier-sync-scheduler.guard';
 import { SenditWebhookController } from './sendit-webhook.controller';
 import { ShippingController } from './shipping.controller';
+import { CourierCitiesController } from './courier-cities.controller';
 import { ShippingService } from './shipping.service';
 import { ShippingIntegrationsController } from './shipping-integrations.controller';
 import { ShippingIntegrationsService } from './shipping-integrations.service';
@@ -69,6 +70,7 @@ import { OlivraisonWebhookController } from './olivraison-webhook.controller';
     AmeexController,
     AmeexWebhookController,
     OlivraisonWebhookController,
+    CourierCitiesController,
     ShippingIntegrationsController,
     ShippingDashboardController,
     ShippingProviderController,
