@@ -1,3 +1,4 @@
+import { mapLightfunnelsPaymentStatus } from '../lightfunnels/lightfunnels-payment-status';
 import { BadGatewayException, Injectable } from '@nestjs/common';
 import {
   EcommerceOrderStatus,
@@ -148,7 +149,8 @@ function normalizeOrder(
     total.minus(grossSales.minus(discounts)).minus(shipping),
     0,
   );
-  const financialStatus = mapFinancialStatus(
+  const financialStatus = mapLightfunnelsPaymentStatus(
+    externalOrderId,
     requiredString(order.financial_status, 'order.financial_status'),
   );
   const totalCollected = isCollectedStatus(financialStatus)
@@ -225,21 +227,6 @@ function normalizeLine(
     totalPrice: price.toFixed(4),
     currency,
   };
-}
-
-function mapFinancialStatus(value: string): EcommercePaymentStatus {
-  switch (value.trim().toLowerCase()) {
-    case 'paid':
-      return EcommercePaymentStatus.PAID;
-    case 'partially_refunded':
-      return EcommercePaymentStatus.PARTIALLY_REFUNDED;
-    case 'refunded':
-      return EcommercePaymentStatus.REFUNDED;
-    case 'pending':
-      return EcommercePaymentStatus.PENDING;
-    default:
-      return EcommercePaymentStatus.UNKNOWN;
-  }
 }
 
 function isCollectedStatus(value: EcommercePaymentStatus): boolean {

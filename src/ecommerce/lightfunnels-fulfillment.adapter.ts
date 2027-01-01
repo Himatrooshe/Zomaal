@@ -1,9 +1,6 @@
+import { mapLightfunnelsPaymentStatus } from '../lightfunnels/lightfunnels-payment-status';
 import { BadGatewayException, Injectable } from '@nestjs/common';
-import {
-  EcommerceOrderStatus,
-  EcommercePaymentStatus,
-  EcommercePlatform,
-} from '@prisma/client';
+import { EcommerceOrderStatus, EcommercePlatform } from '@prisma/client';
 import { LightfunnelsConnectionService } from '../lightfunnels/lightfunnels-connection.service';
 import type {
   EcommerceFulfillmentAdapter,
@@ -199,7 +196,10 @@ export class LightfunnelsFulfillmentAdapter implements EcommerceFulfillmentAdapt
         order.cancelled_at === null || order.cancelled_at === undefined
           ? EcommerceOrderStatus.OPEN
           : EcommerceOrderStatus.CANCELLED,
-      financialStatus: this.mapFinancialStatus(order.financial_status || ''),
+      financialStatus: mapLightfunnelsPaymentStatus(
+        String(order.id),
+        order.financial_status,
+      ),
       fulfillmentStatus: order.fulfillment_status || 'unknown',
     };
   }
@@ -242,21 +242,6 @@ export class LightfunnelsFulfillmentAdapter implements EcommerceFulfillmentAdapt
         imageUrl: null,
       })),
     };
-  }
-
-  private mapFinancialStatus(value: string): EcommercePaymentStatus {
-    switch (value.trim().toLowerCase()) {
-      case 'paid':
-        return EcommercePaymentStatus.PAID;
-      case 'partially_refunded':
-        return EcommercePaymentStatus.PARTIALLY_REFUNDED;
-      case 'refunded':
-        return EcommercePaymentStatus.REFUNDED;
-      case 'pending':
-        return EcommercePaymentStatus.PENDING;
-      default:
-        return EcommercePaymentStatus.UNKNOWN;
-    }
   }
 }
 
