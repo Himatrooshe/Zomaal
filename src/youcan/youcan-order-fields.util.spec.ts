@@ -52,4 +52,10 @@ describe('readYouCanRecipient', () => {
       Object.values(readYouCanRecipient({ customer: null, shipping: {} })),
     ).toEqual([null, null, null, null, null]);
   });
+
+  it('never joins the names of two people', () => {
+    const shipping = { address: { first_name: 'Gift', last_name: null } };
+
+    expect(readYouCanRecipient({ customer, shipping }).name).toBe('Gift');
+  });
 });

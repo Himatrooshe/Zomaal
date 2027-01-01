@@ -18,14 +18,8 @@ export function readYouCanRecipient(order: unknown): YouCanRecipient {
   const address: unknown = Array.isArray(raw) ? raw[0] : raw;
 
   return {
-    name:
-      join(
-        ' ',
-        text(address, 'first_name') ?? text(customer, 'first_name'),
-        text(address, 'last_name') ?? text(customer, 'last_name'),
-      ) ??
-      text(address, 'full_name') ??
-      text(customer, 'full_name'),
+    // Never mix two people: a gift can have another name on the address.
+    name: personName(address) ?? personName(customer),
     phone: text(address, 'phone') ?? text(customer, 'phone'),
     address: join(
       ', ',
@@ -71,6 +65,13 @@ export function readYouCanLineProduct(line: unknown): YouCanLineProduct {
     imageUrl:
       text(child(variant, 'image'), 'url') ?? text(product, 'thumbnail'),
   };
+}
+
+function personName(person: unknown): string | null {
+  return (
+    join(' ', text(person, 'first_name'), text(person, 'last_name')) ??
+    text(person, 'full_name')
+  );
 }
 
 function join(separator: string, ...parts: Array<string | null>) {
