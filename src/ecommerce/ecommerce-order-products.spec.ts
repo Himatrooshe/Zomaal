@@ -69,10 +69,17 @@ describe('e-commerce order product adapters', () => {
         variants: [
           {
             id: 'line-1',
-            product_id: 'product-1',
-            product_variant_id: 'variant-1',
-            product_name: 'Sneakers',
-            sku: 'SHOE-1',
+            variant: {
+              id: 'variant-1',
+              sku: 'SHOE-1',
+              values: ['42', 'Blue'],
+              image: { name: null, url: null },
+              product: {
+                id: 'product-1',
+                name: 'Sneakers',
+                thumbnail: 'https://cdn.example.com/shoe.png',
+              },
+            },
             quantity: '2',
             price: '75.25',
           },
@@ -93,6 +100,10 @@ describe('e-commerce order product adapters', () => {
       expect.objectContaining({
         productId: 'product-1',
         variantId: 'variant-1',
+        title: 'Sneakers',
+        variantTitle: '42 / Blue',
+        sku: 'SHOE-1',
+        imageUrl: 'https://cdn.example.com/shoe.png',
         quantity: 2,
         unitPrice: '75.2500',
         totalPrice: '150.5000',
@@ -107,15 +118,23 @@ describe('e-commerce order product adapters', () => {
         ref: '#100',
         currency: 'MAD',
         total: '150.50',
-        shipping_address: {
-          first_name: 'Test',
-          city: 'Casablanca',
+        notes: 'Call first',
+        shipping: {
+          address: {
+            first_name: 'Test',
+            last_name: 'Customer',
+            phone: '+447700900123',
+            first_line: 'Test street 1',
+            second_line: 'Floor 2',
+            city: 'Casablanca',
+            country_name: 'Morocco',
+          },
         },
         variants: [
           {
-            product_name: 'Sneakers',
-            product_variant_id: 'variant-1',
+            id: 'line-1',
             quantity: 2,
+            variant: { sku: 'SHOE-1', product: { name: 'Sneakers' } },
           },
         ],
       }),
@@ -134,9 +153,14 @@ describe('e-commerce order product adapters', () => {
       expect.objectContaining({
         externalOrderId: 'youcan-order-id',
         orderReference: '#100',
+        recipientName: 'Test Customer',
+        recipientPhone: '+447700900123',
+        address: 'Test street 1, Floor 2',
         city: 'Casablanca',
+        country: 'Morocco',
+        notes: 'Call first',
         codAmount: '150.50',
-        lineItems: [{ title: 'Sneakers', sku: 'variant-1', quantity: 2 }],
+        lineItems: [{ title: 'Sneakers', sku: 'SHOE-1', quantity: 2 }],
       }),
     );
   });

@@ -93,16 +93,19 @@ describe('YouCanRevenueAdapter', () => {
           total: 100,
           status_object: { slug: 'closed' },
           payment: { status_text: 'paid' },
-          shipping: { price: 0 },
+          shipping: {
+            price: 0,
+            address: {
+              first_name: 'Ahmed',
+              last_name: 'Alaoui',
+              phone: '+212611111111',
+              city: 'Casablanca',
+            },
+          },
           created_at: '2026-07-18T10:00:00.000Z',
           updated_at: '2026-07-18T10:00:00.000Z',
           variants: [{ price: 100, quantity: 1 }],
           refunds: [],
-          shipping_address: {
-            first_name: 'Ahmed',
-            last_name: 'Alaoui',
-            phone: '+212611111111',
-          },
           customer: {
             first_name: 'Other',
             last_name: 'Name',
@@ -128,6 +131,7 @@ describe('YouCanRevenueAdapter', () => {
       expect.objectContaining({
         customerName: 'Ahmed Alaoui',
         customerPhone: '+212611111111',
+        shippingCity: 'Casablanca',
       }),
     );
   });

@@ -28,6 +28,7 @@ interface RawYouCanOrder {
 
 const PAYMENT_STATUS_MAP: Record<string, OrderEventType> = {
   pending:    OrderEventType.PAYMENT_PENDING,
+  unpaid:     OrderEventType.PAYMENT_PENDING,
   authorized: OrderEventType.PAYMENT_AUTHORIZED,
   paid:       OrderEventType.PAYMENT_PAID,
   complete:   OrderEventType.PAYMENT_PAID,
@@ -37,7 +38,9 @@ const PAYMENT_STATUS_MAP: Record<string, OrderEventType> = {
 
 const SHIPPING_STATUS_MAP: Record<string, OrderEventType> = {
   pending:     OrderEventType.FULFILLMENT_PENDING,
+  unfulfilled: OrderEventType.FULFILLMENT_PENDING,
   processing:  OrderEventType.FULFILLMENT_CREATED,
+  fulfilled:   OrderEventType.FULFILLMENT_CREATED,
   shipped:     OrderEventType.IN_TRANSIT,
   in_delivery: OrderEventType.OUT_FOR_DELIVERY,
   delivered:   OrderEventType.DELIVERED,
