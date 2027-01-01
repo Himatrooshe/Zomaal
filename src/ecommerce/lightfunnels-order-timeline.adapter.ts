@@ -5,6 +5,7 @@ import type {
   NormalizedOrderEvent,
   OrderTimelineAdapter,
 } from './interfaces/order-timeline-adapter.interface';
+import { LIGHTFUNNELS_DATE } from '../lightfunnels/lightfunnels-timestamp';
 
 // Lightfunnels has no event-history API. Same strategy as YouCan:
 // read the current order state and return it as normalized events.
@@ -18,7 +19,7 @@ const LIGHTFUNNELS_CURRENT_ORDER_QUERY = `
           id
           financial_status
           fulfillment_status
-          updated_at
+          updated_at${LIGHTFUNNELS_DATE}
         }
       }
     }

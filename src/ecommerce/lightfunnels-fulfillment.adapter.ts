@@ -10,6 +10,7 @@ import type {
   EcommerceFulfillmentPreview,
   EcommerceOrderProducts,
 } from './interfaces/ecommerce-fulfillment-adapter.interface';
+import { LIGHTFUNNELS_DATE } from '../lightfunnels/lightfunnels-timestamp';
 
 const LIGHTFUNNELS_FULFILLMENT_ORDER_QUERY = `
   query ZomaalLightfunnelsFulfillmentOrder($query: String!) {
@@ -22,15 +23,15 @@ const LIGHTFUNNELS_FULFILLMENT_ORDER_QUERY = `
           total
           currency
           notes
-          cancelled_at
+          cancelled_at${LIGHTFUNNELS_DATE}
           financial_status
           fulfillment_status
           shipping_address {
             first_name
             last_name
             phone
-            address1
-            address2
+            line1
+            line2
             city
             country
           }
@@ -95,8 +96,8 @@ interface RawLightfunnelsFulfillmentOrder {
     first_name: string | null;
     last_name: string | null;
     phone: string | null;
-    address1: string | null;
-    address2: string | null;
+    line1: string | null;
+    line2: string | null;
     city: string | null;
     country: string | null;
   } | null;
@@ -170,7 +171,7 @@ export class LightfunnelsFulfillmentAdapter implements EcommerceFulfillmentAdapt
 
     const recipientPhone = shippingAddress?.phone || order.phone || null;
     const fullAddress =
-      [shippingAddress?.address1, shippingAddress?.address2]
+      [shippingAddress?.line1, shippingAddress?.line2]
         .filter(Boolean)
         .join(', ') || null;
 

@@ -137,4 +137,48 @@ describe('LightfunnelsRevenueAdapter', () => {
       adapter.fetchOrdersPage('store-id', null),
     ).rejects.toBeInstanceOf(BadGatewayException);
   });
+
+  it('reads the customer and asks for exact dates', async () => {
+    const graphqlForUser = jest.fn().mockResolvedValue({
+      orders: {
+        edges: [
+          {
+            node: {
+              id: 'order-id',
+              created_at: '2026-12-31T08:12:53+00:00',
+              updated_at: '2026-12-31T09:00:00+00:00',
+              cancelled_at: null,
+              financial_status: 'pending',
+              discount_value: 0,
+              subtotal: 100,
+              shipping: 0,
+              total: 100,
+              refunded_amount: 0,
+              net_payment: 0,
+              currency: 'MAD',
+              test: false,
+              shipping_address: {
+                first_name: 'Test',
+                last_name: 'Customer',
+                phone: '0600000000',
+                city: 'Rabat',
+              },
+              items: [],
+            },
+          },
+        ],
+        pageInfo: { hasNextPage: false, endCursor: null },
+      },
+    });
+    const { orders } = await new LightfunnelsRevenueAdapter({
+      graphqlForUser,
+    } as unknown as LightfunnelsConnectionService).fetchOrdersPage('s', null);
+
+    expect(orders[0]).toMatchObject({
+      customerName: 'Test Customer',
+      customerPhone: '0600000000',
+      shippingCity: 'Rabat',
+      processedAt: new Date('2026-12-31T08:12:53Z'),
+    });
+  });
 });

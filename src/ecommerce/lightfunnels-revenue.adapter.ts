@@ -10,6 +10,7 @@ import type {
   EcommerceRevenueAdapter,
   NormalizedEcommerceOrder,
 } from './interfaces/ecommerce-revenue-adapter.interface';
+import { LIGHTFUNNELS_DATE } from '../lightfunnels/lightfunnels-timestamp';
 
 const PAGE_SIZE = 25;
 const ORDERS_QUERY = `
@@ -24,9 +25,9 @@ const ORDERS_QUERY = `
         node {
           id
           name
-          created_at
-          updated_at
-          cancelled_at
+          created_at${LIGHTFUNNELS_DATE}
+          updated_at${LIGHTFUNNELS_DATE}
+          cancelled_at${LIGHTFUNNELS_DATE}
           financial_status
           fulfillment_status
           discount_value
@@ -38,7 +39,7 @@ const ORDERS_QUERY = `
           currency
           test
           phone
-          shipping_address { name phone city }
+          shipping_address { first_name last_name phone city }
           items {
             __typename
             ... on VariantSnapshot {
@@ -182,8 +183,7 @@ function normalizeOrder(
       optionalString(asOptionalRecord(order.shipping_address)?.city) ?? null,
     // Same precedence as lightfunnels-fulfillment.adapter.ts: shipping
     // address first, order-level phone as fallback.
-    customerName:
-      optionalString(asOptionalRecord(order.shipping_address)?.name) ?? null,
+    customerName: customerName(asOptionalRecord(order.shipping_address)),
     customerPhone:
       optionalString(asOptionalRecord(order.shipping_address)?.phone) ??
       optionalString(order.phone) ??
@@ -196,6 +196,14 @@ function normalizeOrder(
       normalizeLine(item, index, externalOrderId, currency),
     ),
   };
+}
+
+function customerName(address: Record<string, unknown> | null): string | null {
+  return (
+    [optionalString(address?.first_name), optionalString(address?.last_name)]
+      .filter(Boolean)
+      .join(' ') || null
+  );
 }
 
 function normalizeLine(

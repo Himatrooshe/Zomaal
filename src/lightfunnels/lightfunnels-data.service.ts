@@ -9,6 +9,7 @@ import {
   LightfunnelsOrderDto,
   LightfunnelsCustomerDto,
 } from './dto/lightfunnels-data-response.dto';
+import { LIGHTFUNNELS_DATE } from './lightfunnels-timestamp';
 
 const PRODUCTS_QUERY = `
   query ZomaalLightfunnelsProducts(
@@ -23,8 +24,8 @@ const PRODUCTS_QUERY = `
           id
           title
           description
-          created_at
-          updated_at
+          created_at${LIGHTFUNNELS_DATE}
+          updated_at${LIGHTFUNNELS_DATE}
           price
           compare_at_price
           images {
@@ -54,8 +55,8 @@ const PRODUCT_QUERY = `
           id
           title
           description
-          created_at
-          updated_at
+          created_at${LIGHTFUNNELS_DATE}
+          updated_at${LIGHTFUNNELS_DATE}
           price
           compare_at_price
           images {
@@ -85,9 +86,9 @@ const ORDERS_QUERY = `
         node {
           id
           name
-          created_at
-          updated_at
-          cancelled_at
+          created_at${LIGHTFUNNELS_DATE}
+          updated_at${LIGHTFUNNELS_DATE}
+          cancelled_at${LIGHTFUNNELS_DATE}
           financial_status
           fulfillment_status
           discount_value
@@ -112,9 +113,9 @@ const ORDER_QUERY = `
         node {
           id
           name
-          created_at
-          updated_at
-          cancelled_at
+          created_at${LIGHTFUNNELS_DATE}
+          updated_at${LIGHTFUNNELS_DATE}
+          cancelled_at${LIGHTFUNNELS_DATE}
           financial_status
           fulfillment_status
           discount_value
@@ -156,8 +157,8 @@ const CUSTOMERS_QUERY = `
           first_name
           last_name
           email
-          created_at
-          updated_at
+          created_at${LIGHTFUNNELS_DATE}
+          updated_at${LIGHTFUNNELS_DATE}
         }
       }
       pageInfo {
