@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { findOzoneExpressCityId } from './ozoneexpress-city';
+import {
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ForceLogClient } from './forcelog.client';
 import { ForceLogConnectionService } from './forcelog-connection.service';
@@ -708,6 +713,18 @@ export class ShippingService {
 
   getOzoneExpressCities() {
     return this.ozoneExpressClient.getCities();
+  }
+
+  async resolveOzoneExpressCityId(city: string): Promise<string> {
+    let catalog: unknown;
+    try {
+      catalog = await this.ozoneExpressClient.getCities();
+    } catch {
+      throw new ServiceUnavailableException(
+        'The OzoneExpress city list could not be loaded. Try again later',
+      );
+    }
+    return findOzoneExpressCityId(catalog, city);
   }
 
   private assertWebhookDebugEnabled() {

@@ -21,7 +21,7 @@ export class EcommerceDispatchDto {
 
   @ApiPropertyOptional({
     description:
-      'Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog, OzoneExpress, Olivraison, Cathedis and Digylog accept destinationCity when the source order city is not the courier city name. Cathedis also accepts destinationSector (default Autre) and rangeWeight (Entre 1.2 Kg et 5 Kg, Entre 6Kg et 10Kg or Entre 11Kg et 29Kg). Digylog uses the default network and store of the account unless digylogNetwork or digylogStore (ID or name) is given; if it has several and no default, the 400 answer lists them in choices. allowOpen, allowTry and fragile are optional booleans.',
+      'Courier routing options. Sendit requires pickupDistrictId and destinationDistrictId. QuickLivraison requires destinationDistrictId. ForceLog, Olivraison, Cathedis and Digylog accept destinationCity when the source order city is not the courier city name. OzoneExpress needs a city ID: send the ID from GET /shipping/ozoneexpress/cities as destinationCity. Without it, the order city is used only if it is exactly one name in that list (ignoring case and accents); otherwise the answer is 400, or 503 if the list cannot be loaded. Cathedis also accepts destinationSector (default Autre) and rangeWeight (Entre 1.2 Kg et 5 Kg, Entre 6Kg et 10Kg or Entre 11Kg et 29Kg). Digylog uses the default network and store of the account unless digylogNetwork or digylogStore (ID or name) is given; if it has several and no default, the 400 answer lists them in choices. allowOpen, allowTry and fragile are optional booleans.',
     example: {
       pickupDistrictId: 1,
       destinationDistrictId: 58,

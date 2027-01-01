@@ -1073,6 +1073,16 @@ export class EcommerceService {
 
     const preview = await this.getFulfillmentPreview(userId, orderId);
     assertDispatchable(preview, payload.provider, payload.options);
+    const options =
+      payload.provider === ShippingProvider.OZONEEXPRESS
+        ? {
+            ...payload.options,
+            destinationCity:
+              await this.shippingService.resolveOzoneExpressCityId(
+                stringOption(payload.options, 'destinationCity', preview.city!),
+              ),
+          }
+        : payload.options;
     const merchantTracking = `ORD-${order.id.slice(0, 8).toUpperCase()}`;
 
     try {
@@ -1149,7 +1159,7 @@ export class EcommerceService {
       const providerResponse = await this.createProviderShipment(
         store.id,
         payload.provider,
-        payload.options,
+        options,
         preview,
         merchantTracking,
         codAmount,

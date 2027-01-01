@@ -34,6 +34,10 @@ function setup(platform: EcommercePlatform, statuses: string[]) {
   const createQuickLivraisonDelivery = jest
     .fn()
     .mockResolvedValue({ tracking_number: 'PARCEL_1' });
+  const addOzoneExpressParcel = jest
+    .fn()
+    .mockResolvedValue({ tracking_number: 'PARCEL_2' });
+  const resolveOzoneExpressCityId = jest.fn().mockResolvedValue('7');
   const create = jest.fn().mockResolvedValue({});
   const prisma = {
     ecommerceOrder: {
@@ -70,7 +74,11 @@ function setup(platform: EcommercePlatform, statuses: string[]) {
       convertAmount: (amount: string) =>
         Promise.resolve(new Prisma.Decimal(amount)),
     } as never,
-    { createQuickLivraisonDelivery } as never,
+    {
+      createQuickLivraisonDelivery,
+      addOzoneExpressParcel,
+      resolveOzoneExpressCityId,
+    } as never,
     { reserveOrder: jest.fn().mockResolvedValue(undefined) } as never,
     {} as never,
     {
@@ -84,16 +92,21 @@ function setup(platform: EcommercePlatform, statuses: string[]) {
     {} as never,
     {} as never,
   );
-  const dispatch = () =>
+  const dispatch = (
+    provider = 'QUICKLIVRAISON',
+    options: Record<string, unknown> = { destinationDistrictId: 1 },
+  ) =>
     service.dispatchOrder('user-id', ORDER_ID, {
-      provider: 'QUICKLIVRAISON' as never,
-      options: { destinationDistrictId: 1 },
+      provider: provider as never,
+      options,
     });
   return {
     service,
     dispatch,
     create,
     createQuickLivraisonDelivery,
+    addOzoneExpressParcel,
+    resolveOzoneExpressCityId,
     fetchFulfillmentPreview,
   };
 }
@@ -141,6 +154,35 @@ describe('dispatch of orders with an online payment', () => {
       'store-id',
       expect.objectContaining({ amount: 0 }),
     );
+  });
+});
+
+describe('OzoneExpress city on dispatch', () => {
+  it.each([
+    [{}, 'Casablanca'],
+    [{ destinationCity: '37' }, '37'],
+  ])('resolves %j from the city list', async (options, asked) => {
+    const test = setup(EcommercePlatform.YOUCAN, ['PENDING']);
+
+    await test.dispatch('OZONEEXPRESS', options);
+    expect(test.resolveOzoneExpressCityId).toHaveBeenCalledWith(asked);
+    expect(test.addOzoneExpressParcel).toHaveBeenCalledWith(
+      'store-id',
+      expect.objectContaining({ city: '7' }),
+    );
+  });
+
+  it('stops before any dispatch record when the city is refused', async () => {
+    const test = setup(EcommercePlatform.YOUCAN, ['PENDING']);
+    test.resolveOzoneExpressCityId.mockRejectedValue(
+      new BadRequestException('not in the list'),
+    );
+
+    await expect(test.dispatch('OZONEEXPRESS', {})).rejects.toThrow(
+      'not in the list',
+    );
+    expect(test.create).not.toHaveBeenCalled();
+    expect(test.addOzoneExpressParcel).not.toHaveBeenCalled();
   });
 });
 
