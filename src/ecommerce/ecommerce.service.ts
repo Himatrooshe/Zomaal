@@ -2592,6 +2592,15 @@ function assertDispatchable(
       'The online payment for this order is on hold. Capture or cancel the payment in your shop, then dispatch again',
     );
   }
+  // The customer already paid, so cash on delivery would charge them twice.
+  if (
+    preview.financialStatus === EcommercePaymentStatus.REFUNDED ||
+    preview.financialStatus === EcommercePaymentStatus.PARTIALLY_REFUNDED
+  ) {
+    throw new BadRequestException(
+      'This order was paid online and then refunded, so it cannot be dispatched. Create a new order if the customer still wants the products',
+    );
+  }
   // Only Shopify reports how much is still unpaid.
   if (
     preview.financialStatus === EcommercePaymentStatus.PARTIALLY_PAID &&

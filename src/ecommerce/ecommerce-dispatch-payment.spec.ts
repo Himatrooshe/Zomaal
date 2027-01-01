@@ -104,6 +104,8 @@ describe('dispatch of orders with an online payment', () => {
     [EcommercePlatform.LIGHTFUNNELS, 'PARTIALLY_PAID', /partly paid/],
     [EcommercePlatform.SHOPIFY, 'AUTHORIZED', /on hold/],
     [EcommercePlatform.YOUCAN, 'AUTHORIZED', /on hold/],
+    [EcommercePlatform.YOUCAN, 'REFUNDED', /then refunded/],
+    [EcommercePlatform.LIGHTFUNNELS, 'PARTIALLY_REFUNDED', /then refunded/],
   ])('refuses a %s order that is %s', async (platform, status, message) => {
     const test = setup(platform, [status]);
 
