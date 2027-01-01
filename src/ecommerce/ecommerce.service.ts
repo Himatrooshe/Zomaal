@@ -2611,6 +2611,16 @@ function assertDispatchable(
       'This order was paid online and then refunded, so it cannot be dispatched. Create a new order if the customer still wants the products',
     );
   }
+  // A contradiction: never send an unpaid order with nothing to collect.
+  if (
+    preview.platform === EcommercePlatform.SHOPIFY &&
+    preview.financialStatus !== EcommercePaymentStatus.PAID &&
+    Number(preview.codAmount) <= 0
+  ) {
+    throw new BadRequestException(
+      'Shopify reports nothing left to pay, but the order is not marked as paid. Check the payment in Shopify, then dispatch again',
+    );
+  }
   // Only Shopify reports how much is still unpaid.
   if (
     preview.financialStatus === EcommercePaymentStatus.PARTIALLY_PAID &&

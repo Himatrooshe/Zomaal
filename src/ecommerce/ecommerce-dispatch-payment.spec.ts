@@ -129,6 +129,17 @@ describe('dispatch of orders with an online payment', () => {
     expect(test.createQuickLivraisonDelivery).not.toHaveBeenCalled();
   });
 
+  it('refuses an unpaid Shopify order that has nothing left to collect', async () => {
+    const test = setup(EcommercePlatform.SHOPIFY, []);
+    test.fetchFulfillmentPreview.mockResolvedValue({
+      ...previewOf(EcommercePlatform.SHOPIFY, 'PENDING'),
+      codAmount: '0.00',
+    });
+
+    await expect(test.dispatch()).rejects.toThrow(/nothing left to pay/);
+    expect(test.create).not.toHaveBeenCalled();
+  });
+
   it('sends a partly paid Shopify order with the amount its adapter reports', async () => {
     const test = setup(EcommercePlatform.SHOPIFY, ['PARTIALLY_PAID']);
 
@@ -188,9 +199,10 @@ describe('OzoneExpress city on dispatch', () => {
 
 describe('ShopifyFulfillmentAdapter amount to collect', () => {
   it.each([
-    ['PENDING', '100.00'],
+    // 100 for the products plus 20 delivery, nothing paid yet.
+    ['PENDING', '120.00'],
     ['PARTIALLY_PAID', '45.00'],
-  ])('reports %s orders with %s to collect', async (status, expected) => {
+  ])('reports the unpaid amount of a %s order', async (status, expected) => {
     const money = (amount: string) => ({
       shopMoney: { amount, currencyCode: 'MAD' },
     });
@@ -205,8 +217,7 @@ describe('ShopifyFulfillmentAdapter amount to collect', () => {
         displayFinancialStatus: status,
         displayFulfillmentStatus: 'UNFULFILLED',
         shippingAddress: null,
-        currentSubtotalPriceSet: money('100.00'),
-        totalOutstandingSet: money('45.00'),
+        totalOutstandingSet: money(expected),
         lineItems: { nodes: [] },
       },
     });

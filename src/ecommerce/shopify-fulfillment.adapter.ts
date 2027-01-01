@@ -30,12 +30,6 @@ const SHOPIFY_FULFILLMENT_ORDER_QUERY = `#graphql
         city
         country
       }
-      currentSubtotalPriceSet {
-        shopMoney {
-          amount
-          currencyCode
-        }
-      }
       totalOutstandingSet {
         shopMoney {
           amount
@@ -99,12 +93,6 @@ interface RawShopifyFulfillmentOrder {
     city: string | null;
     country: string | null;
   } | null;
-  currentSubtotalPriceSet: {
-    shopMoney: {
-      amount: string;
-      currencyCode: string;
-    };
-  };
   totalOutstandingSet: {
     shopMoney: {
       amount: string;
@@ -189,12 +177,8 @@ export class ShopifyFulfillmentAdapter implements EcommerceFulfillmentAdapter {
         .join(', ');
     }
 
-    const financialStatus = this.mapPaymentStatus(order.displayFinancialStatus);
-    // A part was paid online, so only the rest is left to collect.
-    const amountToCollect =
-      financialStatus === EcommercePaymentStatus.PARTIALLY_PAID
-        ? order.totalOutstandingSet.shopMoney
-        : order.currentSubtotalPriceSet.shopMoney;
+    // The unpaid part of the whole order, delivery fee included.
+    const amountToCollect = order.totalOutstandingSet.shopMoney;
 
     return {
       platform: EcommercePlatform.SHOPIFY,
@@ -214,7 +198,7 @@ export class ShopifyFulfillmentAdapter implements EcommerceFulfillmentAdapter {
         : order.closed
           ? EcommerceOrderStatus.CLOSED
           : EcommerceOrderStatus.OPEN,
-      financialStatus,
+      financialStatus: this.mapPaymentStatus(order.displayFinancialStatus),
       fulfillmentStatus: order.displayFulfillmentStatus,
     };
   }
