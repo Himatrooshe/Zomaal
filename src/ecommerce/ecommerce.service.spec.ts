@@ -90,130 +90,144 @@ describe('EcommerceService', () => {
     );
   });
 
-  it('dispatches a normalized order through the selected real courier client', async () => {
-    const order = {
-      id: '12345678-1234-1234-1234-123456789012',
-      externalOrderId: 'gid://shopify/Order/42',
-      connection: { platform: 'SHOPIFY' },
-      dispatch: null,
-      lines: [],
-    };
-    const prisma = {
-      store: {
-        findUnique: jest
+  it.each([
+    ['PENDING', 349.9],
+    // Paid online: nothing is left for the courier to collect.
+    ['PAID', 0],
+  ])(
+    'dispatches a %s order and collects %d MAD',
+    async (financialStatus, cod) => {
+      const order = {
+        id: '12345678-1234-1234-1234-123456789012',
+        externalOrderId: 'gid://shopify/Order/42',
+        connection: { platform: 'SHOPIFY' },
+        dispatch: null,
+        lines: [],
+      };
+      const prisma = {
+        store: {
+          findUnique: jest
+            .fn()
+            .mockResolvedValue({ id: 'store-id', baseCurrency: 'MAD' }),
+        },
+        ecommerceOrder: {
+          findUnique: jest.fn().mockResolvedValue(order),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        $queryRaw: jest.fn().mockResolvedValue([]),
+        blacklistedOrder: { findUnique: jest.fn().mockResolvedValue(null) },
+        ecommerceOrderDispatch: {
+          create: jest.fn().mockResolvedValue({}),
+          update: jest.fn().mockResolvedValue({ status: 'DISPATCHED' }),
+          updateMany: jest.fn(),
+        },
+        $transaction: jest
           .fn()
-          .mockResolvedValue({ id: 'store-id', baseCurrency: 'MAD' }),
-      },
-      ecommerceOrder: {
-        findUnique: jest.fn().mockResolvedValue(order),
-        update: jest.fn().mockResolvedValue({}),
-      },
-      $queryRaw: jest.fn().mockResolvedValue([]),
-      blacklistedOrder: { findUnique: jest.fn().mockResolvedValue(null) },
-      ecommerceOrderDispatch: {
-        create: jest.fn().mockResolvedValue({}),
-        update: jest.fn().mockResolvedValue({ status: 'DISPATCHED' }),
-        updateMany: jest.fn(),
-      },
-      $transaction: jest
-        .fn()
-        .mockImplementation((ops: unknown) =>
-          Array.isArray(ops)
-            ? Promise.all(ops)
-            : (ops as (tx: unknown) => Promise<unknown>)(prisma),
-        ),
-    } as any;
-    const fulfillment = {
-      platform: 'SHOPIFY',
-      externalOrderId: order.externalOrderId,
-      orderReference: '#42',
-      recipientName: 'Sara Amrani',
-      recipientPhone: '0612345678',
-      address: '12 Rue Al Massira',
-      city: 'Casablanca',
-      country: 'Morocco',
-      currency: 'MAD',
-      codAmount: '349.90',
-      lineItems: [{ title: 'Leather bag', sku: 'BAG-1', quantity: 1 }],
-      notes: 'Call first',
-      status: 'OPEN',
-      financialStatus: 'PENDING',
-      fulfillmentStatus: 'UNFULFILLED',
-    };
-    const shopifyFulfillment = {
-      fetchFulfillmentPreview: jest.fn().mockResolvedValue(fulfillment),
-    };
-    const shipping = {
-      createQuickLivraisonDelivery: jest.fn().mockResolvedValue({
-        success: 'Colis ajouté avec succès.',
-        tracking_number: 'PARCEL_12345678',
-      }),
-    };
-    const orderStock = { reserveOrder: jest.fn().mockResolvedValue(undefined) };
-    const service = new EcommerceService(
-      prisma,
-      shopifyFulfillment as any,
-      {} as any,
-      {} as any,
-      {
-        convertAmount: jest
-          .fn()
-          .mockResolvedValue(new Prisma.Decimal('349.90')),
-      } as any,
-      shipping as any,
-      orderStock as any,
-      {} as any,
-      { ensureBlacklistFlag: jest.fn().mockResolvedValue(undefined) } as any,
-      {
-        require: jest.fn(),
-        requireOwner: jest.fn(),
-        requireStore: jest
-          .fn()
-          .mockResolvedValue({ id: 'store-id', baseCurrency: 'MAD' }),
-        touchLastActive: jest.fn(),
-      } as never,
-      {} as never,
-      {
-        getTotals: jest
-          .fn()
-          .mockResolvedValue({ total: new Prisma.Decimal(0), unconverted: [] }),
-      } as never,
-    );
+          .mockImplementation((ops: unknown) =>
+            Array.isArray(ops)
+              ? Promise.all(ops)
+              : (ops as (tx: unknown) => Promise<unknown>)(prisma),
+          ),
+      } as any;
+      const fulfillment = {
+        platform: 'SHOPIFY',
+        externalOrderId: order.externalOrderId,
+        orderReference: '#42',
+        recipientName: 'Sara Amrani',
+        recipientPhone: '0612345678',
+        address: '12 Rue Al Massira',
+        city: 'Casablanca',
+        country: 'Morocco',
+        currency: 'MAD',
+        codAmount: '349.90',
+        lineItems: [{ title: 'Leather bag', sku: 'BAG-1', quantity: 1 }],
+        notes: 'Call first',
+        status: 'OPEN',
+        financialStatus,
+        fulfillmentStatus: 'UNFULFILLED',
+      };
+      const shopifyFulfillment = {
+        fetchFulfillmentPreview: jest.fn().mockResolvedValue(fulfillment),
+      };
+      const shipping = {
+        createQuickLivraisonDelivery: jest.fn().mockResolvedValue({
+          success: 'Colis ajouté avec succès.',
+          tracking_number: 'PARCEL_12345678',
+        }),
+      };
+      const orderStock = {
+        reserveOrder: jest.fn().mockResolvedValue(undefined),
+      };
+      const service = new EcommerceService(
+        prisma,
+        shopifyFulfillment as any,
+        {} as any,
+        {} as any,
+        {
+          convertAmount: jest
+            .fn()
+            .mockImplementation((amount: string) =>
+              Promise.resolve(new Prisma.Decimal(amount)),
+            ),
+        } as any,
+        shipping as any,
+        orderStock as any,
+        {} as any,
+        { ensureBlacklistFlag: jest.fn().mockResolvedValue(undefined) } as any,
+        {
+          require: jest.fn(),
+          requireOwner: jest.fn(),
+          requireStore: jest
+            .fn()
+            .mockResolvedValue({ id: 'store-id', baseCurrency: 'MAD' }),
+          touchLastActive: jest.fn(),
+        } as never,
+        {} as never,
+        {
+          getTotals: jest
+            .fn()
+            .mockResolvedValue({
+              total: new Prisma.Decimal(0),
+              unconverted: [],
+            }),
+        } as never,
+      );
 
-    const result = await service.dispatchOrder('user-id', order.id, {
-      provider: 'QUICKLIVRAISON' as any,
-      options: { destinationDistrictId: 123, allowOpen: true },
-    });
+      const result = await service.dispatchOrder('user-id', order.id, {
+        provider: 'QUICKLIVRAISON' as any,
+        options: { destinationDistrictId: 123, allowOpen: true },
+      });
 
-    // Courier accounts belong to the store, not the signed-in user.
-    expect(shipping.createQuickLivraisonDelivery).toHaveBeenCalledWith(
-      'store-id',
-      expect.objectContaining({
-        district_id: 123,
-        name: 'Sara Amrani',
-        amount: 349.9,
-        code: 'ORD-12345678',
-        open: true,
-      }),
-    );
-    expect(prisma.ecommerceOrderDispatch.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ status: 'PENDING' }),
-    });
-    expect(prisma.ecommerceOrderDispatch.update).toHaveBeenCalledWith({
-      where: { orderId: order.id },
-      data: expect.objectContaining({
+      // Courier accounts belong to the store, not the signed-in user.
+      expect(shipping.createQuickLivraisonDelivery).toHaveBeenCalledWith(
+        'store-id',
+        expect.objectContaining({
+          district_id: 123,
+          name: 'Sara Amrani',
+          amount: cod,
+          code: 'ORD-12345678',
+          open: true,
+        }),
+      );
+      expect(prisma.ecommerceOrderDispatch.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ status: 'PENDING' }),
+      });
+      expect(prisma.ecommerceOrderDispatch.update).toHaveBeenCalledWith({
+        where: { orderId: order.id },
+        data: expect.objectContaining({
+          status: 'DISPATCHED',
+          providerTracking: 'PARCEL_12345678',
+        }),
+      });
+      expect(orderStock.reserveOrder).toHaveBeenCalledWith(order.id);
+      expect(result).toEqual({
+        trackingNumber: 'PARCEL_12345678',
         status: 'DISPATCHED',
-        providerTracking: 'PARCEL_12345678',
-      }),
-    });
-    expect(orderStock.reserveOrder).toHaveBeenCalledWith(order.id);
-    expect(result).toEqual({
-      trackingNumber: 'PARCEL_12345678',
-      status: 'DISPATCHED',
-      provider: 'QUICKLIVRAISON',
-      merchantTracking: 'ORD-12345678',
-    });
-  });
+        provider: 'QUICKLIVRAISON',
+        merchantTracking: 'ORD-12345678',
+      });
+    },
+  );
 
   it('refuses to dispatch an order cancelled as a duplicate', async () => {
     const prisma = {

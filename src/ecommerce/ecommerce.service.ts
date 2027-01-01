@@ -1002,6 +1002,12 @@ export class EcommerceService {
       }
     })();
 
+    // The platforms report the order total. Once it is paid online, the courier
+    // must not collect it a second time.
+    if (preview.financialStatus === EcommercePaymentStatus.PAID) {
+      preview.codAmount = '0.00';
+    }
+
     // Resolve each platform line item to its Product Tracking Code by matching
     // SKU against a linked warehouse variant, so dispatch can put the code —
     // not the full title — on the shipping ticket.
